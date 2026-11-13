@@ -8,7 +8,7 @@ from sqlalchemy.orm import (
     DeclarativeBase
 )
 
-from core.config import settings
+from config import settings
 
 
 DATABASE_URL = settings.DATABASE_URL
