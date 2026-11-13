@@ -1,5 +1,5 @@
 from fastapi import (APIRouter,Depends,HTTPException,Response,Cookie)
-from sqlalchemy import Session 
+from sqlalchemy.orm import Session 
 from core import get_db
 from schemas import SuperAdminLogin
 from services import authenticate_superadmin

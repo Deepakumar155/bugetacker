@@ -13,3 +13,7 @@ python-multipart
 pytest
 httpx
 email-validator
+pwdlib[argon2]
+PyJWT[crypto]
+PyJWT
+alembic
