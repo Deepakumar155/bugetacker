@@ -39,5 +39,8 @@ services:
 
 volumes:
   postgres_data:
+<<<<<<< HEAD
     external: true
+=======
+>>>>>>> origin/Madhan
     name: inai-bug_postgres_data

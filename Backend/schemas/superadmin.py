@@ -1,23 +1,22 @@
-from pydantic import BaseModel, EmailStr
+
+from pydantic import BaseModel, EmailStr, Field
 
 
 class SuperAdminLogin(BaseModel):
 
     email: EmailStr
+    password: str = Field(..., min_length=1)
 
-    password: str
 
+class SuperAdminLoginResponse(BaseModel):
 
-class SuperAdminResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    username: str
+    role: str = "SuperAdmin"
 
-    id: int
-
+class SuperAdminMeResponse(BaseModel):
+    id: str
     name: str
-
     email: EmailStr
-
-    is_active: bool
-
-    model_config = {
-        "from_attributes": True
-    }
+    role: str = "super_admin"

@@ -6,7 +6,7 @@ import jwt
 from jwt.exceptions import InvalidTokenError
 
 from core.config import settings
-
+from uuid import UUID
 
 ALGORITHM = settings.ALGORITHM
 
@@ -22,7 +22,7 @@ def verify_password(plain_password: str,hashed_password: str) -> bool:
     return password_hash.verify(plain_password,hashed_password)
 
 
-def create_token(user_id: int,role: str) -> str:
+def create_token(user_id: UUID,role: str) -> str:
 
     now = datetime.now(timezone.utc)
 

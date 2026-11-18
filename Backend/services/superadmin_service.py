@@ -1,27 +1,26 @@
-from fastapi import HTTPException, status
+
 from sqlalchemy.orm import Session
 
-from core import hash_password,verify_password,create_token
-from repositories import get_superadmin_by_email
+from repositories.superadmin_repository import get_superadmin_by_email
+from core.security import verify_password, create_token
 
-def authenticate_superadmin(db: Session,email: str,password: str):
-    sadmin = get_superadmin_by_email(db, email)
 
-    if sadmin is None or not verify_password(
-        password, sadmin.hashed_password
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password"
-        )
+def authenticate_superadmin(db: Session, email: str, password: str):
 
-    if not sadmin.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Super Admin account is inactive"
-        )
+    # 1. Find Platform Admin
+    user = get_superadmin_by_email(db, email)
 
-    
-    token = create_token(sadmin.id,"SuperAdmin")
+    if not user:
+        return None, None
 
-    return sadmin,token
+    # 2. Verify password
+    if not verify_password(password, user.password_hash):
+        return None, None
+
+    # 3. Generate JWT token
+    token = create_token(
+        user_id=user.id,
+        role="PLATFORM_ADMIN"
+    )
+
+    return user, token
