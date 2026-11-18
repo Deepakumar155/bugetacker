@@ -1,59 +1,87 @@
+
 import uuid
+from datetime import datetime, timezone
 
 from sqlalchemy import (
     String,
     Boolean,
-    Integer,
     DateTime,
+    Index,
     func,
 )
+from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-
-from sqlalchemy import Uuid
 
 from core.database import Base
-from typing import TYPE_CHECKING
-from sqlalchemy.orm import Mapped, mapped_column, relationship
-
-if TYPE_CHECKING:
-    from models.user import User
 
 
 class Tenant(Base):
-
     __tablename__ = "tenants"
 
+    # Primary key
     id: Mapped[uuid.UUID] = mapped_column(
-        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4
     )
 
-    company_name: Mapped[str] = mapped_column(String(150), nullable=False)
-
-    slug: Mapped[str] = mapped_column(
-        String(100), unique=True, nullable=False, index=True
+    # Tenant information
+    tenant_name: Mapped[str] = mapped_column(
+        String(150),
+        nullable=False
     )
 
-    domain: Mapped[str | None] = mapped_column(String(255), nullable=True)
-
-    industry: Mapped[str | None] = mapped_column(String(100), nullable=True)
-
-    max_employees: Mapped[int] = mapped_column(Integer, nullable=False, default=50)
-
-    max_admins: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
-
-    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-
-    created_at: Mapped[DateTime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), nullable=False
+    tenant_code: Mapped[str] = mapped_column(
+        String(50),
+        nullable=False
     )
 
-    updated_at: Mapped[DateTime] = mapped_column(
+    email: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True
+    )
+
+    phone: Mapped[str | None] = mapped_column(
+        String(20),
+        nullable=True
+    )
+
+    # Status
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        nullable=False
+    )
+
+    # Timestamps
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False
+    )
+
+    updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
         onupdate=func.now(),
-        nullable=False,
+        nullable=False
     )
+
+    # Relationships
     users: Mapped[list["User"]] = relationship(
-    "User",
-    back_populates="tenant"
-)
+        "User",
+        back_populates="tenant"
+    )
+
+    roles: Mapped[list["Role"]] = relationship(
+        "Role",
+        back_populates="tenant"
+    )
+
+    __table_args__ = (
+        Index(
+            "uq_tenants_tenant_code_lower",
+            func.lower(tenant_code),
+            unique=True
+        ),
+    )

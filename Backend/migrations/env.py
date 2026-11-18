@@ -8,7 +8,13 @@ from alembic import context
 
 from core.database import Base
 from core.config import settings
-from models import superadmin
+
+
+from models.user import User
+from models.role import Role
+from models.tenant import Tenant
+
+
 
 
 config = context.config

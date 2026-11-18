@@ -1,31 +1,29 @@
-
-from pwdlib import PasswordHash
 from datetime import datetime, timedelta, timezone
-
+from typing import Optional
 import jwt
-from jwt.exceptions import InvalidTokenError
-
-from core.config import settings
+from jwt.exceptions import InvalidTokenError, ExpiredSignatureError
+from fastapi.security import HTTPBearer
+from pwdlib import PasswordHash
 from uuid import UUID
+from core.config import settings
+
 
 ALGORITHM = settings.ALGORITHM
-
 password_hash = PasswordHash.recommended()
+
+security_scheme = HTTPBearer(auto_error=True)
 
 
 def hash_password(password: str) -> str:
     return password_hash.hash(password)
 
 
-def verify_password(plain_password: str,hashed_password: str) -> bool:
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    return password_hash.verify(plain_password, hashed_password)
 
-    return password_hash.verify(plain_password,hashed_password)
 
-
-def create_token(user_id: UUID,role: str) -> str:
-
+def create_token(user_id: UUID, role: str) -> str:
     now = datetime.now(timezone.utc)
-
     payload = {
         "sub": str(user_id),
         "role": role,
@@ -43,10 +41,8 @@ def create_token(user_id: UUID,role: str) -> str:
     )
 
 
-def validate_token(token: str):
-
+def validate_token(token: str) -> Optional[dict]:
     try:
-
         payload = jwt.decode(
             token,
             settings.PUBLIC_KEY,
@@ -55,11 +51,8 @@ def validate_token(token: str):
                 "require": ["sub", "iat", "exp", "type", "role"]
             }
         )
-
-        if payload["type"] != "access":
+        if payload.get("type") != "access":
             return None
-
         return payload
-
-    except InvalidTokenError:
+    except (InvalidTokenError, ExpiredSignatureError):
         return None

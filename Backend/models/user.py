@@ -1,97 +1,151 @@
+
 import uuid
+from datetime import datetime
 
 from sqlalchemy import (
-    Uuid,
     String,
     Boolean,
-    Text,
     DateTime,
     ForeignKey,
-    UniqueConstraint,
+    CheckConstraint,
+    Index,
     func,
+    text,
 )
+from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-
 
 from core.database import Base
-from typing import TYPE_CHECKING
-from sqlalchemy.orm import Mapped, mapped_column, relationship
-
-if TYPE_CHECKING:
-    from models.tenant import Tenant
 
 
 class User(Base):
     __tablename__ = "users"
 
-    __table_args__ = (
-        UniqueConstraint("tenant_id", "email", name="uq_users_tenant_email"),
-        UniqueConstraint("tenant_id", "username", name="uq_users_tenant_username"),
-    )
-
+    # Primary key
     id: Mapped[uuid.UUID] = mapped_column(
-        Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4
     )
 
+    # User information
+    username: Mapped[str] = mapped_column(
+        String(100),
+        nullable=False
+    )
+
+    email: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False
+    )
+
+    password_hash: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False
+    )
+
+    # Tenant reference
+    # NULL for platform administrators
     tenant_id: Mapped[uuid.UUID | None] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("tenants.id"), nullable=True, index=True
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=True
     )
 
-    first_name: Mapped[str] = mapped_column(String(100), nullable=False)
-
-    last_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
-
-    username: Mapped[str] = mapped_column(String(100), nullable=False)
-
-    email: Mapped[str] = mapped_column(String(255), nullable=False)
-
-    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
-
-    phone_number: Mapped[str | None] = mapped_column(String(20), nullable=True)
-
-    profile_image: Mapped[str | None] = mapped_column(Text, nullable=True)
-
+    # Role reference
     role_id: Mapped[uuid.UUID] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("roles.id"), nullable=False
+        UUID(as_uuid=True),
+        ForeignKey("roles.id", ondelete="RESTRICT"),
+        nullable=False
     )
 
-    user_type: Mapped[str] = mapped_column(String(30), nullable=False)
-
+    # User status
     is_active: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default="true"
+        Boolean,
+        default=True,
+        nullable=False
+    )
+
+    is_platform_admin: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        nullable=False
     )
 
     is_email_verified: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default="false"
+        Boolean,
+        default=False,
+        nullable=False
     )
 
-    must_change_password: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default="true"
-    )
-
-    last_login_at: Mapped[DateTime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-
-    created_by: Mapped[uuid.UUID | None] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("users.id"), nullable=True
-    )
-
-    created_at: Mapped[DateTime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=func.now()
-    )
-
-    updated_by: Mapped[uuid.UUID | None] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("users.id"), nullable=True
-    )
-
-    updated_at: Mapped[DateTime] = mapped_column(
+    # Timestamps
+    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        nullable=False,
+        server_default=func.now(),
+        nullable=False
+    )
+
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
         server_default=func.now(),
         onupdate=func.now(),
+        nullable=False
     )
+
+    # Relationships
     tenant: Mapped["Tenant | None"] = relationship(
-    "Tenant",
-    back_populates="users"
-)
+        "Tenant",
+        back_populates="users"
+    )
+
+    role: Mapped["Role"] = relationship(
+        "Role",
+        back_populates="users"
+    )
+
+    __table_args__ = (
+        # Platform admin must not belong to a tenant.
+        # Tenant users must belong to a tenant.
+        CheckConstraint(
+            """
+            (is_platform_admin = TRUE AND tenant_id IS NULL)
+            OR
+            (is_platform_admin = FALSE AND tenant_id IS NOT NULL)
+            """,
+            name="ck_user_platform_admin_tenant"
+        ),
+
+        # Unique username for each tenant
+        Index(
+            "uq_users_tenant_username_lower",
+            tenant_id,
+            func.lower(username),
+            unique=True,
+            postgresql_where=text("tenant_id IS NOT NULL")
+        ),
+
+        # Unique email for each tenant
+        Index(
+            "uq_users_tenant_email_lower",
+            tenant_id,
+            func.lower(email),
+            unique=True,
+            postgresql_where=text("tenant_id IS NOT NULL")
+        ),
+
+        # Unique global usernames
+        Index(
+            "uq_users_global_username_lower",
+            func.lower(username),
+            unique=True,
+            postgresql_where=text("tenant_id IS NULL")
+        ),
+
+        # Unique global emails
+        Index(
+            "uq_users_global_email_lower",
+            func.lower(email),
+            unique=True,
+            postgresql_where=text("tenant_id IS NULL")
+        ),
+    )

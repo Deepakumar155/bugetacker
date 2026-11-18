@@ -1,17 +1,19 @@
 
 import uuid
+from datetime import datetime
 
 from sqlalchemy import (
-    Uuid,
     String,
     Boolean,
-    Text,
     DateTime,
     ForeignKey,
-    UniqueConstraint,
-    func
+    Index,
+    func,
+    text,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.dialects.postgresql import UUID, JSONB
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
 
 from core.database import Base
 
@@ -19,58 +21,84 @@ from core.database import Base
 class Role(Base):
     __tablename__ = "roles"
 
-    __table_args__ = (
-        UniqueConstraint(
-            "tenant_id",
-            "role_code",
-            name="uq_roles_tenant_role_code"
-        ),
-    )
-
+    # Primary key
     id: Mapped[uuid.UUID] = mapped_column(
-        Uuid(as_uuid=True),
+        UUID(as_uuid=True),
         primary_key=True,
         default=uuid.uuid4
     )
 
-    tenant_id: Mapped[uuid.UUID | None] = mapped_column(
-        Uuid(as_uuid=True),
-        ForeignKey("tenants.id"),
-        nullable=True,
-        index=True
-    )
-
-    role_name: Mapped[str] = mapped_column(
+    # Role information
+    Role_name: Mapped[str] = mapped_column(
         String(100),
         nullable=False
     )
 
-    role_code: Mapped[str] = mapped_column(
-        String(50),
-        nullable=False
-    )
-
     description: Mapped[str | None] = mapped_column(
-        Text,
+        String(255),
         nullable=True
     )
 
-    is_system_role: Mapped[bool] = mapped_column(
-        Boolean,
-        nullable=False,
-        default=True,
-        server_default="true"
+    # Permissions
+    permissions: Mapped[dict] = mapped_column(
+        JSONB,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+        nullable=False
     )
 
+    # Tenant reference
+    # NULL means global role
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=True
+    )
+
+    # Status
     is_active: Mapped[bool] = mapped_column(
         Boolean,
-        nullable=False,
         default=True,
-        server_default="true"
+        nullable=False
     )
 
-    created_at: Mapped[DateTime] = mapped_column(
+    # Timestamps
+    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        nullable=False,
-        server_default=func.now()
+        server_default=func.now(),
+        nullable=False
+    )
+
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False
+    )
+
+    # Relationships
+    tenant: Mapped["Tenant | None"] = relationship(
+        "Tenant",
+        back_populates="roles"
+    )
+
+    users: Mapped[list["User"]] = relationship(
+        "User",
+        back_populates="role"
+    )
+
+    __table_args__ = (
+        Index(
+            "uq_roles_global_name_lower",
+            func.lower(Role_name),
+            unique=True,
+            postgresql_where=text("tenant_id IS NULL")
+        ),
+        Index(
+            "uq_roles_tenant_name_lower",
+            tenant_id,
+            func.lower(Role_name),
+            unique=True,
+            postgresql_where=text("tenant_id IS NOT NULL")
+        ),
     )
