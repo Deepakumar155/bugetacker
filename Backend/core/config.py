@@ -6,6 +6,15 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 class Settings(BaseSettings):
 
+    MAIL_USERNAME: str
+    MAIL_PASSWORD: str
+    MAIL_FROM: str
+
+    MAIL_PORT: int 
+    MAIL_SERVER: str
+
+    FRONTEND_URL: str
+
     DATABASE_URL: str
 
     PUBLIC_KEY: str

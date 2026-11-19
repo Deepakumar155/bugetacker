@@ -56,3 +56,16 @@ def validate_token(token: str) -> Optional[dict]:
         return payload
     except (InvalidTokenError, ExpiredSignatureError):
         return None
+
+import secrets
+import string
+
+
+def generate_temporary_password():
+
+    characters = string.ascii_letters + string.digits + "!@#$"
+
+    return "".join(
+        secrets.choice(characters)
+        for _ in range(14)
+    )

@@ -1,6 +1,7 @@
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
+from services.email_service import send_tenant_credentials
 from models.tenant import Tenant
 from models.role import Role
 from models.user import User
@@ -13,7 +14,7 @@ from repositories.tenant_repository import (
     UserRepository
 )
 
-from core.security import hash_password
+from core.security import hash_password,generate_temporary_password
 
 
 class TenantService:
@@ -22,7 +23,7 @@ class TenantService:
     def create_tenant(db: Session, data: TenantCreate):
 
         try:
-
+            temporary_password = generate_temporary_password()
             # 1. Normalize input
             tenant_slug = data.slug.strip().lower()
             admin_username = data.admin.username.strip()
@@ -113,7 +114,7 @@ class TenantService:
                 username=admin_username,
                 email=admin_email,
                 password_hash=hash_password(
-                    data.admin.password
+                    temporary_password
                 ),
                 tenant_id=tenant.id,
                 role_id=tenant_admin_role.id,
@@ -133,6 +134,17 @@ class TenantService:
             # 10. Refresh objects
             db.refresh(tenant)
             db.refresh(tenant_admin)
+
+            email_sent = send_tenant_credentials(
+                recipient_email=tenant_admin.email,
+                username=tenant_admin.username,
+                temporary_password=temporary_password
+            )
+
+            if email_sent:
+                print("Tenant admin email sent successfully!")
+            else:
+                print("Tenant created, but email sending failed!")
 
             return tenant, tenant_admin
 

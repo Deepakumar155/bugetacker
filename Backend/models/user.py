@@ -78,6 +78,11 @@ class User(Base):
         default=False,
         nullable=False
     )
+    must_change_password = mapped_column(
+        Boolean,
+        default=True,
+        nullable=False
+    )
 
     # Timestamps
     created_at: Mapped[datetime] = mapped_column(

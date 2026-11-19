@@ -1,6 +1,6 @@
 import uuid
 
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, EmailStr, Field, ConfigDict
 
 
 class TenantAdminCreate(BaseModel):
@@ -9,14 +9,9 @@ class TenantAdminCreate(BaseModel):
         max_length=100
     )
 
-    email: str = Field(
+    email: EmailStr = Field(
         min_length=5,
         max_length=255
-    )
-
-    password: str = Field(
-        min_length=8,
-        max_length=128
     )
 
 
