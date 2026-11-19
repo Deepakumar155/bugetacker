@@ -1,63 +1,98 @@
-from uuid import UUID
-
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 
 from models.tenant import Tenant
+from models.role import Role
+from models.user import User
 
 
 class TenantRepository:
 
-    def __init__(self, db: Session):
-        self.db = db
+    @staticmethod
+    def get_by_slug(db: Session, slug: str):
 
-    # Create tenant
-    def create(self, tenant: Tenant) -> Tenant:
-        self.db.add(tenant)
-        self.db.flush()
-        self.db.refresh(tenant)
-        return tenant
-
-    # Get tenant by ID
-    def get_by_id(self, tenant_id: UUID) -> Tenant | None:
-        return self.db.query(Tenant).filter(Tenant.id == tenant_id).first()
-
-    # Get tenant by slug
-    def get_by_slug(self, slug: str) -> Tenant | None:
-        return self.db.query(Tenant).filter(Tenant.slug == slug).first()
-
-    # Get all tenants
-    def get_all(self, skip: int = 0, limit: int = 100):
         return (
-            self.db.query(Tenant)
-            .order_by(Tenant.created_at.desc())
-            .offset(skip)
-            .limit(limit)
-            .all()
+            db.query(Tenant)
+            .filter(
+                func.lower(Tenant.slug) == slug.lower()
+            )
+            .first()
         )
 
-    # Update tenant
-    def update(self, tenant: Tenant) -> Tenant:
-        self.db.flush()
-        self.db.refresh(tenant)
+    @staticmethod
+    def create(db: Session, tenant: Tenant):
+
+        db.add(tenant)
+        db.flush()
+
         return tenant
 
-    # Activate / Deactivate tenant
-    def update_status(self, tenant: Tenant, is_active: bool) -> Tenant:
-        tenant.is_active = is_active
-        self.db.flush()
-        self.db.refresh(tenant)
-        return tenant
 
-    # Dashboard statistics
-    def get_dashboard_stats(self):
-        total = self.db.query(Tenant).count()
+class RoleRepository:
 
-        active = self.db.query(Tenant).filter(Tenant.is_active == True).count()
+    @staticmethod
+    def get_by_tenant_and_name(
+        db: Session,
+        tenant_id,
+        role_name: str
+    ):
 
-        inactive = self.db.query(Tenant).filter(Tenant.is_active == False).count()
+        return (
+            db.query(Role)
+            .filter(
+                Role.tenant_id == tenant_id,
+                func.lower(Role.Role_name) == role_name.lower()
+            )
+            .first()
+        )
 
-        return {
-            "total_tenants": total,
-            "active_tenants": active,
-            "inactive_tenants": inactive,
-        }
+    @staticmethod
+    def create(db: Session, role: Role):
+
+        db.add(role)
+        db.flush()
+
+        return role
+
+
+class UserRepository:
+
+    @staticmethod
+    def get_by_tenant_username(
+        db: Session,
+        tenant_id,
+        username: str
+    ):
+
+        return (
+            db.query(User)
+            .filter(
+                User.tenant_id == tenant_id,
+                func.lower(User.username) == username.lower()
+            )
+            .first()
+        )
+
+    @staticmethod
+    def get_by_tenant_email(
+        db: Session,
+        tenant_id,
+        email: str
+    ):
+
+        return (
+            db.query(User)
+            .filter(
+                User.tenant_id == tenant_id,
+                func.lower(User.email) == email.lower()
+            )
+            .first()
+        )
+
+    @staticmethod
+    def create(db: Session, user: User):
+
+        db.add(user)
+        db.flush()
+
+        return user

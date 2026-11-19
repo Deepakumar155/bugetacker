@@ -1,56 +1,47 @@
-
-from uuid import UUID
-
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from core.database import get_db
-from core.dependencies import get_platform_admin
+from core.dependencies import require_platform_admin
 
-from models.user import User
-from schemas.tenant import TenantWithAdminCreate, TenantResponse
+from schemas.tenant import (
+    TenantCreate,
+    TenantCreateResponse
+)
+
 from services.tenant_service import TenantService
 
 
 router = APIRouter()
 
 
-@router.post("/", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/",
+    response_model=TenantCreateResponse,
+    status_code=status.HTTP_201_CREATED
+)
 def create_tenant(
-    request: TenantWithAdminCreate,
+    data: TenantCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_platform_admin)
+    current_user=Depends(require_platform_admin)
 ):
 
     try:
-        result = TenantService(db).create_tenant(
-            request=request,
-            created_by=current_user.id
+
+        tenant, admin = TenantService.create_tenant(
+            db,
+            data
         )
 
         return {
-            "message": "Tenant created successfully",
-            "tenant": TenantResponse.model_validate(
-                result["tenant"]
-            ),
-            "admin": {
-                "id": result["admin"].id,
-                "first_name": result["admin"].first_name,
-                "last_name": result["admin"].last_name,
-                "username": result["admin"].username,
-                "email": result["admin"].email,
-                "tenant_id": result["admin"].tenant_id
-            }
+            "message": "Tenant and tenant administrator created successfully",
+            "tenant": tenant,
+            "admin": admin
         }
 
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e)
-        )
+    except ValueError as exc:
 
-    except Exception:
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to create tenant"
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc)
         )

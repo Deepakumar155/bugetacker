@@ -9,7 +9,7 @@ export const apiClient = axios.create({
 
 // Next.js route handlers (login / logout)
 export const localClient = axios.create({
-  baseURL: '/api',
+  baseURL: 'http://localhost:8000',
   timeout: 15_000,
   headers: { 'Content-Type': 'application/json' },
 });

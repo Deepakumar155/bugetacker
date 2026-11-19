@@ -1,95 +1,153 @@
-
-from uuid import UUID
-
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from models.tenant import Tenant
-from models.user import User
 from models.role import Role
+from models.user import User
 
-from repositories.tenant_repository import TenantRepository
-from schemas.tenant import TenantWithAdminCreate
+from schemas.tenant import TenantCreate
+
+from repositories.tenant_repository import (
+    TenantRepository,
+    RoleRepository,
+    UserRepository
+)
 
 from core.security import hash_password
 
 
 class TenantService:
 
-    def __init__(self, db: Session):
-        self.db = db
-        self.tenant_repo = TenantRepository(db)
-
-    def create_tenant(
-        self,
-        request: TenantWithAdminCreate,
-        created_by: UUID
-    ):
+    @staticmethod
+    def create_tenant(db: Session, data: TenantCreate):
 
         try:
-            tenant_data = request.tenant
-            admin_data = request.admin
 
-            # 1. Check duplicate slug
-            if self.tenant_repo.get_by_slug(tenant_data.slug):
-                raise ValueError("Tenant slug already exists")
+            # 1. Normalize input
+            tenant_slug = data.slug.strip().lower()
+            admin_username = data.admin.username.strip()
+            admin_email = data.admin.email.strip().lower()
 
-            # 2. Get global Tenant Admin role
-            admin_role = (
-                self.db.query(Role)
-                .filter(
-                    Role.role_code == "TENANT_ADMIN",
-                    Role.tenant_id.is_(None),
-                    Role.is_active.is_(True)
-                )
-                .first()
+            # 2. Check duplicate tenant slug
+            existing_tenant = TenantRepository.get_by_slug(
+                db,
+                tenant_slug
             )
 
-            if not admin_role:
-                raise ValueError("TENANT_ADMIN role not found")
+            if existing_tenant:
+                raise ValueError(
+                    "Tenant slug already exists"
+                )
 
             # 3. Create tenant
             tenant = Tenant(
-                company_name=tenant_data.company_name,
-                slug=tenant_data.slug,
-                domain=tenant_data.domain,
-                industry=tenant_data.industry,
-                max_employees=tenant_data.max_employees,
-                max_admins=tenant_data.max_admins,
+                tenant_name=data.tenant_name.strip(),
+                slug=tenant_slug,
+                domain=data.domain,
+                industry=data.industry,
+                max_employees=data.max_employees,
+                max_admins=data.max_admins,
                 is_active=True
             )
 
-            self.db.add(tenant)
-            self.db.flush()
+            TenantRepository.create(db, tenant)
 
-            # 4. Create initial Tenant Admin
-            admin_user = User(
-                tenant_id=tenant.id,
-                first_name=admin_data.first_name,
-                last_name=admin_data.last_name,
-                username=admin_data.username,
-                email=str(admin_data.email),
-                password_hash=hash_password(admin_data.password),
-                phone_number=admin_data.phone_number,
-                role_id=admin_role.id,
-                user_type="TENANT_USER",
-                is_active=True,
-                must_change_password=True,
-                created_by=created_by
+            # Tenant UUID is now available
+            # because repository used db.flush()
+
+            # 4. Check whether tenant_admin role exists
+            tenant_admin_role = (
+                RoleRepository.get_by_tenant_and_name(
+                    db,
+                    tenant.id,
+                    "tenant_admin"
+                )
             )
 
-            self.db.add(admin_user)
+            # 5. Create role if it does not exist
+            if not tenant_admin_role:
 
-            # 5. Commit both records together
-            self.db.commit()
+                tenant_admin_role = Role(
+                    Role_name="tenant_admin",
+                    description="Administrator of this tenant",
+                    permissions={},
+                    tenant_id=tenant.id,
+                    is_active=True
+                )
 
-            self.db.refresh(tenant)
-            self.db.refresh(admin_user)
+                RoleRepository.create(
+                    db,
+                    tenant_admin_role
+                )
 
-            return {
-                "tenant": tenant,
-                "admin": admin_user
-            }
+            # 6. Check duplicate username
+            existing_username = (
+                UserRepository.get_by_tenant_username(
+                    db,
+                    tenant.id,
+                    admin_username
+                )
+            )
+
+            if existing_username:
+                raise ValueError(
+                    "Username already exists in this tenant"
+                )
+
+            # 7. Check duplicate email
+            existing_email = (
+                UserRepository.get_by_tenant_email(
+                    db,
+                    tenant.id,
+                    admin_email
+                )
+            )
+
+            if existing_email:
+                raise ValueError(
+                    "Email already exists in this tenant"
+                )
+
+            # 8. Create tenant admin user
+            tenant_admin = User(
+                username=admin_username,
+                email=admin_email,
+                password_hash=hash_password(
+                    data.admin.password
+                ),
+                tenant_id=tenant.id,
+                role_id=tenant_admin_role.id,
+                is_active=True,
+                is_platform_admin=False,
+                is_email_verified=False
+            )
+
+            UserRepository.create(
+                db,
+                tenant_admin
+            )
+
+            # 9. Commit everything together
+            db.commit()
+
+            # 10. Refresh objects
+            db.refresh(tenant)
+            db.refresh(tenant_admin)
+
+            return tenant, tenant_admin
+
+        except ValueError:
+            db.rollback()
+            raise
+
+        except IntegrityError:
+            db.rollback()
+
+            raise ValueError(
+                "Tenant creation failed because of a "
+                "duplicate or database constraint violation."
+            )
 
         except Exception:
-            self.db.rollback()
+            db.rollback()
             raise

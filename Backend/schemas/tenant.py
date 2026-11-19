@@ -1,67 +1,79 @@
+import uuid
 
-from uuid import UUID
-from datetime import datetime
-from pydantic import BaseModel, ConfigDict, Field, EmailStr
+from pydantic import BaseModel, Field, ConfigDict
 
 
-# Fields required when creating a tenant
+class TenantAdminCreate(BaseModel):
+    username: str = Field(
+        min_length=3,
+        max_length=100
+    )
+
+    email: str = Field(
+        min_length=5,
+        max_length=255
+    )
+
+    password: str = Field(
+        min_length=8,
+        max_length=128
+    )
+
+
 class TenantCreate(BaseModel):
+    tenant_name: str = Field(
+        min_length=2,
+        max_length=200
+    )
 
-    company_name: str = Field(..., min_length=2, max_length=150)
-    slug: str = Field(..., min_length=2, max_length=100)
+    slug: str = Field(
+        min_length=2,
+        max_length=150,
+        pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    )
 
     domain: str | None = None
+
     industry: str | None = None
 
-    max_employees: int = Field(default=50, gt=0)
-    max_admins: int = Field(default=5, gt=0)
+    max_employees: int | None = Field(
+        default=None,
+        ge=0
+    )
+
+    max_admins: int | None = Field(
+        default=None,
+        ge=0
+    )
+
+    admin: TenantAdminCreate
 
 
-# Fields required when updating a tenant
-class TenantUpdate(BaseModel):
-
-    company_name: str | None = Field(default=None, max_length=150)
-    domain: str | None = None
-    industry: str | None = None
-
-    max_employees: int | None = Field(default=None, gt=0)
-    max_admins: int | None = Field(default=None, gt=0)
-
-
-# Tenant response
 class TenantResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
 
-    id: UUID
-    company_name: str
+    id: uuid.UUID
+    tenant_name: str
     slug: str
     domain: str | None
     industry: str | None
-
-    max_employees: int
-    max_admins: int
-
+    max_employees: int | None
+    max_admins: int | None
     is_active: bool
-    created_at: datetime
-    updated_at: datetime
 
+
+class TenantAdminResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-# Initial Tenant Admin details
-class TenantAdminCreate(BaseModel):
-
-    first_name: str = Field(..., min_length=2, max_length=100)
-    last_name: str | None = Field(default=None, max_length=100)
-
-    username: str = Field(..., min_length=3, max_length=100)
-    email: EmailStr
-
-    phone_number: str | None = None
-
-    password: str = Field(..., min_length=8, max_length=128)
+    id: uuid.UUID
+    username: str
+    email: str
+    tenant_id: uuid.UUID
+    role_id: uuid.UUID
+    is_active: bool
 
 
-# Complete Tenant creation request
-class TenantWithAdminCreate(BaseModel):
-
-    tenant: TenantCreate
-    admin: TenantAdminCreate
+class TenantCreateResponse(BaseModel):
+    message: str
+    tenant: TenantResponse
+    admin: TenantAdminResponse

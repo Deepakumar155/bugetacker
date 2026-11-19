@@ -41,12 +41,14 @@ def get_current_user(
     return user
 
 
-# def get_platform_admin(current_user: User = Depends(get_current_user)) -> User:
+def require_platform_admin(
+    current_user: User = Depends(get_current_user)
+):
 
-#     if current_user.user_type != "PLATFORM_ADMIN":
-#         raise HTTPException(
-#             status_code=status.HTTP_403_FORBIDDEN,
-#             detail="Platform Admin access required",
-#         )
+    if not current_user.is_platform_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only Platform Admin can perform this action"
+        )
 
-#     return current_user
+    return current_user
