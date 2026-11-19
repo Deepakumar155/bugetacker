@@ -39,17 +39,22 @@ const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
         variant="outlined"
         fullWidth
         sx={getFieldSx(dense)}
-        slotProps={{
-          ...slotProps,
-          input: {
-            startAdornment: startIcon ? (
-              <InputAdornment position="start" sx={{ color: 'text.secondary' }}>
-                {startIcon}
-              </InputAdornment>
-            ) : undefined,
-            endAdornment: endAdornment ? <InputAdornment position="end">{endAdornment}</InputAdornment> : undefined,
-          },
-        }}
+       slotProps={{
+  ...slotProps,
+  input: {
+    ...slotProps?.input,
+    startAdornment: startIcon ? (
+      <InputAdornment position="start">
+        {startIcon}
+      </InputAdornment>
+    ) : undefined,
+    endAdornment: endAdornment ? (
+      <InputAdornment position="end">
+        {endAdornment}
+      </InputAdornment>
+    ) : undefined,
+  },
+}}
       />
     </Box>
   );

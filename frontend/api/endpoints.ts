@@ -1,28 +1,29 @@
-
-export const LOCAL_ENDPOINTS = {
-  login: '/api/v1/auth/login',
-  logout: '/api/v1/auth/logout',
-  tenantLogin: '/api/v1/auth/tenant-login',
-  tenantLogout: '/api/v1/auth/tenant-logout',
-} as const;
-
 export const ENDPOINTS = {
   auth: {
-    login: '/api/v1/auth/login',
-    me: '/api/v1/auth/me',
+    login: '/auth/login',     
+    me: '/auth/me',           
   },
   tenantAuth: {
-    me: '/api/v1/tenant/auth/me',
+    me: '/auth/me',
+    changePassword: '/auth/change-password',
   },
   tenants: {
-    list: '/api/v1/platform-admin/tenants/',
-    stats: '/api/v1/platform-admin/tenants/dashboard-stats',
-    status: (id: string) =>
-      `/api/v1/platform-admin/tenants/${id}/status`,
+    list: '/tenants',         
+    stats: '/tenants/stats',
+    status: (id: string) => `/tenants/${id}/status`,
+    detail: (id: string) => `/superadmin/tenants/${id}`,                         
+    resetPassword: (id: string) => `/superadmin/tenants/${id}/reset-admin-password`,
+  },
+    projects: {
+    list: '/projects',
+  },
+  users: {
+    list: '/users',
+    status: (id: string) => `/users/${id}/status`,
+    usage: '/tenant/usage',
   },
   plans: {
-    list: '/api/v1/superadmin/plans',
-    status: (id: string) =>
-      `/api/v1/superadmin/plans/${id}/status`,
+    list: '/plans',
+    status: (id: string) => `/plans/${id}/status`,
   },
 } as const;

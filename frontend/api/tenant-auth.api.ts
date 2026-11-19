@@ -1,12 +1,17 @@
-import { apiClient, localClient } from '@/lib/axios';
-import { ENDPOINTS, LOCAL_ENDPOINTS } from './endpoints';
-import { mockClearTenantSession, mockGetTenantSession, mockTenantLogin } from './mock/mock-tenant-auth';
-import type { LoginFormValues } from '@/components/auth/login.schema';
-import type { TenantAdminUser, TenantLoginResponse } from '@/features/admin/auth/types/auth.types';
+import { api } from '@/lib/api';
+import { clearToken, getTenantSlug, setTenantSlug } from '@/lib/token-storage';
+import { slugify } from '@/lib/utils';
+import { ENDPOINTS } from './endpoints';
+import {
+  mockChangeTenantPassword,
+  mockClearTenantSession,
+  mockGetTenantSession,
+} from './mock/mock-tenant-auth';
+import type { TenantAdminUser } from '@/features/admin/auth/types/auth.types';
 
 const MOCK = process.env.NEXT_PUBLIC_MOCK_API === 'true';
 
-// Backend /tenant/auth/me response shape (Swagger-oda match pannunga)
+// Backend /tenant/auth/me response shape (Swagger match)
 interface RawTenantUser {
   id: string | number;
   name?: string;
@@ -16,27 +21,32 @@ interface RawTenantUser {
   role?: string;
   tenant_id?: string | number;
   tenant_name?: string;
+  tenant_slug?: string;
+  must_reset_password?: boolean;
 }
 
-export async function tenantLogin(payload: LoginFormValues): Promise<TenantLoginResponse> {
-  if (MOCK) {
-    // 1. browser-la mock database-la credentials verify
-    const user = await mockTenantLogin(payload.email, payload.password);
-    // 2. server cookie set pannum
-    const { data } = await localClient.post<TenantLoginResponse>(LOCAL_ENDPOINTS.tenantLogin, {
-      mock: true,
-      email: user.email,
-    });
-    return data;
-  }
+export interface ChangePasswordPayload {
+  currentPassword: string;
+  newPassword: string;
+}
 
-  const { data } = await localClient.post<TenantLoginResponse>(LOCAL_ENDPOINTS.tenantLogin, payload);
-  return data;
+function toTenantUser(data: RawTenantUser): TenantAdminUser {
+  const tenantName = data.tenant_name ?? '';
+  return {
+    id: String(data.id),
+    name: data.name ?? ([data.first_name, data.last_name].filter(Boolean).join(' ') || data.email),
+    email: data.email,
+    role: data.role ?? 'admin',
+    tenantId: String(data.tenant_id ?? ''),
+    tenantName,
+    tenantSlug: data.tenant_slug ?? (slugify(tenantName) || String(data.tenant_id ?? '')),
+    mustResetPassword: data.must_reset_password ?? false,
+  };
 }
 
 export async function tenantLogout(): Promise<void> {
   if (MOCK) mockClearTenantSession();
-  await localClient.post(LOCAL_ENDPOINTS.tenantLogout);
+  clearToken('tenant');
 }
 
 export async function getTenantMe(): Promise<TenantAdminUser> {
@@ -49,17 +59,17 @@ export async function getTenantMe(): Promise<TenantAdminUser> {
         role: 'admin',
         tenantId: '',
         tenantName: 'Your organization',
+        tenantSlug: getTenantSlug() ?? '',
       }
     );
   }
+  return toTenantUser(await api.get<RawTenantUser>(ENDPOINTS.tenantAuth.me));
+}
 
-  const { data } = await apiClient.get<RawTenantUser>(ENDPOINTS.tenantAuth.me);
-  return {
-    id: String(data.id),
-    name: data.name ?? ([data.first_name, data.last_name].filter(Boolean).join(' ') || data.email),
-    email: data.email,
-    role: data.role ?? 'admin',
-    tenantId: String(data.tenant_id ?? ''),
-    tenantName: data.tenant_name ?? '',
-  };
+export async function changeTenantPassword(payload: ChangePasswordPayload): Promise<void> {
+  if (MOCK) return mockChangeTenantPassword(payload.currentPassword, payload.newPassword);
+  await api.post(ENDPOINTS.tenantAuth.changePassword, {
+    current_password: payload.currentPassword,
+    new_password: payload.newPassword,
+  });
 }

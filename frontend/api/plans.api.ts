@@ -1,4 +1,4 @@
-import { apiClient } from '@/lib/axios';
+import { api } from '@/lib/api';
 import { ENDPOINTS } from './endpoints';
 import { mockCreatePlan, mockGetPlanList, mockGetPlanOptions, mockUpdatePlanStatus } from './mock/mock-db';
 import type { CreatePlanValues } from '@/features/super-admin/plans/schemas/plan.schema';
@@ -7,7 +7,7 @@ import type { Plan } from '@/features/super-admin/tenants/types/tenants.types';
 
 const MOCK = process.env.NEXT_PUBLIC_MOCK_API === 'true';
 
-// ---- Backend response shape (Swagger-oda match pannunga) ----
+// ---- Backend response shape (Swagger-oda match) ----
 interface RawPlan {
   id: string | number;
   name: string;
@@ -53,7 +53,7 @@ function toPlan(r: RawPlan): PlanItem {
 }
 
 async function fetchPlans(): Promise<PlanItem[]> {
-  const { data } = await apiClient.get<RawPlan[] | RawPlanList>(ENDPOINTS.plans.list);
+  const data = await api.get<RawPlan[] | RawPlanList>(ENDPOINTS.plans.list);
   const list = Array.isArray(data) ? data : (data.items ?? data.data ?? []);
   return list.map(toPlan);
 }
@@ -73,7 +73,7 @@ export async function getPlans(): Promise<Plan[]> {
 
 export async function createPlan(v: CreatePlanValues): Promise<void> {
   if (MOCK) return mockCreatePlan(v);
-  await apiClient.post(ENDPOINTS.plans.list, {
+  await api.post(ENDPOINTS.plans.list, {
     name: v.name.trim(),
     code: v.code.trim(),
     description: v.description?.trim() || null,
@@ -92,5 +92,5 @@ export async function createPlan(v: CreatePlanValues): Promise<void> {
 
 export async function updatePlanStatus(id: string, isActive: boolean): Promise<void> {
   if (MOCK) return mockUpdatePlanStatus(id, isActive);
-  await apiClient.patch(ENDPOINTS.plans.status(id), { is_active: isActive });
+  await api.patch(ENDPOINTS.plans.status(id), { is_active: isActive });
 }

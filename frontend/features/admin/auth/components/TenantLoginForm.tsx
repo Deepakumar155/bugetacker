@@ -11,7 +11,7 @@ export default function TenantLoginForm() {
       title="Admin Login"
       subtitle="Sign in to your organization workspace"
       notice="Use the credentials shared by your platform administrator. Unauthorized access attempts are logged."
-      footer="INAI Sapiens · Bug Tracker"
+      footer="INAI Bug Tracker"
       emailPlaceholder="admin@yourcompany.com"
       isLoading={isLoading}
       errorMessage={errorMessage}

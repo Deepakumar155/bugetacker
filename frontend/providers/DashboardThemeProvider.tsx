@@ -8,7 +8,6 @@ export type ColorMode = 'light' | 'dark';
 
 const STORAGE_KEY = 'dashboard_color_mode';
 
-// Custom theme colors (sidebar/header background, active menu color)
 declare module '@mui/material/styles' {
   interface Palette {
     chrome: string;
@@ -54,7 +53,6 @@ export const useColorMode = () => useContext(ColorModeContext);
 export default function DashboardThemeProvider({ children }: { children: ReactNode }) {
   const [mode, setMode] = useState<ColorMode>('dark');
 
-  // Save pannina mode-a load pannum
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(STORAGE_KEY);

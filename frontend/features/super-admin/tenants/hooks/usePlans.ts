@@ -5,5 +5,5 @@ import { getPlans } from '@/api/plans.api';
 import { queryKeys } from '@/lib/query-keys';
 
 export function usePlans() {
-  return useQuery({ queryKey: queryKeys.plans.all, queryFn: getPlans, staleTime: 5 * 60_000 });
+  return useQuery({ queryKey: queryKeys.plans.options, queryFn: getPlans, staleTime: 5 * 60_000 });
 }

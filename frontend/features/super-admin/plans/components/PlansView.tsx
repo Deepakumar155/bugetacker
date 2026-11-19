@@ -9,7 +9,7 @@ import PageContainer from '@/components/layout/PageContainer/PageContainer';
 import PageHeader from '@/components/layout/PageHeader/PageHeader';
 import Button from '@/components/ui/Button/Button';
 import { useToast } from '@/components/feedback/Toast/Toast';
-import { getErrorMessage } from '@/lib/axios';
+import { getErrorMessage } from '@/lib/api-error';
 import { usePlanList } from '../hooks/usePlanList';
 import { useTogglePlanStatus } from '../hooks/useTogglePlanStatus';
 import type { PlanItem } from '../types/plan.types';

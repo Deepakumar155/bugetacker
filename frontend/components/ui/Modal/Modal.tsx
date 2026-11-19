@@ -12,11 +12,12 @@ interface ModalProps {
   open: boolean;
   onClose: () => void;
   title: string;
+  subtitle?: string;
   children: ReactNode;
   width?: number;
 }
 
-export default function Modal({ open, onClose, title, children, width = 640 }: ModalProps) {
+export default function Modal({ open, onClose, title, subtitle, children, width = 640 }: ModalProps) {
   return (
     <Dialog
       open={open}
@@ -47,9 +48,14 @@ export default function Modal({ open, onClose, title, children, width = 640 }: M
           borderColor: 'divider',
         }}
       >
-        <Typography component="h2" sx={{ fontSize: 18, fontWeight: 600 }}>
-          {title}
-        </Typography>
+        <Box sx={{ minWidth: 0 }}>
+          <Typography component="h2" sx={{ fontSize: 18, fontWeight: 600 }}>
+            {title}
+          </Typography>
+          {subtitle && (
+            <Typography sx={{ mt: 0.25, fontSize: 13, color: 'text.secondary' }}>{subtitle}</Typography>
+          )}
+        </Box>
         <IconButton onClick={onClose} aria-label="Close" size="small" sx={{ bgcolor: (t) => overlay(t, 0.06) }}>
           <CloseIcon fontSize="small" />
         </IconButton>

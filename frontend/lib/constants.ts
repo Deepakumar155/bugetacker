@@ -1,14 +1,14 @@
 export const ROUTES = {
   superAdmin: {
-    login: '/super-admin/login',
+    login: '/login',
     dashboard: '/super-admin/dashboard',
     tenants: '/super-admin/tenants',
     plans: '/super-admin/plans',
   },
   admin: {
-    login: '/admin/login',
-    dashboard: '/admin/dashboard',
+    login: '/login',
     projects: '/admin/projects',
-    teams: '/admin/teams',
+    users: '/admin/users',          
+    
   },
 } as const;

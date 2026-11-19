@@ -3,7 +3,7 @@
 import { useMutation } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { superAdminLogin } from '@/api/auth.api';
-import { getErrorMessage } from '@/lib/axios';
+import { getErrorMessage } from '@/lib/api-error';
 import { ROUTES } from '@/lib/constants';
 
 export function useLogin() {

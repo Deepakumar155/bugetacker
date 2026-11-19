@@ -28,12 +28,10 @@ const TONES: Record<'dark' | 'light', Record<Tone, ToneColors>> = {
   },
 };
 
-// Current theme mode-ku thagundha icon / chip colors
 export function toneOf(theme: Theme, tone: Tone): ToneColors {
   return TONES[theme.palette.mode][tone];
 }
 
-// Dark-la veLLai wash, light-la karuppu wash (hover, subtle backgrounds)
 export function overlay(theme: Theme, opacity: number): string {
   return alpha(theme.palette.text.primary, opacity);
 }

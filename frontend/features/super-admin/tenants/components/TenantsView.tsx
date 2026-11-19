@@ -11,7 +11,7 @@ import Pagination from '@/components/data-display/Pagination/Pagination';
 import Button from '@/components/ui/Button/Button';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { useDebounce } from '@/hooks/useDebounce';
-import { getErrorMessage } from '@/lib/axios';
+import { getErrorMessage } from '@/lib/api-error';
 import { useTenants } from '../hooks/useTenants';
 import { usePlans } from '../hooks/usePlans';
 import { useToggleTenantStatus } from '../hooks/useToggleTenantStatus';
@@ -20,6 +20,8 @@ import TenantStats from './TenantStats';
 import TenantFilters from './TenantFilters';
 import TenantsTable from './TenantsTable';
 import CreateTenantModal from './CreateTenantModel';
+import EditTenantModal from './EditTenantModal';
+import ResetAdminPasswordModal from './ResetAdminPasswordModal';
 
 export default function TenantsView() {
   const toast = useToast();
@@ -30,6 +32,8 @@ export default function TenantsView() {
   const [planId, setPlanId] = useState('all');
   const [status, setStatus] = useState<TenantStatusFilter>('all');
   const [createOpen, setCreateOpen] = useState(false);
+    const [editTenant, setEditTenant] = useState<Tenant | null>(null);
+  const [resetTenant, setResetTenant] = useState<Tenant | null>(null);
 
   const debouncedSearch = useDebounce(search, 400);
 
@@ -109,8 +113,8 @@ export default function TenantsView() {
             loading={isFetching}
             togglingId={togglingId}
             onToggleStatus={handleToggle}
-            onEdit={() => toast.info('Edit tenant: adutha step-la varum')}
-            onResetPassword={() => toast.info('Reset password: adutha step-la varum')}
+            onEdit={setEditTenant}
+            onResetPassword={setResetTenant}
           />
           <Pagination
             page={page}
@@ -126,6 +130,8 @@ export default function TenantsView() {
       </Box>
 
       <CreateTenantModal open={createOpen} onClose={() => setCreateOpen(false)} />
+      <EditTenantModal open={!!editTenant} tenant={editTenant} onClose={() => setEditTenant(null)} />
+      <ResetAdminPasswordModal open={!!resetTenant} tenant={resetTenant} onClose={() => setResetTenant(null)} />
     </PageContainer>
   );
 }

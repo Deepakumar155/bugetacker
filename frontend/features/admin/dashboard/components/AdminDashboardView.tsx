@@ -12,14 +12,14 @@ import PageHeader from '@/components/layout/PageHeader/PageHeader';
 import StatCard from '@/components/data-display/StatCard/StatCard';
 import ActionCard from '@/components/ui/ActionCard/ActionCard';
 import Card from '@/components/ui/Card/Card';
-import { ROUTES } from '@/lib/constants';
+import { tenantRoute } from '@/lib/tenant-path';
 import { useTenantCurrentUser } from '../../auth/hooks/useTenantCurrentUser';
 import { overlay } from '@/lib/ui-colors';
-// STATIC DATA: Projects / Bugs / Teams build pannina apram real API-la irundhu varum
+import { useProjects } from '../../projects/hooks/useProjects';
+import { useUsers } from '../../users/hooks/useUsers';
+import {ROUTES} from '@/lib/constants'
 const STATS = {
-  projects: 8,
-  openBugs: 47,
-  teamMembers: 32,
+openBugs: 47,
   resolvedThisWeek: 19,
 };
 
@@ -36,7 +36,11 @@ const BUGS_BY_STATUS = [
 
 export default function AdminDashboardView() {
   const { data: user } = useTenantCurrentUser();
-
+    // limit: 1 -> list venaam, total count mattum
+  const { data: projects } = useProjects({ page: 1, limit: 1, search: '', status: 'all' });
+  const { data: members } = useUsers({ page: 1, limit: 1, search: '', role: 'all', status: 'all' });
+  const slug = user?.tenantSlug ?? '';
+  
   return (
     <PageContainer>
       <PageHeader
@@ -46,9 +50,9 @@ export default function AdminDashboardView() {
 
       <Box sx={{ display: 'grid', gap: 4 }}>
         <Box sx={{ display: 'grid', gap: 2.25, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(4, 1fr)' } }}>
-          <StatCard label="Total Projects" value={STATS.projects} icon={FolderOpenOutlinedIcon} tone="indigo" />
+          <StatCard label="Total Projects" value={projects?.total ?? 0} icon={FolderOpenOutlinedIcon} tone="indigo" />
           <StatCard label="Open Bugs" value={STATS.openBugs} icon={BugReportOutlinedIcon} tone="amber" />
-          <StatCard label="Team Members" value={STATS.teamMembers} icon={GroupsOutlinedIcon} tone="blue" />
+          <StatCard label="Team Members" value={members?.total ?? 0} icon={GroupsOutlinedIcon} tone="blue" />
           <StatCard label="Resolved This Week" value={STATS.resolvedThisWeek} icon={TaskAltOutlinedIcon} tone="green" />
         </Box>
 
@@ -96,14 +100,14 @@ bgcolor: alpha('#6366F1', 0.2),
           <ActionCard
             title="Manage Projects"
             description="Create and manage your projects"
-            href={ROUTES.admin.projects}
+            href={tenantRoute(slug, 'projects')}
             icon={FolderOpenOutlinedIcon}
             tone="indigo"
           />
-          <ActionCard
-            title="Manage Teams"
-            description="Build tester and developer teams"
-            href={ROUTES.admin.teams}
+            <ActionCard
+            title="Manage Users"
+            description="Add developers and testers"
+            href={ROUTES.admin.users}
             icon={GroupsOutlinedIcon}
             tone="green"
           />

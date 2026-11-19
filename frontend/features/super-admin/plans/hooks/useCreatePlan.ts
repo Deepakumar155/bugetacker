@@ -9,7 +9,6 @@ export function useCreatePlan() {
 
   return useMutation({
     mutationFn: createPlan,
-    // plans table + tenant create modal dropdown rendum refresh aagum
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.plans.all }),
   });
 }

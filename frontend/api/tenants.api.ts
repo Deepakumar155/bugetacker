@@ -1,4 +1,4 @@
-import { apiClient } from '@/lib/axios';
+import { api } from '@/lib/api';
 import { ENDPOINTS } from './endpoints';
 import type { CreateTenantValues } from '@/features/super-admin/tenants/schemas/tenant.schema';
 import type {
@@ -7,10 +7,20 @@ import type {
   TenantListResult,
   TenantStats,
 } from '@/features/super-admin/tenants/types/tenants.types';
-import { mockCreateTenant, mockGetStats, mockGetTenants, mockUpdateStatus } from '../api/mock/mock-db';
+import type { EditTenantValues } from '@/features/super-admin/tenants/schemas/edit-tenant.schema';
+import type { ResetPasswordValues } from '@/features/super-admin/tenants/schemas/reset-password.schema';
+import {
+  mockCreateTenant,
+  mockGetStats,
+  mockGetTenants,
+  mockResetAdminPassword,
+  mockUpdateStatus,
+  mockUpdateTenant,
+} from './mock/mock-db';
 
 const MOCK = process.env.NEXT_PUBLIC_MOCK_API === 'true';
-// ---- Backend response shapes (Swagger-oda match pannunga) ----
+
+// ---- Backend response shapes (Swagger match ) ----
 interface RawTenant {
   id: string | number;
   name: string;
@@ -23,6 +33,10 @@ interface RawTenant {
   max_users?: number;
   max_employees?: number;
   admin_email?: string;
+   admin_phone?: string | null;
+  domain?: string | null;
+  industry?: string | null;
+  max_admins?: number;
   is_active?: boolean;
   status?: string;
   created_at: string;
@@ -51,14 +65,18 @@ function toTenant(r: RawTenant): Tenant {
     usersCount: r.users_count ?? r.current_users ?? 0,
     maxUsers: r.max_users ?? r.max_employees ?? 0,
     adminEmail: r.admin_email ?? '-',
+        adminPhone: r.admin_phone ?? '',
+    domain: r.domain ?? '',
+    industry: r.industry ?? '',
+    maxAdmins: r.max_admins,
     isActive: r.is_active ?? r.status === 'active',
     createdAt: r.created_at,
   };
 }
 
 export async function getTenants(params: TenantListParams): Promise<TenantListResult> {
-    if (MOCK) return mockGetTenants(params);
-  const { data } = await apiClient.get<RawTenantList | RawTenant[]>(ENDPOINTS.tenants.list, {
+  if (MOCK) return mockGetTenants(params);
+  const data = await api.get<RawTenantList | RawTenant[]>(ENDPOINTS.tenants.list, {
     params: {
       page: params.page,
       limit: params.limit,
@@ -68,7 +86,7 @@ export async function getTenants(params: TenantListParams): Promise<TenantListRe
     },
   });
 
-  // Backend simple array kudutha: filter + pagination frontend-la pannum
+
   if (Array.isArray(data)) {
     const q = params.search.trim().toLowerCase();
     const all = data.map(toTenant).filter((t) => {
@@ -86,8 +104,9 @@ export async function getTenants(params: TenantListParams): Promise<TenantListRe
   return { items: list.map(toTenant), total: data.total ?? data.total_count ?? list.length };
 }
 
-export async function getTenantStats(): Promise<TenantStats> {  if (MOCK) return mockGetStats();
-  const { data } = await apiClient.get<RawStats>(ENDPOINTS.tenants.stats);
+export async function getTenantStats(): Promise<TenantStats> {
+  if (MOCK) return mockGetStats();
+  const data = await api.get<RawStats>(ENDPOINTS.tenants.stats);
   const total = data.total_tenants ?? 0;
   const active = data.active_tenants ?? 0;
   return {
@@ -102,9 +121,9 @@ export async function getTenantStats(): Promise<TenantStats> {  if (MOCK) return
   };
 }
 
-export async function createTenant(v: CreateTenantValues): Promise<void> { if (MOCK) return mockCreateTenant(v);
-
-  await apiClient.post(ENDPOINTS.tenants.list, {
+export async function createTenant(v: CreateTenantValues): Promise<void> {
+  if (MOCK) return mockCreateTenant(v);
+  await api.post(ENDPOINTS.tenants.list, {
     name: v.name.trim(),
     slug: v.slug.trim(),
     domain: v.domain?.trim() || null,
@@ -121,6 +140,29 @@ export async function createTenant(v: CreateTenantValues): Promise<void> { if (M
   });
 }
 
-export async function updateTenantStatus(id: string, isActive: boolean): Promise<void> { if (MOCK) return mockUpdateStatus(id, isActive);
-  await apiClient.patch(ENDPOINTS.tenants.status(id), { is_active: isActive });
+export async function updateTenantStatus(id: string, isActive: boolean): Promise<void> {
+  if (MOCK) return mockUpdateStatus(id, isActive);
+  await api.patch(ENDPOINTS.tenants.status(id), { is_active: isActive });
+}
+export async function updateTenant(id: string, v: EditTenantValues): Promise<void> {
+  if (MOCK) return mockUpdateTenant(id, v);
+  await api.patch(ENDPOINTS.tenants.detail(id), {
+    name: v.name.trim(),
+    admin_email: v.adminEmail.trim(),
+    admin_phone: v.adminPhone?.trim() || null,
+    industry: v.industry?.trim() || null,
+    domain: v.domain?.trim() || null,
+    plan_id: v.planId,
+    max_employees: Number(v.maxEmployees),
+    max_admins: Number(v.maxAdmins),
+    is_active: v.status === 'active',
+  });
+}
+
+export async function resetTenantAdminPassword(id: string, v: ResetPasswordValues): Promise<void> {
+  if (MOCK) return mockResetAdminPassword(id, v.temporaryPassword, v.requirePasswordReset);
+  await api.post(ENDPOINTS.tenants.resetPassword(id), {
+    temporary_password: v.temporaryPassword,
+    require_password_reset: v.requirePasswordReset,
+  });
 }

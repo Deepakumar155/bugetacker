@@ -9,6 +9,10 @@ export interface Tenant {
   usersCount: number;
   maxUsers: number;
   adminEmail: string;
+   adminPhone?: string;     
+  domain?: string;         
+  industry?: string;       
+  maxAdmins?: number; 
   isActive: boolean;
   createdAt: string;
 }

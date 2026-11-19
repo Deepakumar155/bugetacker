@@ -19,7 +19,7 @@ import Input from '@/components/ui/Input/Input';
 import Modal from '@/components/ui/Modal/Modal';
 import Select from '@/components/ui/Select/Select';
 import { useToast } from '@/components/feedback/Toast/Toast';
-import { getErrorMessage } from '@/lib/axios';
+import { getErrorMessage } from '@/lib/api-error';
 import { generatePassword, slugify } from '@/lib/utils';
 import { createTenantSchema, type CreateTenantValues } from '../schemas/tenant.schema';
 import { useCreateTenant } from '../hooks/useCreateTenant';

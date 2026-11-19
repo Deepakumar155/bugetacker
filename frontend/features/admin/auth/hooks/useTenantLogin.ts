@@ -3,17 +3,16 @@
 import { useMutation } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { tenantLogin } from '@/api/tenant-auth.api';
-import { getErrorMessage } from '@/lib/axios';
-import { ROUTES } from '@/lib/constants';
+import { getErrorMessage } from '@/lib/api-error';
+import { tenantRoute } from '@/lib/tenant-path';
 
 export function useTenantLogin() {
   const router = useRouter();
 
   const mutation = useMutation({
     mutationFn: tenantLogin,
-    onSuccess: () => {
-      router.replace(ROUTES.admin.dashboard);
-      router.refresh();
+    onSuccess: ({ tenantSlug, mustResetPassword }) => {
+      router.replace(tenantRoute(tenantSlug, mustResetPassword ? 'change-password' : 'dashboard'));
     },
   });
 

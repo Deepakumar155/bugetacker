@@ -13,8 +13,8 @@ import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
 import PeopleOutlinedIcon from '@mui/icons-material/PeopleOutlined';
 import BarChartOutlinedIcon from '@mui/icons-material/BarChartOutlined';
 import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
-
-export const SIDEBAR_WIDTH = 288;
+import { tenantRoute } from '@/lib/tenant-path';
+export const SIDEBAR_WIDTH = 250;
 export const SIDEBAR_COLLAPSED_WIDTH = 76;
 export const HEADER_HEIGHT = 67;
 
@@ -35,13 +35,13 @@ export const SUPER_ADMIN_NAV: NavItem[] = [
   // { label: 'Audit Logs', href: '/super-admin/audit-logs', icon: DescriptionOutlinedIcon },
 ];
 
-export const ADMIN_NAV: NavItem[] = [
-  { label: 'Dashboard', href: '/admin/dashboard', icon: GridViewOutlinedIcon },
-  // { label: 'Projects', href: '/admin/projects', icon: FolderOpenOutlinedIcon },
-  // { label: 'Bugs', href: '/admin/bugs', icon: BugReportOutlinedIcon },
-  // { label: 'Teams', href: '/admin/teams', icon: GroupsOutlinedIcon },
-  // { label: 'Users', href: '/admin/users', icon: PeopleOutlinedIcon },
-  // { label: 'Reports', href: '/admin/reports', icon: BarChartOutlinedIcon },
-  // { label: 'Audit Logs', href: '/admin/audit-logs', icon: DescriptionOutlinedIcon },
-  // { label: 'Settings', href: '/admin/settings', icon: SettingsOutlinedIcon },
+export const getAdminNav = (slug: string): NavItem[] => [
+  { label: 'Dashboard', href: tenantRoute(slug, 'dashboard'), icon: GridViewOutlinedIcon },
+  { label: 'Projects', href: tenantRoute(slug, 'projects'), icon: FolderOpenOutlinedIcon },
+  // { label: 'Bugs', href: tenantRoute(slug, 'bugs'), icon: BugReportOutlinedIcon },
+  // { label: 'Teams', href: tenantRoute(slug, 'teams'), icon: GroupsOutlinedIcon },
+  { label: 'Users', href: tenantRoute(slug, 'users'), icon: PeopleOutlinedIcon },
+  // { label: 'Reports', href: tenantRoute(slug, 'reports'), icon: BarChartOutlinedIcon },
+  // { label: 'Audit Logs', href: tenantRoute(slug, 'audit-logs'), icon: DescriptionOutlinedIcon },
+  // { label: 'Settings', href: tenantRoute(slug, 'settings'), icon: SettingsOutlinedIcon },
 ];

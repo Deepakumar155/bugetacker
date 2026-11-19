@@ -69,8 +69,8 @@ function SidebarBody({ items, badge, collapsed, onToggle, onNavigate }: BodyProp
           <>
             <Image
               src={isDark ? '/images/logo-white.svg' : '/images/logo.svg'}
-              alt="INAI Sapiens"
-              width={150}
+              alt="INAI Bug Tracer"
+              width={200}
               height={32}
               priority
             />
@@ -78,9 +78,9 @@ function SidebarBody({ items, badge, collapsed, onToggle, onNavigate }: BodyProp
               sx={{
                 mt: 0.5,
                 px: 1,
-                py: 0.25,
+                
                 borderRadius: '4px',
-                fontSize: 11,
+                fontSize: 10,
                 fontWeight: 600,
                 letterSpacing: 0.5,
                 color: (t) => t.palette.accent,
@@ -95,7 +95,7 @@ function SidebarBody({ items, badge, collapsed, onToggle, onNavigate }: BodyProp
         )}
       </Box>
 
-      <Box component="nav" sx={{ flex: 1, p: 1.25, display: 'grid', gap: 0.5, alignContent: 'start', overflowY: 'auto' }}>
+      <Box component="nav" sx={{ flex: 1,p:1, display: 'grid', gap: 0.5, alignContent: 'start', overflowY: 'auto' }}>
         {items.map(({ label, href, icon: Icon }) => {
           const active = pathname === href || pathname.startsWith(`${href}/`);
           return (
@@ -110,7 +110,7 @@ function SidebarBody({ items, badge, collapsed, onToggle, onNavigate }: BodyProp
                   justifyContent: collapsed ? 'center' : 'flex-start',
                   gap: 1.75,
                   height: 44,
-                  px: collapsed ? 0 : 1.75,
+                  px: collapsed ? 0 : 1,
                   borderRadius: '10px',
                   border: '1px solid',
                   borderColor: active ? alpha('#6366F1', 0.4) : 'transparent',
@@ -124,9 +124,9 @@ function SidebarBody({ items, badge, collapsed, onToggle, onNavigate }: BodyProp
                   },
                 }}
               >
-                <Icon sx={{ fontSize: 22 }} />
+                <Icon sx={{ fontSize: 18 }} />
                 {!collapsed && (
-                  <Typography component="span" sx={{ fontSize: 15, fontWeight: 500, color: 'inherit' }}>
+                  <Typography component="span" sx={{ fontSize: 13, fontWeight: 500, color: 'inherit' }}>
                     {label}
                   </Typography>
                 )}

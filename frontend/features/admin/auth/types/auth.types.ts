@@ -5,8 +5,6 @@ export interface TenantAdminUser {
   role: string;
   tenantId: string;
   tenantName: string;
-}
-
-export interface TenantLoginResponse {
-  success: boolean;
+  tenantSlug: string;
+  mustResetPassword?: boolean;
 }

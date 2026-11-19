@@ -9,7 +9,8 @@ import type {
   TenantListResult,
   TenantStats,
 } from '@/features/super-admin/tenants/types/tenants.types';
-
+import { hashPassword } from './mock-crypto';
+import type { EditTenantValues } from '@/features/super-admin/tenants/schemas/edit-tenant.schema';
 const TENANTS_KEY = 'mock_tenants_v1';
 const PLANS_KEY = 'mock_plans_v1';
 const ALL_MODULES = PLAN_MODULES.map((m) => m.key);
@@ -91,15 +92,17 @@ const SEED_TENANTS: Tenant[] = [
 ];
 
 const loadPlans = () => read<PlanItem[]>(PLANS_KEY, SEED_PLANS);
+export const saveTenants = (tenants: Tenant[]) => write(TENANTS_KEY, tenants);
 export const loadTenants = () => read<Tenant[]>(TENANTS_KEY, SEED_TENANTS);
 // ---------------- Tenant admin accounts (login credentials, MOCK ONLY: plain text) ----------------
 const ADMINS_KEY = 'mock_tenant_admins_v1';
-const SEED_ADMIN_PASSWORD = 'Tenant@123'; // seed tenants ellam-kum idhe password
+export const SEED_ADMIN_PASSWORD = 'Tenant@123'; // demo (seed) tenants-ku mattum
 
 export interface MockTenantAdmin {
   tenantId: string;
   email: string;
-  password: string;
+  passwordHash?: string; 
+  isSeed?: boolean; 
   firstName: string;
   lastName: string;
   requirePasswordReset: boolean;
@@ -108,7 +111,7 @@ export interface MockTenantAdmin {
 const SEED_ADMINS: MockTenantAdmin[] = SEED_TENANTS.map((t) => ({
   tenantId: t.id,
   email: t.adminEmail,
-  password: SEED_ADMIN_PASSWORD,
+  isSeed: true,
   firstName: t.name,
   lastName: 'Admin',
   requirePasswordReset: false,
@@ -221,6 +224,10 @@ export async function mockCreateTenant(v: CreateTenantValues): Promise<void> {
     usersCount: 1,
     maxUsers: Number(v.maxEmployees),
     adminEmail: v.adminEmail.trim(),
+    adminPhone: v.adminPhone?.trim() ?? '',     
+    domain: v.domain?.trim() ?? '',             
+    industry: v.industry?.trim() ?? '',         
+    maxAdmins: Number(v.maxAdmins),
     isActive: true,
     createdAt: new Date().toISOString(),
   };
@@ -229,16 +236,61 @@ export async function mockCreateTenant(v: CreateTenantValues): Promise<void> {
     {
       tenantId: tenant.id,
       email: tenant.adminEmail,
-      password: v.temporaryPassword,
+      passwordHash: await hashPassword(tenant.adminEmail, v.temporaryPassword),
       firstName: v.adminFirstName.trim(),
       lastName: v.adminLastName.trim(),
       requirePasswordReset: v.requirePasswordReset,
     },
     ...loadAdmins(),
+    
   ]);
+  
 }
+export const saveAdmins = (admins: MockTenantAdmin[]) => write(ADMINS_KEY, admins);
 
 export async function mockUpdateStatus(id: string, isActive: boolean): Promise<void> {
   await delay(200);
   write(TENANTS_KEY, loadTenants().map((t) => (t.id === id ? { ...t, isActive } : t)));
+}
+export async function mockUpdateTenant(id: string, v: EditTenantValues): Promise<void> {
+  await delay(400);
+  const list = loadTenants();
+  if (!list.some((t) => t.id === id)) throw new Error('Tenant not found.');
+
+  const email = v.adminEmail.trim();
+  if (list.some((t) => t.id !== id && t.adminEmail.toLowerCase() === email.toLowerCase())) {
+    throw new Error('Admin email already in use.');
+  }
+  const plan = loadPlans().find((p) => p.id === v.planId);
+  if (!plan) throw new Error('Selected plan no longer exists.');
+
+  write(
+    TENANTS_KEY,
+    list.map((t) =>
+      t.id === id
+        ? {
+            ...t,
+            name: v.name.trim(),
+            adminEmail: email,
+            adminPhone: v.adminPhone?.trim() ?? '',
+            industry: v.industry?.trim() ?? '',
+            domain: v.domain?.trim() ?? '',
+            planId: plan.id,
+            planName: plan.name,
+            maxUsers: Number(v.maxEmployees),
+            maxAdmins: Number(v.maxAdmins),
+            isActive: v.status === 'active',
+          }
+        : t,
+    ),
+  );
+  // admin login email-um maaranum
+  write(ADMINS_KEY, loadAdmins().map((a) => (a.tenantId === id ? { ...a, email } : a)));
+}
+
+export async function mockResetAdminPassword(tenantId: string, password: string, requirePasswordReset: boolean): Promise<void> {
+  await delay(300);
+  const admins = loadAdmins();
+  if (!admins.some((a) => a.tenantId === tenantId)) throw new Error('Tenant admin not found.');
+  write(ADMINS_KEY, admins.map((a) => (a.tenantId === tenantId ? { ...a, password, requirePasswordReset } : a)));
 }

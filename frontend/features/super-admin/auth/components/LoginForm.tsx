@@ -11,7 +11,7 @@ export default function LoginForm() {
       title="Super Admin Login"
       subtitle="Platform administration access only"
       notice="This portal is restricted to platform administrators. Unauthorized access attempts are logged."
-      footer="INAI Sapiens · Platform Administration"
+      footer="INAI Bug Tracer · Platform Administration"
       emailPlaceholder="admin@inaivia.com"
       isLoading={isLoading}
       errorMessage={errorMessage}

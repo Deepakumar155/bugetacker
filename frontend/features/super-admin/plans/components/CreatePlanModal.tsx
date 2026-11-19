@@ -11,7 +11,7 @@ import Modal from '@/components/ui/Modal/Modal';
 import Tabs from '@/components/ui/Tabs/Tabs';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { ALL_MODULE_KEYS, PLAN_MODULES } from '@/config/plan-modules';
-import { getErrorMessage } from '@/lib/axios';
+import { getErrorMessage } from '@/lib/api-error';
 import { createPlanSchema, type CreatePlanValues } from '../schemas/plan.schema';
 import { useCreatePlan } from '../hooks/useCreatePlan';
 import PlanDetailsTab from './PlanDetailsTab';
@@ -69,7 +69,6 @@ export default function CreatePlanModal({ open, onClose }: CreatePlanModalProps)
     });
   };
 
-  // Validation fail aana, error irukkura tab-ku thaanaa pogum
   const onInvalid = (errors: FieldErrors<CreatePlanValues>) => {
     const hasDetailErrors = Object.keys(errors).some((k) => k !== 'modules');
     setTab(hasDetailErrors ? 'details' : 'modules');

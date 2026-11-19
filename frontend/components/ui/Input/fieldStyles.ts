@@ -1,6 +1,5 @@
 import type { SxProps, Theme } from '@mui/material/styles';
 
-// Light (login) and dark (dashboard) rendum support pannum
 export const getFieldSx = (dense = false): SxProps<Theme> => ({
   '& .MuiOutlinedInput-root': {
     bgcolor: (t: Theme) => (t.palette.mode === 'dark' ? t.palette.background.default : '#fff'),
