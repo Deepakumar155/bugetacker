@@ -129,12 +129,6 @@ class TenantService:
                 recipient_name=recipient_name,
                 temporary_password=data.admin.password
             )
-
-            if email_sent:
-                print("Tenant admin email sent successfully!")
-            else:
-                print("Tenant created, but email sending failed!")
-
             return tenant, tenant_admin
 
         except ValueError:
