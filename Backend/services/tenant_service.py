@@ -1,7 +1,6 @@
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
-from services.email_service import send_tenant_credentials
 from models.tenant import Tenant
 from models.role import Role
 from models.user import User
@@ -123,12 +122,6 @@ class TenantService:
             db.refresh(tenant)
             db.refresh(tenant_admin)
 
-            recipient_name = f"{tenant_admin.first_name} {tenant_admin.last_name}".strip()
-            email_sent = send_tenant_credentials(
-                recipient_email=tenant_admin.email,
-                recipient_name=recipient_name,
-                temporary_password=data.admin.password
-            )
             return tenant, tenant_admin
 
         except ValueError:

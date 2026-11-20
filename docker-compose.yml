@@ -1,4 +1,15 @@
 services:
+
+  redis:
+    image: redis:7-alpine
+    container_name: bug-tracker-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    restart: unless-stopped
+
   backend:
     build:
       context: ./Backend
@@ -13,6 +24,8 @@ services:
     depends_on:
       database:
         condition: service_healthy
+      redis:
+        condition: service_started
     restart: unless-stopped
 
   frontend:
@@ -58,3 +71,5 @@ services:
 volumes:
   postgres_data:
     name: inai-bug_postgres_data
+  redis_data:
+    name: inai-bug_redis_data

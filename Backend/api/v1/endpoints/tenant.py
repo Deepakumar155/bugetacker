@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from core.database import get_db
@@ -10,6 +10,7 @@ from schemas.tenant import (
 )
 
 from services.tenant_service import TenantService
+from services.email_service import send_tenant_credentials
 
 
 router = APIRouter()
@@ -22,6 +23,7 @@ router = APIRouter()
 )
 def create_tenant(
     data: TenantCreate,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user=Depends(require_platform_admin)
 ):
@@ -31,6 +33,14 @@ def create_tenant(
         tenant, admin = TenantService.create_tenant(
             db,
             data
+        )
+
+        recipient_name = f"{admin.first_name} {admin.last_name}".strip()
+        background_tasks.add_task(
+            send_tenant_credentials,
+            admin.email,
+            recipient_name,
+            data.admin.password
         )
 
         return {

@@ -19,6 +19,7 @@ class Settings(BaseSettings):
 
     PUBLIC_KEY: str
     PRIVATE_KEY: str
+    REDIS_URL: str
 
     ALGORITHM: str = "RS256"
 

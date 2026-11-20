@@ -4,7 +4,7 @@ import jwt
 from jwt.exceptions import InvalidTokenError, ExpiredSignatureError
 from fastapi.security import HTTPBearer
 from pwdlib import PasswordHash
-from uuid import UUID
+from uuid import UUID, uuid4
 from core.config import settings
 
 
@@ -28,6 +28,7 @@ def create_token(user_id: UUID, role: str) -> str:
         "sub": str(user_id),
         "role": role,
         "type": "access",
+        "jti": str(uuid4()),
         "iat": now,
         "exp": now + timedelta(
             seconds=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
@@ -48,7 +49,7 @@ def validate_token(token: str) -> Optional[dict]:
             settings.PUBLIC_KEY,
             algorithms=[ALGORITHM],
             options={
-                "require": ["sub", "iat", "exp", "type", "role"]
+                "require": ["sub", "iat", "exp", "type", "role","jti"]
             }
         )
         if payload.get("type") != "access":

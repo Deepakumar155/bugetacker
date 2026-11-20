@@ -17,3 +17,4 @@ pwdlib[argon2]
 PyJWT[crypto]
 PyJWT
 alembic
+redis
