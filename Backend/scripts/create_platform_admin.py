@@ -1,4 +1,3 @@
-
 import sys
 from pathlib import Path
 from getpass import getpass
@@ -42,7 +41,8 @@ def register_platform_admin(db: Session):
         return
 
     # 2. Get registration details
-    username = input("Username: ").strip()
+    first_name = input("First name: ").strip()
+    last_name = input("Last name: ").strip()
     email = input("Email: ").strip().lower()
 
     password = getpass("Password: ")
@@ -70,7 +70,8 @@ def register_platform_admin(db: Session):
     # 5. Validate registration data
     try:
         user_data = UserCreate(
-            username=username,
+            first_name=first_name,
+            last_name=last_name,
             email=email,
             password=password,
             role_id=platform_role.id,
@@ -83,18 +84,7 @@ def register_platform_admin(db: Session):
         print(error)
         return
 
-    # 6. Check duplicate username
-    existing_username = db.scalar(
-        select(User.id).where(
-            func.lower(User.username) == user_data.username.lower()
-        )
-    )
-
-    if existing_username:
-        print("\nError: Username already exists.")
-        return
-
-    # 7. Check duplicate email
+    # 6. Check duplicate email
     existing_email = db.scalar(
         select(User.id).where(
             func.lower(User.email) == str(user_data.email).lower()
@@ -105,22 +95,24 @@ def register_platform_admin(db: Session):
         print("\nError: Email already exists.")
         return
 
-    # 8. Hash password
+    # 7. Hash password
     hashed_password = password_hasher.hash(user_data.password)
 
-    # 9. Create Platform Admin user
+    # 8. Create Platform Admin user
     admin = User(
-        username=user_data.username,
+        first_name=user_data.first_name,
+        last_name=user_data.last_name,
         email=str(user_data.email),
         password_hash=hashed_password,
         tenant_id=None,
         role_id=platform_role.id,
         is_platform_admin=True,
         is_active=True,
-        is_email_verified=False
+        is_email_verified=True,
+        must_change_password=False
     )
 
-    # 10. Save user to database
+    # 9. Save user to database
     try:
 
         db.add(admin)
@@ -132,7 +124,7 @@ def register_platform_admin(db: Session):
         print("========================================")
 
         print(f"User ID : {admin.id}")
-        print(f"Username: {admin.username}")
+        print(f"Name    : {admin.first_name} {admin.last_name}")
         print(f"Email   : {admin.email}")
         print(f"Role    : {platform_role.Role_name}")
         print(f"Tenant  : {admin.tenant_id}")
@@ -142,7 +134,7 @@ def register_platform_admin(db: Session):
 
     except IntegrityError:
         db.rollback()
-        print("\nRegistration failed: Duplicate username or email.")
+        print("\nRegistration failed: Duplicate email or database constraint violation.")
 
     except Exception as error:
         db.rollback()

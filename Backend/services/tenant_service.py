@@ -14,7 +14,7 @@ from repositories.tenant_repository import (
     UserRepository
 )
 
-from core.security import hash_password,generate_temporary_password
+from core.security import hash_password
 
 
 class TenantService:
@@ -23,10 +23,10 @@ class TenantService:
     def create_tenant(db: Session, data: TenantCreate):
 
         try:
-            temporary_password = generate_temporary_password()
             # 1. Normalize input
             tenant_slug = data.slug.strip().lower()
-            admin_username = data.admin.username.strip()
+            first_name = data.admin.first_name.strip()
+            last_name = data.admin.last_name.strip()
             admin_email = data.admin.email.strip().lower()
 
             # 2. Check duplicate tenant slug
@@ -46,6 +46,7 @@ class TenantService:
                 slug=tenant_slug,
                 domain=data.domain,
                 industry=data.industry,
+                email=data.email,
                 max_employees=data.max_employees,
                 max_admins=data.max_admins,
                 is_active=True
@@ -81,21 +82,7 @@ class TenantService:
                     tenant_admin_role
                 )
 
-            # 6. Check duplicate username
-            existing_username = (
-                UserRepository.get_by_tenant_username(
-                    db,
-                    tenant.id,
-                    admin_username
-                )
-            )
-
-            if existing_username:
-                raise ValueError(
-                    "Username already exists in this tenant"
-                )
-
-            # 7. Check duplicate email
+            # 6. Check duplicate email
             existing_email = (
                 UserRepository.get_by_tenant_email(
                     db,
@@ -109,12 +96,13 @@ class TenantService:
                     "Email already exists in this tenant"
                 )
 
-            # 8. Create tenant admin user
+            # 7. Create tenant admin user
             tenant_admin = User(
-                username=admin_username,
+                first_name=first_name,
+                last_name=last_name,
                 email=admin_email,
                 password_hash=hash_password(
-                    temporary_password
+                    data.admin.password
                 ),
                 tenant_id=tenant.id,
                 role_id=tenant_admin_role.id,
@@ -128,17 +116,18 @@ class TenantService:
                 tenant_admin
             )
 
-            # 9. Commit everything together
+            # 8. Commit everything together
             db.commit()
 
-            # 10. Refresh objects
+            # 9. Refresh objects
             db.refresh(tenant)
             db.refresh(tenant_admin)
 
+            recipient_name = f"{tenant_admin.first_name} {tenant_admin.last_name}".strip()
             email_sent = send_tenant_credentials(
                 recipient_email=tenant_admin.email,
-                username=tenant_admin.username,
-                temporary_password=temporary_password
+                recipient_name=recipient_name,
+                temporary_password=data.admin.password
             )
 
             if email_sent:

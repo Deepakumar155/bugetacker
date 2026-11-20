@@ -48,6 +48,11 @@ class Tenant(Base):
         nullable=True
     )
 
+    email: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True
+    )
+
     # Subscription / Plan
     plan_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),

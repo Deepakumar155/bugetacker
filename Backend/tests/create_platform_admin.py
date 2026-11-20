@@ -1,37 +1,40 @@
+from getpass import getpass
+from sqlalchemy import select, func
 
 from core.database import SessionLocal
 from core.security import hash_password
-
 from models.user import User
 from models.role import Role
 
-from getpass import getpass
 db = SessionLocal()
 
 try:
     # Check existing Platform Admin
-    existing = db.query(User).filter(
-        User.user_type == "PLATFORM_ADMIN",
-        User.tenant_id.is_(None)
-    ).first()
+    existing = db.scalar(
+        select(User).where(
+            User.is_platform_admin.is_(True),
+            User.tenant_id.is_(None)
+        )
+    )
 
     if existing:
         print("Platform Admin already exists")
         raise SystemExit
 
     # Get Platform Admin role
-    role = db.query(Role).filter(
-        Role.role_code == "PLATFORM_ADMIN",
-        Role.tenant_id.is_(None)
-    ).first()
+    role = db.scalar(
+        select(Role).where(
+            func.lower(Role.Role_name) == "platform_admin",
+            Role.tenant_id.is_(None)
+        )
+    )
 
     if not role:
         role = Role(
             tenant_id=None,
-            role_name="Platform Admin",
-            role_code="PLATFORM_ADMIN",
+            Role_name="platform_admin",
             description="Global platform administrator",
-            is_system_role=True,
+            permissions={"manage_all": True},
             is_active=True
         )
         db.add(role)
@@ -39,26 +42,26 @@ try:
 
     # Get credentials
     first_name = input("First name: ").strip()
-    username = input("Username: ").strip()
-    email = input("Email: ").strip()
+    last_name = input("Last name: ").strip()
+    email = input("Email: ").strip().lower()
     password = getpass("Password: ")
     confirm_password = getpass("Confirm password: ")
 
     if password != confirm_password:
-      raise ValueError("Passwords do not match")
+        raise ValueError("Passwords do not match")
 
-    if not all([first_name, username, email, password]):
+    if not all([first_name, last_name, email, password]):
         raise ValueError("All fields are required")
 
     # Create Platform Admin
     admin = User(
         tenant_id=None,
         first_name=first_name,
-        username=username,
+        last_name=last_name,
         email=email,
         password_hash=hash_password(password),
         role_id=role.id,
-        user_type="PLATFORM_ADMIN",
+        is_platform_admin=True,
         is_active=True,
         is_email_verified=True,
         must_change_password=False

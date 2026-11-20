@@ -1,19 +1,37 @@
-
 services:
   backend:
     build:
-      context: ./backend
+      context: ./Backend
       dockerfile: Dockerfile
     container_name: bug-tracker-backend
     ports:
       - "8000:8000"
     env_file:
-      - ./backend/.env
+      - ./Backend/.env
     volumes:
-      - ./backend:/app
+      - ./Backend:/app
     depends_on:
       database:
         condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: bug-tracker-frontend
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_API_URL=http://localhost:8000/api/v1/
+      - NEXT_PUBLIC_MOCK_LOGIN=false
+      - NEXT_PUBLIC_MOCK_API=false
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+    depends_on:
+      - backend
     restart: unless-stopped
 
   database:

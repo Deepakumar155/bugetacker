@@ -1,15 +1,15 @@
 import smtplib
-
 from email.message import EmailMessage
+import logging
 
 from core.config import settings
-import logging
 
 logger = logging.getLogger(__name__)
 
+
 def send_tenant_credentials(
     recipient_email: str,
-    username: str,
+    recipient_name: str,
     temporary_password: str
 ) -> bool:
 
@@ -21,13 +21,13 @@ def send_tenant_credentials(
         message["To"] = recipient_email
 
         message.set_content(f"""
-Hello,
+Hello {recipient_name},
 
 Your Bug Tracker tenant account has been created.
 
 Login Details:
 
-Username: {username}
+Email: {recipient_email}
 Temporary Password: {temporary_password}
 
 Login URL: {settings.FRONTEND_URL}/login

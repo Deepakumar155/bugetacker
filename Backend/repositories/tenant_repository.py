@@ -61,14 +61,16 @@ class UserRepository:
     def get_by_tenant_username(
         db: Session,
         tenant_id,
-        username: str
+        first_name: str,
+        last_name: str
     ):
 
         return (
             db.query(User)
             .filter(
                 User.tenant_id == tenant_id,
-                func.lower(User.username) == username.lower()
+                func.lower(User.first_name) == first_name.lower(),
+                func.lower(User.last_name) == last_name.lower()
             )
             .first()
         )

@@ -1,4 +1,3 @@
-
 import uuid
 from typing import Annotated
 
@@ -14,14 +13,21 @@ from pydantic import (
 # =========================================
 # Reusable Validation
 # =========================================
-
-Username = Annotated[
+FirstName = Annotated[
     str,
     StringConstraints(
         strip_whitespace=True,
-        min_length=3,
+        min_length=1,
         max_length=100,
-        to_lower=True,
+    ),
+]
+
+LastName = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=1,
+        max_length=100,
     ),
 ]
 
@@ -34,6 +40,15 @@ Password = Annotated[
     ),
 ]
 
+PhoneNumber = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=10,
+        max_length=20,
+    ),
+]
+
 
 # =========================================
 # Common User Fields
@@ -41,9 +56,10 @@ Password = Annotated[
 
 class UserBase(BaseModel):
 
-    username: Username
-
+    first_name: FirstName
+    last_name: LastName
     email: EmailStr
+    phone_number: PhoneNumber | None = None
 
 
 # =========================================
@@ -64,15 +80,24 @@ class UserCreate(UserBase):
 
 # =========================================
 # User Response
+# Output model (does not enforce input min_length constraints)
 # =========================================
 
-class UserResponse(UserBase):
+class UserResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
 
-    tenant_id: uuid.UUID | None
+    first_name: str = ""
+
+    last_name: str = ""
+
+    email: EmailStr
+
+    phone_number: str | None = None
+
+    tenant_id: uuid.UUID | None = None
 
     role_id: uuid.UUID
 
@@ -81,6 +106,8 @@ class UserResponse(UserBase):
     is_platform_admin: bool
 
     is_email_verified: bool
+
+    must_change_password: bool = False
 
 
 # =========================================
