@@ -56,7 +56,7 @@ def register_platform_admin(db: Session):
     # 4. Find the global Platform Admin role
     platform_role = db.scalar(
         select(Role).where(
-            func.lower(Role.Role_name) == "platform_admin",
+            func.lower(Role.role_name) == "platform_admin",
             Role.tenant_id.is_(None),
             Role.is_active.is_(True)
         )
@@ -126,7 +126,7 @@ def register_platform_admin(db: Session):
         print(f"User ID : {admin.id}")
         print(f"Name    : {admin.first_name} {admin.last_name}")
         print(f"Email   : {admin.email}")
-        print(f"Role    : {platform_role.Role_name}")
+        print(f"Role    : {platform_role.role_name}")
         print(f"Tenant  : {admin.tenant_id}")
         print(f"Active  : {admin.is_active}")
 

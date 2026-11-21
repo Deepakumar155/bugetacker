@@ -15,6 +15,35 @@ def get_user_by_email(db: Session, email: str) -> Optional[User]:
     )
 
 
+def get_users_by_email(db: Session, email: str) -> list[User]:
+    clean_email = email.strip().lower()
+    return list(
+        db.scalars(
+            select(User).where(func.lower(User.email) == clean_email)
+        ).all()
+    )
+
+
+def get_platform_admin_by_email(db: Session, email: str) -> Optional[User]:
+    clean_email = email.strip().lower()
+    return db.scalar(
+        select(User).where(
+            User.is_platform_admin.is_(True),
+            func.lower(User.email) == clean_email
+        )
+    )
+
+
+def get_user_by_tenant_and_email(db: Session, tenant_id: uuid.UUID, email: str) -> Optional[User]:
+    clean_email = email.strip().lower()
+    return db.scalar(
+        select(User).where(
+            User.tenant_id == tenant_id,
+            func.lower(User.email) == clean_email
+        )
+    )
+
+
 def get_user_by_id(db: Session, user_id: uuid.UUID) -> Optional[User]:
     return db.scalar(
         select(User).where(User.id == user_id)
@@ -38,7 +67,11 @@ def create_user(db: Session, user_data: UserCreate) -> User:
     return user
 
 
-def get_RoleName(db: Session, role_id: uuid.UUID) -> str | None:
+def get_role_name(db: Session, role_id: uuid.UUID) -> str | None:
     return db.scalar(
-        select(Role.Role_name).where(Role.id == role_id)
+        select(Role.role_name).where(Role.id == role_id)
     )
+
+
+# Backward compatibility alias
+get_RoleName = get_role_name

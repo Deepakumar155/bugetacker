@@ -69,7 +69,7 @@ class TenantService:
             if not tenant_admin_role:
 
                 tenant_admin_role = Role(
-                    Role_name="tenant_admin",
+                    role_name="tenant_admin",
                     description="Administrator of this tenant",
                     permissions={},
                     tenant_id=tenant.id,

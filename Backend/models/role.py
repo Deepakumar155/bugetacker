@@ -29,7 +29,7 @@ class Role(Base):
     )
 
     # Role information
-    Role_name: Mapped[str] = mapped_column(
+    role_name: Mapped[str] = mapped_column(
         String(100),
         nullable=False
     )
@@ -90,14 +90,14 @@ class Role(Base):
     __table_args__ = (
         Index(
             "uq_roles_global_name_lower",
-            func.lower(Role_name),
+            func.lower(role_name),
             unique=True,
             postgresql_where=text("tenant_id IS NULL")
         ),
         Index(
             "uq_roles_tenant_name_lower",
             tenant_id,
-            func.lower(Role_name),
+            func.lower(role_name),
             unique=True,
             postgresql_where=text("tenant_id IS NOT NULL")
         ),

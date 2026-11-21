@@ -13,7 +13,7 @@ def create_platform_admin_role():
         role = db.scalar(
             select(Role).where(
                 Role.tenant_id.is_(None),
-                Role.Role_name == "platform_admin"
+                Role.role_name == "platform_admin"
             )
         )
 
@@ -23,7 +23,7 @@ def create_platform_admin_role():
 
         role = Role(
             id=uuid.uuid4(),
-            Role_name="platform_admin",
+            role_name="platform_admin",
             description="Global platform administrator",
             permissions={"manage_all": True},
             tenant_id=None,

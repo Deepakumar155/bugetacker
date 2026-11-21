@@ -24,7 +24,7 @@ try:
     # Get Platform Admin role
     role = db.scalar(
         select(Role).where(
-            func.lower(Role.Role_name) == "platform_admin",
+            func.lower(Role.role_name) == "platform_admin",
             Role.tenant_id.is_(None)
         )
     )
@@ -32,7 +32,7 @@ try:
     if not role:
         role = Role(
             tenant_id=None,
-            Role_name="platform_admin",
+            role_name="platform_admin",
             description="Global platform administrator",
             permissions={"manage_all": True},
             is_active=True

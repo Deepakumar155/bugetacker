@@ -35,7 +35,7 @@ def upgrade() -> None:
     op.create_index('uq_tenants_tenant_code_lower', 'tenants', [sa.literal_column('lower(tenant_code)')], unique=True)
     op.create_table('roles',
     sa.Column('id', sa.UUID(), nullable=False),
-    sa.Column('Role_name', sa.String(length=100), nullable=False),
+    sa.Column('role_name', sa.String(length=100), nullable=False),
     sa.Column('description', sa.String(length=255), nullable=True),
     sa.Column('permissions', postgresql.JSONB(astext_type=sa.Text()), server_default=sa.text("'{}'::jsonb"), nullable=False),
     sa.Column('tenant_id', sa.UUID(), nullable=True),
@@ -45,8 +45,8 @@ def upgrade() -> None:
     sa.ForeignKeyConstraint(['tenant_id'], ['tenants.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id')
     )
-    op.create_index('uq_roles_global_name_lower', 'roles', [sa.literal_column('lower("Role_name")')], unique=True, postgresql_where=sa.text('tenant_id IS NULL'))
-    op.create_index('uq_roles_tenant_name_lower', 'roles', ['tenant_id', sa.literal_column('lower("Role_name")')], unique=True, postgresql_where=sa.text('tenant_id IS NOT NULL'))
+    op.create_index('uq_roles_global_name_lower', 'roles', [sa.literal_column('lower(role_name)')], unique=True, postgresql_where=sa.text('tenant_id IS NULL'))
+    op.create_index('uq_roles_tenant_name_lower', 'roles', ['tenant_id', sa.literal_column('lower(role_name)')], unique=True, postgresql_where=sa.text('tenant_id IS NOT NULL'))
     op.create_table('users',
     sa.Column('id', sa.UUID(), nullable=False),
     sa.Column('username', sa.String(length=100), nullable=False),

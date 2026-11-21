@@ -7,7 +7,7 @@ db = SessionLocal()
 try:
     existing_role = db.scalar(
         select(Role).where(
-            func.lower(Role.Role_name) == "tenant_admin",
+            func.lower(Role.role_name) == "tenant_admin",
             Role.tenant_id.is_(None)
         )
     )
@@ -17,7 +17,7 @@ try:
     else:
         role = Role(
             tenant_id=None,
-            Role_name="tenant_admin",
+            role_name="tenant_admin",
             description="Default tenant administrator role",
             permissions={"admin": True},
             is_active=True

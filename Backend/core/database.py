@@ -1,5 +1,6 @@
 
 from collections.abc import Generator
+from typing import Dict, Any
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import (
@@ -7,6 +8,7 @@ from sqlalchemy.orm import (
     sessionmaker,
     DeclarativeBase
 )
+from sqlalchemy.pool import QueuePool
 
 from core.config import settings
 
@@ -24,13 +26,15 @@ class Base(DeclarativeBase):
     pass
 
 
+# Production-grade QueuePool connection pooling
 engine = create_engine(
     DATABASE_URL,
-    pool_pre_ping=True,
-    pool_recycle=1800,
-    pool_size=5,
-    max_overflow=10,
-    pool_timeout=30,
+    poolclass=QueuePool,
+    pool_size=settings.DB_POOL_SIZE,
+    max_overflow=settings.DB_MAX_OVERFLOW,
+    pool_timeout=settings.DB_POOL_TIMEOUT,
+    pool_recycle=settings.DB_POOL_RECYCLE,
+    pool_pre_ping=settings.DB_POOL_PRE_PING,
     echo=False
 )
 
@@ -40,7 +44,7 @@ SessionLocal = sessionmaker(
     class_=Session,
     autoflush=False,
     autocommit=False,
-    expire_on_commit=True
+    expire_on_commit=False
 )
 
 
@@ -50,6 +54,21 @@ def get_db() -> Generator[Session, None, None]:
 
     try:
         yield db
-
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()
+
+
+def get_db_pool_status() -> Dict[str, Any]:
+    """Retrieve runtime database connection pool metrics."""
+    pool = engine.pool
+    return {
+        "pool_type": pool.__class__.__name__,
+        "pool_size": pool.size(),
+        "checked_in_connections": pool.checkedin(),
+        "checked_out_connections": pool.checkedout(),
+        "overflow_connections": pool.overflow(),
+        "total_active_connections": pool.checkedin() + pool.checkedout(),
+    }

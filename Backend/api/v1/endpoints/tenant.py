@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 
 from core.database import get_db
 from core.dependencies import require_platform_admin
+from core.rate_limiter import RateLimiter
 
 from schemas.tenant import (
     TenantCreate,
@@ -19,7 +20,8 @@ router = APIRouter()
 @router.post(
     "/",
     response_model=TenantCreateResponse,
-    status_code=status.HTTP_201_CREATED
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(RateLimiter(times=10, seconds=60, scope="tenants:create"))]
 )
 def create_tenant(
     data: TenantCreate,

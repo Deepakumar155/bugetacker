@@ -83,6 +83,14 @@ class UserCreate(UserBase):
 # Output model (does not enforce input min_length constraints)
 # =========================================
 
+class TenantOption(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    tenant_id: uuid.UUID
+    tenant_name: str
+    slug: str
+
+
 class UserResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
@@ -99,6 +107,10 @@ class UserResponse(BaseModel):
 
     tenant_id: uuid.UUID | None = None
 
+    tenant_name: str | None = None
+
+    tenant_slug: str | None = None
+
     role_id: uuid.UUID
 
     is_active: bool
@@ -108,6 +120,8 @@ class UserResponse(BaseModel):
     is_email_verified: bool
 
     must_change_password: bool = False
+
+    must_reset_password: bool = False
 
 
 # =========================================
@@ -120,6 +134,8 @@ class UserLogin(BaseModel):
 
     password: str
 
+    tenant_slug: str | None = None
+
 
 # =========================================
 # Login Response
@@ -127,8 +143,18 @@ class UserLogin(BaseModel):
 
 class UserLoginResponse(BaseModel):
 
-    access_token: str
+    access_token: str | None = None
 
     token_type: str = "bearer"
 
-    user: UserResponse
+    user: UserResponse | None = None
+
+    tenant_slug: str | None = None
+
+    must_reset_password: bool | None = None
+
+    requires_tenant_selection: bool = False
+
+    available_tenants: list[TenantOption] | None = None
+
+    message: str | None = None

@@ -41,7 +41,7 @@ class RoleRepository:
             db.query(Role)
             .filter(
                 Role.tenant_id == tenant_id,
-                func.lower(Role.Role_name) == role_name.lower()
+                func.lower(Role.role_name) == role_name.lower()
             )
             .first()
         )

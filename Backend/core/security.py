@@ -22,11 +22,12 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     return password_hash.verify(plain_password, hashed_password)
 
 
-def create_token(user_id: UUID, role: str) -> str:
+def create_token(user_id: UUID, role: str, tenant_id: Optional[UUID] = None) -> str:
     now = datetime.now(timezone.utc)
     payload = {
         "sub": str(user_id),
         "role": role,
+        "tenant_id": str(tenant_id) if tenant_id else None,
         "type": "access",
         "jti": str(uuid4()),
         "iat": now,

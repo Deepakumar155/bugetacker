@@ -23,7 +23,7 @@ def reset_and_seed():
         print("Creating Platform Admin Role...")
         platform_role = Role(
             id=uuid.uuid4(),
-            Role_name="platform_admin",
+            role_name="platform_admin",
             description="Global platform administrator",
             permissions={"manage_all": True},
             tenant_id=None,
@@ -54,7 +54,7 @@ def reset_and_seed():
         print("========================================")
         print(f"Email    : {admin_user.email}")
         print(f"Password : admin@123")
-        print(f"Role     : {platform_role.Role_name}")
+        print(f"Role     : {platform_role.role_name}")
         print(f"User ID  : {admin_user.id}")
         print("========================================\n")
 
