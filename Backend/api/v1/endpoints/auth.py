@@ -29,16 +29,7 @@ router = APIRouter()
     ]
 )
 def login(data: UserLogin, db: Session = Depends(get_db)):
-    user, token, available_tenants = authenticate_user(
-        db, data.email, data.password, data.tenant_slug
-    )
-
-    if available_tenants:
-        return UserLoginResponse(
-            requires_tenant_selection=True,
-            available_tenants=available_tenants,
-            message="Multiple accounts found for this email. Please provide tenant_slug to sign in."
-        )
+    user, token = authenticate_user(db, data.email, data.password)
 
     tenant_slug = user.tenant.slug if user.tenant else None
     tenant_name = user.tenant.tenant_name if user.tenant else None
@@ -53,8 +44,7 @@ def login(data: UserLogin, db: Session = Depends(get_db)):
         token_type="bearer",
         user=user_response,
         tenant_slug=tenant_slug,
-        must_reset_password=user.must_change_password,
-        requires_tenant_selection=False
+        must_reset_password=user.must_change_password
     )
 
 
