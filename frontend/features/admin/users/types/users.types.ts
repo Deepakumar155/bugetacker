@@ -1,5 +1,5 @@
-export type UserRole = 'admin' | 'developer' | 'tester';
-export type UserRoleFilter = 'all' | UserRole;
+export type UserRole = string;
+export type UserRoleFilter = 'all' | string;
 export type UserStatusFilter = 'all' | 'active' | 'inactive';
 
 export interface TenantUser {
@@ -33,14 +33,3 @@ export interface TenantUsage {
   adminsUsed: number;
   adminsLimit: number;
 }
-
-export const ROLE_LABELS: Record<UserRole, string> = {
-  admin: 'Admin',
-  developer: 'Developer',
-  tester: 'Tester',
-};
-
-export const CREATABLE_ROLE_OPTIONS: { value: 'developer' | 'tester'; label: string }[] = [
-  { value: 'developer', label: 'Developer' },
-  { value: 'tester', label: 'Tester' },
-];

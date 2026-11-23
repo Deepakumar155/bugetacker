@@ -207,8 +207,14 @@ export async function mockCreateTenant(v: CreateTenantValues): Promise<void> {
   await delay(400);
   const list = loadTenants();
 
-  if (list.some((t) => t.slug === v.slug.trim())) throw new Error('Slug already exists. Try another one.');
-  if (list.some((t) => t.adminEmail.toLowerCase() === v.adminEmail.trim().toLowerCase())) {
+  const slug = (v.slug ?? '').trim();
+  const adminEmail = (v.adminEmail ?? '').trim().toLowerCase();
+  const name = (v.name ?? '').trim();
+  const adminFirstName = (v.adminFirstName ?? '').trim();
+  const adminLastName = (v.adminLastName ?? '').trim();
+
+  if (list.some((t) => t.slug === slug)) throw new Error('Slug already exists. Try another one.');
+  if (list.some((t) => t.adminEmail.toLowerCase() === adminEmail)) {
     throw new Error('Admin email already in use.');
   }
 
@@ -217,13 +223,13 @@ export async function mockCreateTenant(v: CreateTenantValues): Promise<void> {
 
   const tenant: Tenant = {
     id: `t-${Date.now()}`,
-    name: v.name.trim(),
-    slug: v.slug.trim(),
+    name,
+    slug,
     planId: plan.id,
     planName: plan.name,
     usersCount: 1,
     maxUsers: Number(v.maxEmployees),
-    adminEmail: v.adminEmail.trim(),
+    adminEmail,
     adminPhone: v.adminPhone?.trim() ?? '',     
     domain: v.domain?.trim() ?? '',             
     industry: v.industry?.trim() ?? '',         
@@ -236,15 +242,13 @@ export async function mockCreateTenant(v: CreateTenantValues): Promise<void> {
     {
       tenantId: tenant.id,
       email: tenant.adminEmail,
-      passwordHash: await hashPassword(tenant.adminEmail, v.temporaryPassword),
-      firstName: v.adminFirstName.trim(),
-      lastName: v.adminLastName.trim(),
-      requirePasswordReset: v.requirePasswordReset,
+      passwordHash: await hashPassword(tenant.adminEmail, v.temporaryPassword ?? ''),
+      firstName: adminFirstName,
+      lastName: adminLastName,
+      requirePasswordReset: v.requirePasswordReset ?? false,
     },
     ...loadAdmins(),
-    
   ]);
-  
 }
 export const saveAdmins = (admins: MockTenantAdmin[]) => write(ADMINS_KEY, admins);
 

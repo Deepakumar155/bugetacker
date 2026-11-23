@@ -97,3 +97,11 @@ export async function updateUserStatus(id: string, isActive: boolean): Promise<v
   if (MOCK) return mockUpdateUserStatus(id, isActive);
   await api.patch(ENDPOINTS.users.status(id), { is_active: isActive });
 }
+
+export async function updateUser(id: string, data: { first_name?: string; last_name?: string; phone_number?: string; role_id?: string }): Promise<void> {
+  await api.put((ENDPOINTS.userDetail as (id: string) => string)(id), data);
+}
+
+export async function resetUserPassword(id: string, newPassword: string): Promise<void> {
+  await api.post((ENDPOINTS.userResetPassword as (id: string) => string)(id), { new_password: newPassword });
+}

@@ -43,6 +43,7 @@ def login(data: UserLogin, db: Session = Depends(get_db)):
         access_token=token,
         token_type="bearer",
         user=user_response,
+        is_platform_admin=user.is_platform_admin,
         tenant_slug=tenant_slug,
         must_reset_password=user.must_change_password
     )

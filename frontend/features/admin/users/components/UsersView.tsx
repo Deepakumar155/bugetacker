@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import MuiButton from '@mui/material/Button';
@@ -17,16 +17,12 @@ import { usePagedList } from '@/hooks/usePagedList';
 import { useUsers } from '../hooks/useUsers';
 import { useTenantUsage } from '../hooks/useTenantUsage';
 import { useToggleUserStatus } from '../hooks/useToggleUserStatus';
+import { useRoles } from '@/features/admin/roles/hooks/useRoles';
 import type { TenantUser, UserRoleFilter, UserStatusFilter } from '../types/users.types';
 import UsersTable from './UsersTable';
 import CreateUserModal from './CreateUserModal';
-
-const ROLE_FILTER_OPTIONS = [
-  { value: 'all', label: 'All Roles' },
-  { value: 'admin', label: 'Admin' },
-  { value: 'developer', label: 'Developer' },
-  { value: 'tester', label: 'Tester' },
-];
+import EditUserModal from './EditUserModal';
+import ResetPasswordModal from './ResetPasswordModal';
 
 const STATUS_FILTER_OPTIONS = [
   { value: 'all', label: 'All Statuses' },
@@ -37,9 +33,17 @@ const STATUS_FILTER_OPTIONS = [
 export default function UsersView() {
   const toast = useToast();
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingUser, setEditingUser] = useState<TenantUser | null>(null);
+  const [resetUser, setResetUser] = useState<TenantUser | null>(null);
   const list = usePagedList({ role: 'all', status: 'all' });
 
   const { data: usage } = useTenantUsage();
+  const { data: roles = [] } = useRoles();
+  const roleFilterOptions = useMemo(() => [
+    { value: 'all', label: 'All Roles' },
+    ...roles.map((r) => ({ value: r.role_name.toLowerCase(), label: r.role_name })),
+  ], [roles]);
+
   const { data, isFetching, isError, refetch } = useUsers({
     page: list.page,
     limit: list.pageSize,
@@ -64,8 +68,8 @@ export default function UsersView() {
   return (
     <PageContainer>
       <PageHeader
-        title="Users"
-        subtitle="Add and manage developers and testers in your organization"
+        title="User Management"
+        subtitle="Add, edit, and manage users across your organisation"
         action={
           <Button startIcon={<AddIcon />} onClick={() => setCreateOpen(true)} sx={{ py: 1, px: 2.5, fontSize: 14 }}>
             Add User
@@ -86,7 +90,7 @@ export default function UsersView() {
           onSearchChange={list.setSearch}
           searchPlaceholder="Search by name, email or phone..."
           filters={[
-            { key: 'role', value: list.filters.role, onChange: (v) => list.setFilter('role', v), options: ROLE_FILTER_OPTIONS },
+            { key: 'role', value: list.filters.role, onChange: (v) => list.setFilter('role', v), options: roleFilterOptions },
             { key: 'status', value: list.filters.status, onChange: (v) => list.setFilter('status', v), options: STATUS_FILTER_OPTIONS },
           ]}
         />
@@ -105,7 +109,14 @@ export default function UsersView() {
         )}
 
         <Box>
-          <UsersTable users={data?.items ?? []} loading={isFetching} togglingId={togglingId} onToggleStatus={handleToggle} />
+          <UsersTable
+            users={data?.items ?? []}
+            loading={isFetching}
+            togglingId={togglingId}
+            onToggleStatus={handleToggle}
+            onEdit={(u) => setEditingUser(u)}
+            onResetPassword={(u) => setResetUser(u)}
+          />
           <Pagination
             page={list.page}
             pageSize={list.pageSize}
@@ -117,6 +128,8 @@ export default function UsersView() {
       </Box>
 
       <CreateUserModal open={createOpen} onClose={() => setCreateOpen(false)} />
+      <EditUserModal user={editingUser} open={Boolean(editingUser)} onClose={() => setEditingUser(null)} />
+      <ResetPasswordModal user={resetUser} open={Boolean(resetUser)} onClose={() => setResetUser(null)} />
     </PageContainer>
   );
 }

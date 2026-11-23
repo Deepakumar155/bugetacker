@@ -62,6 +62,9 @@ function AdminShell({ children }: { children: ReactNode }) {
             onToggleCollapse={() => setCollapsed((c) => !c)}
             mobileOpen={mobileOpen}
             onMobileClose={() => setMobileOpen(false)}
+            userName={user?.name ?? user?.email ?? 'Admin'}
+            userEmail={user?.email}
+            onLogout={() => logout.mutate()}
           />
 
           <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>

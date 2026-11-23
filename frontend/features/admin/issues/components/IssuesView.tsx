@@ -1,0 +1,297 @@
+'use client';
+
+import { useState } from 'react';
+import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
+import MuiButton from '@mui/material/Button';
+import TableRow from '@mui/material/TableRow';
+import TableCell from '@mui/material/TableCell';
+import AddIcon from '@mui/icons-material/Add';
+import PageContainer from '@/components/layout/PageContainer/PageContainer';
+import PageHeader from '@/components/layout/PageHeader/PageHeader';
+import Pagination from '@/components/data-display/Pagination/Pagination';
+import ListToolbar from '@/components/data-display/ListToolbar/ListToolbar';
+import Button from '@/components/ui/Button/Button';
+import Card from '@/components/ui/Card/Card';
+import { usePagedList } from '@/hooks/usePagedList';
+import { useIssues } from '../hooks/useIssues';
+import { useProjects } from '@/features/admin/projects/hooks/useProjects';
+import IssueStatusBadge from './IssueStatusBadge';
+import PriorityBadge from './PriorityBadge';
+import CreateIssueModal from './CreateIssueModal';
+import IssueDetailDrawer from './IssueDetailDrawer';
+import type { Issue } from '../types/issues.types';
+import LinearProgress from '@mui/material/LinearProgress';
+import Table from '@mui/material/Table';
+import TableBody from '@mui/material/TableBody';
+import TableContainer from '@mui/material/TableContainer';
+import TableHead from '@mui/material/TableHead';
+import Typography from '@mui/material/Typography';
+import Chip from '@mui/material/Chip';
+import Avatar from '@mui/material/Avatar';
+import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
+import EmptyState from '@/components/data-display/EmptyState/EmptyState';
+import { getInitials } from '@/lib/utils';
+
+const CATEGORY_OPTIONS = [
+  { value: 'all', label: 'All Categories' },
+  { value: 'BUG', label: 'Bug' },
+  { value: 'TASK', label: 'Task' },
+  { value: 'STORY', label: 'Story' },
+  { value: 'EPIC', label: 'Epic' },
+];
+
+const PRIORITY_OPTIONS = [
+  { value: 'all', label: 'All Priorities' },
+  { value: 'critical', label: 'Critical' },
+  { value: 'high', label: 'High' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'low', label: 'Low' },
+];
+
+const COLUMNS = ['Issue / Defect', 'Status', 'Priority', 'Reported By (Created)', 'Assignee / Fixed By', 'Created Date'];
+
+export default function IssuesView() {
+  const [createOpen, setCreateOpen] = useState(false);
+  const [selectedIssue, setSelectedIssue] = useState<Issue | null>(null);
+  const list = usePagedList({ project: 'all', category: 'all', priority: 'all' });
+
+  const { data: projectsData } = useProjects({ page: 1, limit: 100, search: '', status: 'all' });
+  const projects = projectsData?.items ?? [];
+  const projectFilterOptions = [
+    { value: 'all', label: 'All Projects' },
+    ...projects.map((p) => ({ value: p.id, label: `${p.name} (${p.key})` })),
+  ];
+
+  const { data, isFetching, isError, refetch } = useIssues({
+    page: list.page,
+    limit: list.pageSize,
+    search: list.debouncedSearch,
+    project_id: list.filters.project !== 'all' ? list.filters.project : undefined,
+    category: list.filters.category !== 'all' ? list.filters.category : undefined,
+    priority: list.filters.priority !== 'all' ? list.filters.priority : undefined,
+  });
+
+  const rows = (data?.items ?? []) as Issue[];
+
+  return (
+    <PageContainer>
+      <PageHeader
+        title="Issues & Bugs"
+        subtitle="Track and manage all issues, bugs, and tasks"
+        action={
+          <Button startIcon={<AddIcon />} onClick={() => setCreateOpen(true)} sx={{ py: 1, px: 2.5, fontSize: 14 }}>
+            New Issue
+          </Button>
+        }
+      />
+
+      <Box sx={{ display: 'grid', gap: 3 }}>
+        <ListToolbar
+          search={list.search}
+          onSearchChange={list.setSearch}
+          searchPlaceholder="Search issues..."
+          filters={[
+            { key: 'project', value: list.filters.project, onChange: (v) => list.setFilter('project', v), options: projectFilterOptions },
+            { key: 'category', value: list.filters.category, onChange: (v) => list.setFilter('category', v), options: CATEGORY_OPTIONS },
+            { key: 'priority', value: list.filters.priority, onChange: (v) => list.setFilter('priority', v), options: PRIORITY_OPTIONS },
+          ]}
+        />
+
+        {isError && (
+          <Alert severity="error" action={<MuiButton color="inherit" size="small" onClick={() => refetch()}>Retry</MuiButton>}>
+            Could not load issues.
+          </Alert>
+        )}
+
+        <Card sx={{ position: 'relative', overflow: 'hidden' }}>
+          {isFetching && <LinearProgress sx={{ position: 'absolute', top: 0, left: 0, right: 0, height: 2 }} />}
+          <TableContainer>
+            <Table sx={{ minWidth: 900 }}>
+              <TableHead>
+                <TableRow>
+                  {COLUMNS.map((col) => (
+                    <TableCell key={col} sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', borderColor: 'divider' }}>
+                      {col}
+                    </TableCell>
+                  ))}
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {rows.length === 0 && !isFetching ? (
+                  <TableRow>
+                    <TableCell colSpan={COLUMNS.length} sx={{ borderBottom: 0 }}>
+                      <EmptyState title="No issues found" description="Create your first issue to get started" />
+                    </TableCell>
+                  </TableRow>
+                ) : rows.map((row) => (
+                  <TableRow
+                    key={row.id}
+                    hover
+                    onClick={() => setSelectedIssue(row)}
+                    sx={{ cursor: 'pointer', '&:last-child td': { borderBottom: 0 } }}
+                  >
+                    <TableCell sx={{ py: 1.75, fontSize: 14, borderColor: 'divider' }}>
+                      <Box sx={{ fontSize: 11, color: 'text.secondary', display: 'flex', gap: 0.75, alignItems: 'center', mb: 0.25, flexWrap: 'wrap' }}>
+                        <span style={{ fontWeight: 600 }}>{row.issue_number ?? row.category}</span>
+                        {row.sprint_name && (
+                          <Chip label={row.sprint_name} size="small" sx={{ height: 18, fontSize: 10, bgcolor: 'primary.light', color: 'primary.dark' }} />
+                        )}
+                        {row.milestone_name && (
+                          <Chip label={row.milestone_name} size="small" sx={{ height: 18, fontSize: 10, bgcolor: 'secondary.light', color: 'secondary.dark' }} />
+                        )}
+                        {row.module_name && (
+                          <Chip label={row.module_name} size="small" sx={{ height: 18, fontSize: 10 }} />
+                        )}
+                      </Box>
+                      <Box sx={{ fontWeight: 500 }}>{row.title}</Box>
+                    </TableCell>
+                    <TableCell sx={{ py: 1.75, borderColor: 'divider' }}>
+                      <IssueStatusBadge statusName={row.status_name} statusColor={row.status_color} />
+                    </TableCell>
+                    <TableCell sx={{ py: 1.75, borderColor: 'divider' }}>
+                      <PriorityBadge priority={row.priority} />
+                    </TableCell>
+                    <TableCell sx={{ py: 1.75, borderColor: 'divider' }}>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                        <Avatar sx={{ width: 26, height: 26, fontSize: 11, bgcolor: 'primary.main' }}>
+                          {getInitials(row.reporter_name || 'Admin')}
+                        </Avatar>
+                        <Box>
+                          <Typography sx={{ fontSize: 13, fontWeight: 500, lineHeight: 1.2 }}>
+                            {row.reporter_name || 'Admin'}
+                          </Typography>
+                          <Typography sx={{ fontSize: 10.5, color: 'text.secondary' }}>
+                            Created by
+                          </Typography>
+                        </Box>
+                      </Box>
+                    </TableCell>
+                    <TableCell sx={{ py: 1.75, fontSize: 13, borderColor: 'divider' }}>
+                      {(() => {
+                        const people = row.assignees?.length
+                          ? row.assignees
+                          : (row.assignee_name ? [{ id: row.assignee_id || 'primary', name: row.assignee_name }] : []);
+                        const teams = row.teams ?? [];
+                        const isResolved = row.status_name?.toUpperCase() === 'CLOSED' || row.status_name?.toUpperCase() === 'RESOLVED';
+
+                        if (people.length === 0 && teams.length === 0) {
+                          return (
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                              <Avatar sx={{ width: 26, height: 26, fontSize: 11, bgcolor: 'action.disabledBackground' }}>
+                                {getInitials('Unassigned')}
+                              </Avatar>
+                              <Box>
+                                <Typography sx={{ fontSize: 13, fontWeight: 500, lineHeight: 1.2 }}>
+                                  Unassigned
+                                </Typography>
+                                {isResolved ? (
+                                  <Chip
+                                    label="Fixed & Resolved"
+                                    size="small"
+                                    color="success"
+                                    variant="outlined"
+                                    sx={{ height: 16, fontSize: 9.5, fontWeight: 700, mt: 0.25 }}
+                                  />
+                                ) : (
+                                  <Typography sx={{ fontSize: 10.5, color: 'text.secondary' }}>
+                                    Assignee
+                                  </Typography>
+                                )}
+                              </Box>
+                            </Box>
+                          );
+                        }
+
+                        return (
+                          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, alignItems: 'flex-start' }}>
+                            {people.length > 0 && (
+                              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                <Avatar sx={{ width: 26, height: 26, fontSize: 11, bgcolor: 'secondary.main' }}>
+                                  {getInitials(people[0].name)}
+                                </Avatar>
+                                <Box>
+                                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
+                                    <Typography sx={{ fontSize: 13, fontWeight: 500, lineHeight: 1.2 }}>
+                                      {people[0].name}
+                                    </Typography>
+                                    {people.length > 1 && (
+                                      <Chip
+                                        label={`+${people.length - 1} more`}
+                                        size="small"
+                                        sx={{ height: 17, fontSize: 10, fontWeight: 600 }}
+                                      />
+                                    )}
+                                  </Box>
+                                  {isResolved ? (
+                                    <Chip
+                                      label="Fixed & Resolved"
+                                      size="small"
+                                      color="success"
+                                      variant="outlined"
+                                      sx={{ height: 16, fontSize: 9.5, fontWeight: 700, mt: 0.25 }}
+                                    />
+                                  ) : (
+                                    <Typography sx={{ fontSize: 10.5, color: 'text.secondary' }}>
+                                      {people.length > 1 ? 'Co-Assignees' : 'Assignee'}
+                                    </Typography>
+                                  )}
+                                </Box>
+                              </Box>
+                            )}
+                            {teams.length > 0 && (
+                              <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', alignItems: 'center' }}>
+                                {teams.map((t) => (
+                                  <Chip
+                                    key={t.id}
+                                    icon={<GroupsOutlinedIcon sx={{ fontSize: '13px !important' }} />}
+                                    label={t.name}
+                                    size="small"
+                                    color="primary"
+                                    variant="outlined"
+                                    sx={{ height: 19, fontSize: 10.5, fontWeight: 600 }}
+                                  />
+                                ))}
+                                {people.length === 0 && isResolved && (
+                                  <Chip
+                                    label="Fixed & Resolved"
+                                    size="small"
+                                    color="success"
+                                    variant="outlined"
+                                    sx={{ height: 16, fontSize: 9.5, fontWeight: 700 }}
+                                  />
+                                )}
+                              </Box>
+                            )}
+                          </Box>
+                        );
+                      })()}
+                    </TableCell>
+                    <TableCell sx={{ py: 1.75, fontSize: 13, color: 'text.secondary', borderColor: 'divider' }}>
+                      {new Date(row.created_at).toLocaleDateString()}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        </Card>
+
+        <Pagination
+          page={list.page}
+          pageSize={list.pageSize}
+          total={data?.total ?? 0}
+          onPageChange={list.setPage}
+          onPageSizeChange={list.setPageSize}
+        />
+      </Box>
+
+      <CreateIssueModal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        defaultProjectId={list.filters.project !== 'all' ? list.filters.project : undefined}
+      />
+      <IssueDetailDrawer issue={selectedIssue} open={!!selectedIssue} onClose={() => setSelectedIssue(null)} />
+    </PageContainer>
+  );
+}

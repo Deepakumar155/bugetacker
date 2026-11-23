@@ -1,0 +1,391 @@
+import uuid
+from decimal import Decimal
+from datetime import date, datetime, timezone
+from typing import Optional, List, Dict, Any
+from fastapi import HTTPException, status
+from sqlalchemy.orm import Session
+from sqlalchemy import func
+
+from models.time_log import TimeLog, Timesheet
+from models.user import User
+from models.role import Role
+from models.approval_config import ApprovalConfig
+from schemas.time_log import (
+    TimesheetGenerateRequest,
+    TimesheetSubmitRequest,
+    TimesheetRejectRequest,
+    TimesheetResponse,
+    TimeLogResponse,
+)
+
+
+class TimesheetService:
+
+    @staticmethod
+    def _is_tenant_admin(user: User) -> bool:
+        if user.is_platform_admin:
+            return True
+        if user.role and user.role.is_active:
+            role_name = (user.role.role_name or "").strip().lower()
+            if role_name in ("admin", "tenant_admin"):
+                return True
+            perms = user.role.permissions or {}
+            if perms.get("admin") is True or perms.get("*") is True:
+                return True
+        return False
+
+    @staticmethod
+    def _to_response_dict(ts: Timesheet, db: Session, include_logs: bool = False) -> dict:
+        user = ts.user
+        approved_by = ts.approved_by
+        approver_role = ts.approver_role
+
+        user_name = f"{user.first_name or ''} {user.last_name or ''}".strip() if user else None
+        user_email = user.email if user else None
+
+        approved_by_name = (
+            f"{approved_by.first_name or ''} {approved_by.last_name or ''}".strip()
+            if approved_by else None
+        )
+
+        approver_role_name = approver_role.role_name if approver_role else None
+
+        # Count linked time logs
+        entries_count = db.query(TimeLog).filter(TimeLog.timesheet_id == ts.id).count()
+
+        time_logs_data = None
+        if include_logs:
+            from services.time_log_service import TimeLogService
+            logs = db.query(TimeLog).filter(TimeLog.timesheet_id == ts.id).order_by(TimeLog.spent_date.asc()).all()
+            time_logs_data = [TimeLogService._to_response_dict(l, db) for l in logs]
+
+        return {
+            "id": ts.id,
+            "tenant_id": ts.tenant_id,
+            "user_id": ts.user_id,
+            "user_name": user_name or user_email,
+            "user_email": user_email,
+            "period_start": ts.period_start,
+            "period_end": ts.period_end,
+            "total_hours": ts.total_hours,
+            "status": ts.status,
+            "submitted_at": ts.submitted_at,
+            "approved_at": ts.approved_at,
+            "approved_by_id": ts.approved_by_id,
+            "approved_by_name": approved_by_name,
+            "approver_role_id": ts.approver_role_id,
+            "approver_role_name": approver_role_name,
+            "rejection_reason": ts.rejection_reason,
+            "notes": ts.notes,
+            "entries_count": entries_count,
+            "time_logs": time_logs_data,
+            "created_at": ts.created_at,
+            "updated_at": ts.updated_at,
+        }
+
+    @staticmethod
+    def generate_timesheet(
+        tenant_id: uuid.UUID,
+        current_user: User,
+        data: TimesheetGenerateRequest,
+        db: Session
+    ) -> dict:
+        target_user_id = data.user_id or current_user.id
+
+        # Only admins can generate timesheets on behalf of another user
+        if target_user_id != current_user.id and not TimesheetService._is_tenant_admin(current_user):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to generate timesheets for other team members"
+            )
+
+        if data.period_end < data.period_start:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="period_end must be greater than or equal to period_start"
+            )
+
+        # Check existing timesheet for this user and period
+        existing = db.query(Timesheet).filter(
+            Timesheet.tenant_id == tenant_id,
+            Timesheet.user_id == target_user_id,
+            Timesheet.period_start == data.period_start,
+            Timesheet.period_end == data.period_end
+        ).first()
+
+        if existing and existing.status == "APPROVED":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="A timesheet for this user and period has already been approved and locked"
+            )
+
+        # Query all time logs in that window for this user
+        time_logs = db.query(TimeLog).filter(
+            TimeLog.tenant_id == tenant_id,
+            TimeLog.user_id == target_user_id,
+            TimeLog.spent_date >= data.period_start,
+            TimeLog.spent_date <= data.period_end
+        ).all()
+
+        total_hours = sum((log.hours for log in time_logs), Decimal("0.00"))
+
+        if existing:
+            ts = existing
+            ts.total_hours = total_hours
+            if data.notes:
+                ts.notes = data.notes
+            if ts.status == "REJECTED":
+                ts.status = "DRAFT"
+                ts.rejection_reason = None
+        else:
+            ts = Timesheet(
+                tenant_id=tenant_id,
+                user_id=target_user_id,
+                period_start=data.period_start,
+                period_end=data.period_end,
+                total_hours=total_hours,
+                status="DRAFT",
+                notes=data.notes
+            )
+            db.add(ts)
+            db.flush()
+
+        # Link all time logs to this timesheet
+        for log in time_logs:
+            log.timesheet_id = ts.id
+
+        db.commit()
+        db.refresh(ts)
+
+        if data.auto_submit:
+            return TimesheetService.submit_timesheet(ts.id, tenant_id, current_user, data.notes, db)
+
+        return TimesheetService._to_response_dict(ts, db, include_logs=True)
+
+    @staticmethod
+    def submit_timesheet(
+        timesheet_id: uuid.UUID,
+        tenant_id: uuid.UUID,
+        current_user: User,
+        notes: Optional[str],
+        db: Session
+    ) -> dict:
+        ts = db.query(Timesheet).filter(
+            Timesheet.id == timesheet_id,
+            Timesheet.tenant_id == tenant_id
+        ).first()
+
+        if not ts:
+            raise HTTPException(status_code=404, detail="Timesheet not found")
+
+        is_owner = ts.user_id == current_user.id
+        is_admin = TimesheetService._is_tenant_admin(current_user)
+        if not (is_owner or is_admin):
+            raise HTTPException(status_code=403, detail="Not authorized to submit this timesheet")
+
+        if ts.status == "APPROVED":
+            raise HTTPException(status_code=400, detail="Cannot submit an already approved timesheet")
+
+        # Check tenant approval workflow configuration
+        approval_config = db.query(ApprovalConfig).filter(
+            ApprovalConfig.tenant_id == tenant_id,
+            ApprovalConfig.entity_type == "TIMESHEET",
+            ApprovalConfig.is_active == True
+        ).first()
+
+        approver_role_id = None
+        if approval_config and approval_config.approver_role_ids:
+            try:
+                approver_role_id = uuid.UUID(str(approval_config.approver_role_ids[0]))
+            except (ValueError, TypeError):
+                pass
+
+        ts.status = "SUBMITTED"
+        ts.submitted_at = datetime.now(timezone.utc)
+        ts.approver_role_id = approver_role_id
+        ts.rejection_reason = None
+        if notes:
+            ts.notes = notes
+
+        db.commit()
+        db.refresh(ts)
+        return TimesheetService._to_response_dict(ts, db, include_logs=True)
+
+    @staticmethod
+    def _can_approve_timesheet(ts: Timesheet, current_user: User, db: Session) -> bool:
+        # Tenant Admin can always approve
+        if TimesheetService._is_tenant_admin(current_user):
+            return True
+
+        # Check if direct designated approver
+        if ts.approver_user_id and ts.approver_user_id == current_user.id:
+            return True
+
+        # Check approval config for TIMESHEET
+        approval_config = db.query(ApprovalConfig).filter(
+            ApprovalConfig.tenant_id == ts.tenant_id,
+            ApprovalConfig.entity_type == "TIMESHEET",
+            ApprovalConfig.is_active == True
+        ).first()
+
+        if approval_config and approval_config.approver_role_ids and current_user.role_id:
+            user_role_str = str(current_user.role_id)
+            for rid in approval_config.approver_role_ids:
+                if str(rid) == user_role_str:
+                    return True
+
+        return False
+
+    @staticmethod
+    def approve_timesheet(
+        timesheet_id: uuid.UUID,
+        tenant_id: uuid.UUID,
+        current_user: User,
+        db: Session
+    ) -> dict:
+        ts = db.query(Timesheet).filter(
+            Timesheet.id == timesheet_id,
+            Timesheet.tenant_id == tenant_id
+        ).first()
+
+        if not ts:
+            raise HTTPException(status_code=404, detail="Timesheet not found")
+
+        if ts.status != "SUBMITTED":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot approve timesheet in '{ts.status}' status (must be SUBMITTED)"
+            )
+
+        # Self-approval check: non-admin cannot approve their own timesheet
+        if ts.user_id == current_user.id and not TimesheetService._is_tenant_admin(current_user):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Self-approval is not allowed. Timesheet must be approved by the designated approver."
+            )
+
+        if not TimesheetService._can_approve_timesheet(ts, current_user, db):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You are not authorized to approve this timesheet based on the configured approval workflow"
+            )
+
+        ts.status = "APPROVED"
+        ts.approved_by_id = current_user.id
+        ts.approved_at = datetime.now(timezone.utc)
+        ts.rejection_reason = None
+
+        db.commit()
+        db.refresh(ts)
+        return TimesheetService._to_response_dict(ts, db, include_logs=True)
+
+    @staticmethod
+    def reject_timesheet(
+        timesheet_id: uuid.UUID,
+        tenant_id: uuid.UUID,
+        current_user: User,
+        reason: str,
+        db: Session
+    ) -> dict:
+        ts = db.query(Timesheet).filter(
+            Timesheet.id == timesheet_id,
+            Timesheet.tenant_id == tenant_id
+        ).first()
+
+        if not ts:
+            raise HTTPException(status_code=404, detail="Timesheet not found")
+
+        if ts.status != "SUBMITTED":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot reject timesheet in '{ts.status}' status (must be SUBMITTED)"
+            )
+
+        if not TimesheetService._can_approve_timesheet(ts, current_user, db):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You are not authorized to reject this timesheet"
+            )
+
+        ts.status = "REJECTED"
+        ts.rejection_reason = reason.strip()
+
+        db.commit()
+        db.refresh(ts)
+        return TimesheetService._to_response_dict(ts, db, include_logs=True)
+
+    @staticmethod
+    def list_timesheets(
+        tenant_id: uuid.UUID,
+        db: Session,
+        current_user: User,
+        user_id: Optional[uuid.UUID] = None,
+        status_filter: Optional[str] = None,
+        period_start: Optional[date] = None,
+        period_end: Optional[date] = None,
+        limit: int = 100,
+        offset: int = 0
+    ) -> List[dict]:
+        q = db.query(Timesheet).filter(Timesheet.tenant_id == tenant_id)
+
+        # Standard users see only their own timesheets unless admin or approver
+        is_admin = TimesheetService._is_tenant_admin(current_user)
+        if not is_admin and not user_id:
+            q = q.filter(Timesheet.user_id == current_user.id)
+        elif user_id:
+            q = q.filter(Timesheet.user_id == user_id)
+
+        if status_filter and status_filter.upper() != "ALL":
+            q = q.filter(Timesheet.status == status_filter.upper())
+
+        if period_start:
+            q = q.filter(Timesheet.period_start >= period_start)
+        if period_end:
+            q = q.filter(Timesheet.period_end <= period_end)
+
+        timesheets = q.order_by(Timesheet.period_start.desc(), Timesheet.created_at.desc()).offset(offset).limit(limit).all()
+        return [TimesheetService._to_response_dict(ts, db) for ts in timesheets]
+
+    @staticmethod
+    def get_timesheet_detail(
+        timesheet_id: uuid.UUID,
+        tenant_id: uuid.UUID,
+        db: Session
+    ) -> dict:
+        ts = db.query(Timesheet).filter(
+            Timesheet.id == timesheet_id,
+            Timesheet.tenant_id == tenant_id
+        ).first()
+
+        if not ts:
+            raise HTTPException(status_code=404, detail="Timesheet not found")
+
+        return TimesheetService._to_response_dict(ts, db, include_logs=True)
+
+    @staticmethod
+    def list_pending_approvals(
+        tenant_id: uuid.UUID,
+        current_user: User,
+        db: Session
+    ) -> List[dict]:
+        """
+        Lists timesheets waiting for approval that current_user is eligible to approve.
+        """
+        q = db.query(Timesheet).filter(
+            Timesheet.tenant_id == tenant_id,
+            Timesheet.status == "SUBMITTED"
+        )
+
+        # If admin, can see all submitted timesheets
+        if TimesheetService._is_tenant_admin(current_user):
+            timesheets = q.order_by(Timesheet.submitted_at.desc()).all()
+            return [TimesheetService._to_response_dict(ts, db, include_logs=True) for ts in timesheets]
+
+        # If designated role or user approver
+        eligible = []
+        all_submitted = q.order_by(Timesheet.submitted_at.desc()).all()
+        for ts in all_submitted:
+            if ts.user_id != current_user.id and TimesheetService._can_approve_timesheet(ts, current_user, db):
+                eligible.append(ts)
+
+        return [TimesheetService._to_response_dict(ts, db, include_logs=True) for ts in eligible]

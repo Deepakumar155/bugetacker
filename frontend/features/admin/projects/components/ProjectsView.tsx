@@ -12,14 +12,16 @@ import ListToolbar from '@/components/data-display/ListToolbar/ListToolbar';
 import Button from '@/components/ui/Button/Button';
 import { usePagedList } from '@/hooks/usePagedList';
 import { useProjects } from '../hooks/useProjects';
-import { PROJECT_STATUS_OPTIONS, type ProjectStatusFilter } from '../types/projects.types';
+import { PROJECT_STATUS_OPTIONS, type Project, type ProjectStatusFilter } from '../types/projects.types';
 import ProjectsTable from './ProjectsTable';
 import CreateProjectModal from './CreateProjectModal';
+import ProjectDetailDrawer from './ProjectDetailDrawer';
 
 const STATUS_FILTER_OPTIONS = [{ value: 'all', label: 'All Statuses' }, ...PROJECT_STATUS_OPTIONS];
 
 export default function ProjectsView() {
   const [createOpen, setCreateOpen] = useState(false);
+  const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const list = usePagedList({ status: 'all' });
 
   const { data, isFetching, isError, refetch } = useProjects({
@@ -70,7 +72,11 @@ export default function ProjectsView() {
         )}
 
         <Box>
-          <ProjectsTable projects={data?.items ?? []} loading={isFetching} />
+          <ProjectsTable
+            projects={data?.items ?? []}
+            loading={isFetching}
+            onSelectProject={(p) => setSelectedProject(p)}
+          />
           <Pagination
             page={list.page}
             pageSize={list.pageSize}
@@ -82,6 +88,11 @@ export default function ProjectsView() {
       </Box>
 
       <CreateProjectModal open={createOpen} onClose={() => setCreateOpen(false)} />
+      <ProjectDetailDrawer
+        project={selectedProject}
+        open={Boolean(selectedProject)}
+        onClose={() => setSelectedProject(null)}
+      />
     </PageContainer>
   );
 }

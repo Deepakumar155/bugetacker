@@ -1,6 +1,7 @@
 
 import uuid
 from datetime import datetime
+from typing import Optional, TYPE_CHECKING
 
 from sqlalchemy import (
     String,
@@ -8,13 +9,20 @@ from sqlalchemy import (
     DateTime,
     Index,
     func,
-    Boolean
+    Boolean,
+    text,
+    ForeignKey,
+    CheckConstraint
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from sqlalchemy import CheckConstraint
 
 from core.database import Base
+
+if TYPE_CHECKING:
+    from models.user import User
+    from models.role import Role
+    from models.plan import Plan
 
 
 class Tenant(Base):
@@ -56,6 +64,7 @@ class Tenant(Base):
     # Subscription / Plan
     plan_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
+        ForeignKey("plans.id", ondelete="SET NULL"),
         nullable=True
     )
 
@@ -76,6 +85,14 @@ class Tenant(Base):
         server_default="true",
         nullable=False
         )
+
+    # Tenant configuration settings (reopen_grace_period_days, policies, etc.)
+    settings: Mapped[dict] = mapped_column(
+        JSONB,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+        nullable=False
+    )
 
     # Timestamps
     created_at: Mapped[datetime] = mapped_column(
@@ -100,6 +117,12 @@ class Tenant(Base):
     roles: Mapped[list["Role"]] = relationship(
         "Role",
         back_populates="tenant"
+    )
+
+    plan: Mapped[Optional["Plan"]] = relationship(
+        "Plan",
+        back_populates="tenants",
+        foreign_keys=[plan_id]
     )
 
     __table_args__ = (

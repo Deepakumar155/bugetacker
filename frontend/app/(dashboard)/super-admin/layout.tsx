@@ -62,6 +62,9 @@ function SuperAdminShell({ children }: { children: ReactNode }) {
             onToggleCollapse={handleToggleCollapse}
             mobileOpen={mobileOpen}
             onMobileClose={handleMobileClose}
+            userName={user?.name ?? user?.email ?? 'Super Admin'}
+            userEmail={user?.email}
+            onLogout={handleLogout}
           />
 
           <Box

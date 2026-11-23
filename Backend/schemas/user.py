@@ -139,6 +139,8 @@ class UserLoginResponse(BaseModel):
 
     user: UserResponse
 
+    is_platform_admin: bool = False
+
     tenant_slug: str | None = None
 
     must_reset_password: bool = False

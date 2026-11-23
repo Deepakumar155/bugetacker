@@ -124,16 +124,16 @@ export async function getTenantStats(): Promise<TenantStats> {
 export async function createTenant(v: CreateTenantValues): Promise<void> {
   if (MOCK) return mockCreateTenant(v);
   await api.post(ENDPOINTS.tenants.list, {
-    name: v.name.trim(),
-    slug: v.slug.trim(),
+    name: (v.name ?? '').trim(),
+    slug: (v.slug ?? '').trim(),
     domain: v.domain?.trim() || null,
     industry: v.industry?.trim() || null,
     plan_id: v.planId,
     max_employees: Number(v.maxEmployees),
     max_admins: Number(v.maxAdmins),
-    admin_first_name: v.adminFirstName.trim(),
-    admin_last_name: v.adminLastName.trim(),
-    admin_email: v.adminEmail.trim(),
+    admin_first_name: (v.adminFirstName ?? '').trim(),
+    admin_last_name: (v.adminLastName ?? '').trim(),
+    admin_email: (v.adminEmail ?? '').trim(),
     admin_phone: v.adminPhone?.trim() || null,
     temporary_password: v.temporaryPassword,
     require_password_reset: v.requirePasswordReset,

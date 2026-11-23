@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useMemo } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import Alert from '@mui/material/Alert';
@@ -15,19 +16,25 @@ import { getErrorMessage } from '@/lib/api-error';
 import { createUserSchema, type CreateUserValues } from '../schemas/create-user.schema';
 import { useCreateUser } from '../hooks/useCreateUser';
 import { useTenantUsage } from '../hooks/useTenantUsage';
-import { CREATABLE_ROLE_OPTIONS } from '../types/users.types';
+import { useRoles } from '@/features/admin/roles/hooks/useRoles';
 
 const DEFAULTS: CreateUserValues = {
   firstName: '',
   lastName: '',
   email: '',
   phone: '',
-  role: 'developer',
+  role: '',
   temporaryPassword: '',
   requirePasswordReset: true,
 };
 
 const twoCol = { display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } };
+
+function isAdminRoleItem(role?: { role_name: string; permissions?: Record<string, boolean> }): boolean {
+  if (!role) return false;
+  const name = role.role_name.toLowerCase();
+  return name.includes('admin') || Boolean(role.permissions?.admin) || Boolean(role.permissions?.['*']);
+}
 
 interface CreateUserModalProps {
   open: boolean;
@@ -38,20 +45,43 @@ export default function CreateUserModal({ open, onClose }: CreateUserModalProps)
   const toast = useToast();
   const mutation = useCreateUser();
   const { data: usage } = useTenantUsage();
+  const { data: roles = [] } = useRoles();
+  const roleOptions = useMemo(
+    () => roles.map((r) => ({ value: r.role_name, label: r.role_name })),
+    [roles],
+  );
 
-  const limitReached = !!usage && usage.usersUsed >= usage.usersLimit;
+  const userLimitReached = !!usage && usage.usersLimit > 0 && usage.usersUsed >= usage.usersLimit;
+  const adminLimitReached = !!usage && usage.adminsLimit > 0 && usage.adminsUsed >= usage.adminsLimit;
 
   const {
     register,
     handleSubmit,
     control,
     setValue,
+    watch,
     reset,
     formState: { errors },
   } = useForm<CreateUserValues>({
     resolver: zodResolver(createUserSchema),
     defaultValues: DEFAULTS,
   });
+
+  const selectedRole = watch('role');
+  const selectedRoleObj = useMemo(
+    () => roles.find((r) => r.role_name === selectedRole),
+    [roles, selectedRole],
+  );
+  const selectedRoleIsAdmin = isAdminRoleItem(selectedRoleObj);
+  const blockedByAdminLimit = adminLimitReached && selectedRoleIsAdmin;
+
+  useEffect(() => {
+    if (!open || roles.length === 0 || selectedRole) return;
+    const preferredRole = adminLimitReached
+      ? (roles.find((r) => !isAdminRoleItem(r)) ?? roles[0])
+      : roles[0];
+    setValue('role', preferredRole.role_name, { shouldValidate: false });
+  }, [open, roles, selectedRole, adminLimitReached, setValue]);
 
   const handleClose = () => {
     reset(DEFAULTS);
@@ -70,9 +100,14 @@ export default function CreateUserModal({ open, onClose }: CreateUserModalProps)
   return (
     <Modal open={open} onClose={handleClose} title="Add New User" width={600}>
       <Box component="form" noValidate onSubmit={handleSubmit(onSubmit)} sx={{ display: 'grid', gap: 2.5 }}>
-        {limitReached && usage && (
+        {userLimitReached && usage && (
           <Alert severity="warning">
             User limit reached ({usage.usersUsed}/{usage.usersLimit}). Contact your platform administrator to increase it.
+          </Alert>
+        )}
+        {!userLimitReached && blockedByAdminLimit && usage && (
+          <Alert severity="warning">
+            Admin limit reached ({usage.adminsUsed}/{usage.adminsLimit}). Choose a non-admin role, or ask your platform administrator to increase max admins.
           </Alert>
         )}
         {mutation.isError && <Alert severity="error">{getErrorMessage(mutation.error)}</Alert>}
@@ -120,7 +155,15 @@ export default function CreateUserModal({ open, onClose }: CreateUserModalProps)
           name="role"
           control={control}
           render={({ field }) => (
-            <Select dense label="Role *" value={field.value} onChange={field.onChange} options={CREATABLE_ROLE_OPTIONS} />
+            <Select
+              dense
+              label="Role *"
+              value={field.value}
+              onChange={field.onChange}
+              options={roleOptions}
+              error={!!errors.role}
+              helperText={errors.role?.message}
+            />
           )}
         />
 
@@ -153,7 +196,7 @@ export default function CreateUserModal({ open, onClose }: CreateUserModalProps)
           onCancel={handleClose}
           submitLabel="Add User"
           loading={mutation.isPending}
-          disabled={limitReached}
+          disabled={userLimitReached || blockedByAdminLimit}
         />
       </Box>
     </Modal>

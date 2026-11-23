@@ -18,3 +18,4 @@ PyJWT[crypto]
 PyJWT
 alembic
 redis
+boto3

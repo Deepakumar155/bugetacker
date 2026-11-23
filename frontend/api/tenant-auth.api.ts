@@ -8,6 +8,7 @@ import {
   mockGetTenantSession,
 } from './mock/mock-tenant-auth';
 import type { TenantAdminUser } from '@/features/admin/auth/types/auth.types';
+import { unifiedLogin } from './unified-auth.api';
 
 const MOCK = process.env.NEXT_PUBLIC_MOCK_API === 'true';
 
@@ -42,6 +43,14 @@ function toTenantUser(data: RawTenantUser): TenantAdminUser {
     tenantSlug: data.tenant_slug ?? (slugify(tenantName) || String(data.tenant_id ?? '')),
     mustResetPassword: data.must_reset_password ?? false,
   };
+}
+
+export async function tenantLogin(payload: { email: string; password: string }): Promise<{ tenantSlug: string; mustResetPassword: boolean }> {
+  const res = await unifiedLogin(payload);
+  if (res.portal === 'tenant') {
+    return { tenantSlug: res.tenantSlug, mustResetPassword: res.mustResetPassword };
+  }
+  throw new Error('Not a tenant user');
 }
 
 export async function tenantLogout(): Promise<void> {

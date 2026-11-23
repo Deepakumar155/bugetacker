@@ -9,7 +9,11 @@ export const apiClient = axios.create({
 });
 
 apiClient.interceptors.request.use((config) => {
-  const token = getToken(portalFromUrl(config.url));
+  const portal = portalFromUrl(config.url);
+  let token = getToken(portal);
+  if (!token) {
+    token = getToken(portal === 'superAdmin' ? 'tenant' : 'superAdmin');
+  }
   if (token) config.headers.Authorization = `Bearer ${token}`;
   return config;
 });
@@ -20,16 +24,13 @@ apiClient.interceptors.response.use(
   (error) => {
     if (axios.isAxiosError(error) && error.response?.status === 401 && typeof window !== 'undefined') {
       const url = error.config?.url ?? '';
-      const isLoginCall = url.includes('/auth/login'); 
       const isAuthFormCall = url.includes('/auth/login') || url.includes('/auth/change-password');
-       if (!isAuthFormCall && !redirecting) {
-      if (!isLoginCall && !redirecting) {
+      if (!isAuthFormCall && !redirecting) {
         redirecting = true;
         const portal = portalFromUrl(url);
         clearToken(portal);
         window.location.href = portal === 'superAdmin' ? ROUTES.superAdmin.login : ROUTES.admin.login;
       }
-    }
     }
     return Promise.reject(error);
   },

@@ -11,6 +11,7 @@ export function useCreateUser() {
     mutationFn: createUser,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.users.all }); // list + usage + dashboard count
+      queryClient.invalidateQueries({ queryKey: ['roles', 'list'] });
     },
   });
 }

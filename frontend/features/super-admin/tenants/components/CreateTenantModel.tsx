@@ -150,7 +150,7 @@ export default function CreateTenantModal({ open, onClose }: CreateTenantModalPr
               <Select
                 dense
                 label="Plan *"
-                value={field.value}
+                value={field.value ?? ''}
                 onChange={field.onChange}
                 options={planOptions}
                 placeholder={plansLoading ? 'Loading plans...' : 'Select plan'}

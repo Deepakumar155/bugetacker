@@ -1,0 +1,387 @@
+from typing import Optional, List
+from uuid import UUID
+from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy.orm import Session
+
+from core.database import get_db
+from core.dependencies import (
+    get_current_user,
+    get_current_tenant_id,
+    require_permission,
+    require_any_permission,
+)
+from models.user import User
+from schemas.workflow import (
+    WorkflowEntityType,
+    WorkflowCreate,
+    WorkflowUpdate,
+    WorkflowResponse,
+    WorkflowStateCreate,
+    WorkflowStateUpdate,
+    WorkflowStateResponse,
+    WorkflowTransitionCreate,
+    WorkflowTransitionUpdate,
+    WorkflowTransitionResponse,
+    WorkflowApprovalSubmitRequest,
+    ApprovalDecisionRequest,
+    ApprovalDecisionResponse,
+    WorkflowApprovalResponse,
+)
+from services.workflow_service import (
+    WorkflowService,
+    WorkflowStateService,
+    WorkflowTransitionService,
+    WorkflowApprovalService,
+)
+
+router = APIRouter()
+
+
+# ==========================================
+# Workflows Endpoints
+# ==========================================
+
+@router.get(
+    "/resolve",
+    response_model=WorkflowResponse,
+    summary="Resolve active workflow with 3-tier fallback"
+)
+def resolve_workflow(
+    entity_type: WorkflowEntityType = Query(..., description="Entity type to resolve (ISSUE, BUG, TEST_CASE, TEST_RUN)"),
+    project_id: Optional[UUID] = Query(None, description="Project ID for project override"),
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Resolves the effective workflow using 3-tier hierarchy:
+    Project Override > Tenant Workflow > Global Default.
+    """
+    return WorkflowService.resolve_workflow(
+        db=db,
+        entity_type=entity_type.value,
+        tenant_id=tenant_id,
+        project_id=project_id,
+    )
+
+
+@router.get(
+    "",
+    response_model=List[WorkflowResponse],
+    summary="List workflows visible to current tenant"
+)
+def list_workflows(
+    entity_type: Optional[WorkflowEntityType] = Query(None, description="Filter by entity type"),
+    project_id: Optional[UUID] = Query(None, description="Filter by project ID"),
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return WorkflowService.list_workflows(
+        db=db,
+        entity_type=entity_type.value if entity_type else None,
+        tenant_id=tenant_id,
+        project_id=project_id,
+        current_user=current_user,
+    )
+
+
+@router.get(
+    "/{workflow_id}",
+    response_model=WorkflowResponse,
+    summary="Get workflow by ID"
+)
+def get_workflow(
+    workflow_id: UUID,
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return WorkflowService.get_workflow_by_id(db=db, workflow_id=workflow_id)
+
+
+@router.post(
+    "",
+    response_model=WorkflowResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create workflow"
+)
+def create_workflow(
+    data: WorkflowCreate,
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(require_any_permission("admin", "workflow:create", "workflow:manage")),
+    db: Session = Depends(get_db),
+):
+    return WorkflowService.create_workflow(
+        db=db,
+        data=data,
+        current_user=current_user,
+        tenant_id=tenant_id,
+    )
+
+
+@router.put(
+    "/{workflow_id}",
+    response_model=WorkflowResponse,
+    summary="Update workflow"
+)
+def update_workflow(
+    workflow_id: UUID,
+    data: WorkflowUpdate,
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(require_any_permission("admin", "workflow:update", "workflow:manage")),
+    db: Session = Depends(get_db),
+):
+    return WorkflowService.update_workflow(
+        db=db,
+        workflow_id=workflow_id,
+        data=data,
+        current_user=current_user,
+    )
+
+
+@router.delete(
+    "/{workflow_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete workflow"
+)
+def delete_workflow(
+    workflow_id: UUID,
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(require_any_permission("admin", "workflow:delete", "workflow:manage")),
+    db: Session = Depends(get_db),
+):
+    WorkflowService.delete_workflow(
+        db=db,
+        workflow_id=workflow_id,
+        current_user=current_user,
+    )
+    return None
+
+
+# ==========================================
+# Workflow States Endpoints
+# ==========================================
+
+@router.post(
+    "/{workflow_id}/states",
+    response_model=WorkflowStateResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create state in workflow"
+)
+def create_state(
+    workflow_id: UUID,
+    data: WorkflowStateCreate,
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(require_any_permission("admin", "workflow:manage")),
+    db: Session = Depends(get_db),
+):
+    return WorkflowStateService.create_state(
+        db=db,
+        workflow_id=workflow_id,
+        data=data,
+        current_user=current_user,
+    )
+
+
+@router.put(
+    "/states/{state_id}",
+    response_model=WorkflowStateResponse,
+    summary="Update workflow state"
+)
+def update_state(
+    state_id: UUID,
+    data: WorkflowStateUpdate,
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(require_any_permission("admin", "workflow:manage")),
+    db: Session = Depends(get_db),
+):
+    return WorkflowStateService.update_state(
+        db=db,
+        state_id=state_id,
+        data=data,
+        current_user=current_user,
+    )
+
+
+@router.delete(
+    "/states/{state_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete workflow state"
+)
+def delete_state(
+    state_id: UUID,
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(require_any_permission("admin", "workflow:manage")),
+    db: Session = Depends(get_db),
+):
+    WorkflowStateService.delete_state(
+        db=db,
+        state_id=state_id,
+        current_user=current_user,
+    )
+    return None
+
+
+# ==========================================
+# Workflow Transitions Endpoints
+# ==========================================
+
+@router.get(
+    "/{workflow_id}/transitions/valid",
+    response_model=List[WorkflowTransitionResponse],
+    summary="Get valid transitions from a state"
+)
+def get_valid_transitions(
+    workflow_id: UUID,
+    from_state_id: UUID = Query(..., description="Current state ID"),
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return WorkflowTransitionService.get_valid_transitions(
+        db=db,
+        workflow_id=workflow_id,
+        from_state_id=from_state_id,
+    )
+
+
+@router.post(
+    "/{workflow_id}/transitions",
+    response_model=WorkflowTransitionResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create transition between states"
+)
+def create_transition(
+    workflow_id: UUID,
+    data: WorkflowTransitionCreate,
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(require_any_permission("admin", "workflow:manage")),
+    db: Session = Depends(get_db),
+):
+    return WorkflowTransitionService.create_transition(
+        db=db,
+        workflow_id=workflow_id,
+        data=data,
+        current_user=current_user,
+    )
+
+
+@router.put(
+    "/transitions/{transition_id}",
+    response_model=WorkflowTransitionResponse,
+    summary="Update workflow transition"
+)
+def update_transition(
+    transition_id: UUID,
+    data: WorkflowTransitionUpdate,
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(require_any_permission("admin", "workflow:manage")),
+    db: Session = Depends(get_db),
+):
+    return WorkflowTransitionService.update_transition(
+        db=db,
+        transition_id=transition_id,
+        data=data,
+        current_user=current_user,
+    )
+
+
+@router.delete(
+    "/transitions/{transition_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete workflow transition"
+)
+def delete_transition(
+    transition_id: UUID,
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(require_any_permission("admin", "workflow:manage")),
+    db: Session = Depends(get_db),
+):
+    WorkflowTransitionService.delete_transition(
+        db=db,
+        transition_id=transition_id,
+        current_user=current_user,
+    )
+    return None
+
+
+# ==========================================
+# Workflow Approvals Endpoints
+# ==========================================
+
+@router.post(
+    "/approvals/submit",
+    response_model=List[WorkflowApprovalResponse],
+    status_code=status.HTTP_201_CREATED,
+    summary="Submit issue or test run for workflow transition approval"
+)
+def submit_for_approval(
+    data: WorkflowApprovalSubmitRequest,
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return WorkflowApprovalService.submit_for_approval(
+        db=db,
+        data=data,
+        current_user=current_user,
+        tenant_id=tenant_id,
+    )
+
+
+@router.post(
+    "/approvals/{approval_id}/decision",
+    response_model=ApprovalDecisionResponse,
+    summary="Submit approval decision (APPROVED or REJECTED)"
+)
+def process_approval_decision(
+    approval_id: UUID,
+    data: ApprovalDecisionRequest,
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return WorkflowApprovalService.process_decision(
+        db=db,
+        approval_id=approval_id,
+        data=data,
+        current_user=current_user,
+    )
+
+
+@router.post(
+    "/approvals/batches/{batch_id}/cancel",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Cancel approval batch"
+)
+def cancel_approval_batch(
+    batch_id: UUID,
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    WorkflowApprovalService.cancel_batch(
+        db=db,
+        batch_id=batch_id,
+        current_user=current_user,
+    )
+    return None
+
+
+@router.get(
+    "/approvals/batches/{batch_id}",
+    response_model=List[WorkflowApprovalResponse],
+    summary="Get all approval items in a batch"
+)
+def get_approval_batch(
+    batch_id: UUID,
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return WorkflowApprovalService.get_batch(
+        db=db,
+        batch_id=batch_id,
+        current_user=current_user,
+    )

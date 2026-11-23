@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Optional, List
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -23,7 +24,7 @@ class Settings(BaseSettings):
 
     ALGORITHM: str = "RS256"
 
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 4320  # 3 days (3 * 24 * 60 minutes)
 
     COOKIE_SECURE: bool = False
 
@@ -45,6 +46,16 @@ class Settings(BaseSettings):
     REDIS_MAX_CONNECTIONS: int = 20
     REDIS_SOCKET_TIMEOUT: float = 5.0
     REDIS_SOCKET_CONNECT_TIMEOUT: float = 5.0
+
+    # Object Storage (S3 / MinIO)
+    S3_ENDPOINT_URL: Optional[str] = None
+    S3_REGION_NAME: str = "us-east-1"
+    S3_ACCESS_KEY_ID: str = "test-access-key"
+    S3_SECRET_ACCESS_KEY: str = "test-secret-key"
+    S3_BUCKET_NAME: str = "bug-tracker-attachments"
+    S3_PRESIGNED_EXPIRATION_SEC: int = 3600
+    MAX_ATTACHMENT_SIZE_BYTES: int = 26214400  # 25 MB max
+
 
     model_config = SettingsConfigDict(
         env_file=str(BASE_DIR / ".env"),

@@ -2,46 +2,152 @@ import type { SvgIconComponent } from '@mui/icons-material';
 import GridViewOutlinedIcon from '@mui/icons-material/GridViewOutlined';
 import ApartmentOutlinedIcon from '@mui/icons-material/ApartmentOutlined';
 import CreditCardOutlinedIcon from '@mui/icons-material/CreditCardOutlined';
-import AttachMoneyOutlinedIcon from '@mui/icons-material/AttachMoneyOutlined';
-import StorageOutlinedIcon from '@mui/icons-material/StorageOutlined';
 import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined';
-import DnsOutlinedIcon from '@mui/icons-material/DnsOutlined';
-import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
 import FolderOpenOutlinedIcon from '@mui/icons-material/FolderOpenOutlined';
 import BugReportOutlinedIcon from '@mui/icons-material/BugReportOutlined';
 import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
 import PeopleOutlinedIcon from '@mui/icons-material/PeopleOutlined';
-import BarChartOutlinedIcon from '@mui/icons-material/BarChartOutlined';
 import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
+import TaskAltOutlinedIcon from '@mui/icons-material/TaskAltOutlined';
+import VerifiedOutlinedIcon from '@mui/icons-material/VerifiedOutlined';
+import AccessTimeOutlinedIcon from '@mui/icons-material/AccessTimeOutlined';
+import BarChartOutlinedIcon from '@mui/icons-material/BarChartOutlined';
 import { tenantRoute } from '@/lib/tenant-path';
-export const SIDEBAR_WIDTH = 250;
+
+export const SIDEBAR_WIDTH = 270;
 export const SIDEBAR_COLLAPSED_WIDTH = 76;
-export const HEADER_HEIGHT = 67;
+export const HEADER_HEIGHT = 64;
+
+export type HubType = 'all' | 'my_hub' | 'admin';
 
 export interface NavItem {
+  id: string;
   label: string;
   href: string;
   icon: SvgIconComponent;
+  category: string;
+  hubs: HubType[];
+  defaultFavorite?: boolean;
 }
 
 export const SUPER_ADMIN_NAV: NavItem[] = [
-  { label: 'Dashboard', href: '/super-admin/dashboard', icon: GridViewOutlinedIcon },
-  { label: 'Tenants', href: '/super-admin/tenants', icon: ApartmentOutlinedIcon },
-  { label: 'Plans', href: '/super-admin/plans', icon: CreditCardOutlinedIcon },
-  // { label: 'Cost Analytics', href: '/super-admin/cost-analytics', icon: AttachMoneyOutlinedIcon },
-  // { label: 'Tenant Isolation', href: '/super-admin/tenant-isolation', icon: StorageOutlinedIcon },
-  // { label: 'Security', href: '/super-admin/security', icon: ShieldOutlinedIcon },
-  // { label: 'API Gateway', href: '/super-admin/api-gateway', icon: DnsOutlinedIcon },
-  // { label: 'Audit Logs', href: '/super-admin/audit-logs', icon: DescriptionOutlinedIcon },
+  {
+    id: 'sa-dashboard',
+    label: 'Dashboard',
+    href: '/super-admin/dashboard',
+    icon: GridViewOutlinedIcon,
+    category: 'MAIN',
+    hubs: ['all', 'my_hub', 'admin'],
+    defaultFavorite: true,
+  },
+  {
+    id: 'sa-tenants',
+    label: 'Tenants',
+    href: '/super-admin/tenants',
+    icon: ApartmentOutlinedIcon,
+    category: 'PLATFORM MANAGEMENT',
+    hubs: ['all', 'admin'],
+  },
+  {
+    id: 'sa-plans',
+    label: 'Plans',
+    href: '/super-admin/plans',
+    icon: CreditCardOutlinedIcon,
+    category: 'PLATFORM MANAGEMENT',
+    hubs: ['all', 'admin'],
+  },
 ];
 
 export const getAdminNav = (slug: string): NavItem[] => [
-  { label: 'Dashboard', href: tenantRoute(slug, 'dashboard'), icon: GridViewOutlinedIcon },
-  { label: 'Projects', href: tenantRoute(slug, 'projects'), icon: FolderOpenOutlinedIcon },
-  // { label: 'Bugs', href: tenantRoute(slug, 'bugs'), icon: BugReportOutlinedIcon },
-  // { label: 'Teams', href: tenantRoute(slug, 'teams'), icon: GroupsOutlinedIcon },
-  { label: 'Users', href: tenantRoute(slug, 'users'), icon: PeopleOutlinedIcon },
-  // { label: 'Reports', href: tenantRoute(slug, 'reports'), icon: BarChartOutlinedIcon },
-  // { label: 'Audit Logs', href: tenantRoute(slug, 'audit-logs'), icon: DescriptionOutlinedIcon },
-  // { label: 'Settings', href: tenantRoute(slug, 'settings'), icon: SettingsOutlinedIcon },
+  {
+    id: 'dashboard',
+    label: 'Dashboard',
+    href: tenantRoute(slug, 'dashboard'),
+    icon: GridViewOutlinedIcon,
+    category: 'MAIN',
+    hubs: ['all', 'my_hub', 'admin'],
+    defaultFavorite: true,
+  },
+  {
+    id: 'projects',
+    label: 'Projects',
+    href: tenantRoute(slug, 'projects'),
+    icon: FolderOpenOutlinedIcon,
+    category: 'WORK & DELIVERY',
+    hubs: ['all', 'admin'],
+  },
+  {
+    id: 'issues',
+    label: 'Issues & Bugs',
+    href: tenantRoute(slug, 'issues'),
+    icon: BugReportOutlinedIcon,
+    category: 'WORK & DELIVERY',
+    hubs: ['all', 'my_hub', 'admin'],
+    defaultFavorite: true,
+  },
+  {
+    id: 'timesheet',
+    label: 'Timesheet',
+    href: tenantRoute(slug, 'timesheet'),
+    icon: AccessTimeOutlinedIcon,
+    category: 'WORK & DELIVERY',
+    hubs: ['all', 'my_hub', 'admin'],
+  },
+  {
+    id: 'test-management',
+    label: 'Test Management',
+    href: tenantRoute(slug, 'test-management'),
+    icon: TaskAltOutlinedIcon,
+    category: 'WORK & DELIVERY',
+    hubs: ['all', 'my_hub', 'admin'],
+  },
+  {
+    id: 'teams',
+    label: 'Teams',
+    href: tenantRoute(slug, 'teams'),
+    icon: GroupsOutlinedIcon,
+    category: 'PEOPLE & TEAMS',
+    hubs: ['all', 'my_hub', 'admin'],
+  },
+  {
+    id: 'users',
+    label: 'Users',
+    href: tenantRoute(slug, 'users'),
+    icon: PeopleOutlinedIcon,
+    category: 'PEOPLE & TEAMS',
+    hubs: ['all', 'admin'],
+  },
+  {
+    id: 'roles',
+    label: 'Roles & Permissions',
+    href: tenantRoute(slug, 'roles'),
+    icon: ShieldOutlinedIcon,
+    category: 'GOVERNANCE & ADMIN',
+    hubs: ['all', 'admin'],
+  },
+  {
+    id: 'approvals',
+    label: 'Approvals',
+    href: tenantRoute(slug, 'approvals'),
+    icon: VerifiedOutlinedIcon,
+    category: 'GOVERNANCE & ADMIN',
+    hubs: ['all', 'my_hub', 'admin'],
+  },
+  {
+    id: 'settings',
+    label: 'Settings',
+    href: tenantRoute(slug, 'settings'),
+    icon: SettingsOutlinedIcon,
+    category: 'GOVERNANCE & ADMIN',
+    hubs: ['all', 'admin'],
+  },
+  {
+    id: 'analytics',
+    label: 'Analytics',
+    href: tenantRoute(slug, 'analytics'),
+    icon: BarChartOutlinedIcon,
+    category: 'INSIGHT',
+    hubs: ['all', 'my_hub', 'admin'],
+    defaultFavorite: true,
+  },
 ];
