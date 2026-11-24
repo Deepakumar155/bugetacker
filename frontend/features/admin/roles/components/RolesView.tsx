@@ -23,6 +23,8 @@ import PageContainer from '@/components/layout/PageContainer/PageContainer';
 import PageHeader from '@/components/layout/PageHeader/PageHeader';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
+import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
+import { PERMISSIONS } from '@/lib/permissions';
 import { useRoles, useDeleteRole } from '../hooks/useRoles';
 import CreateRoleModal from './CreateRoleModal';
 import EditRoleModal from './EditRoleModal';
@@ -30,6 +32,9 @@ import type { Role } from '../types/roles.types';
 
 export default function RolesView() {
   const toast = useToast();
+  const { canAny } = useTenantPermissions();
+  const canManageRoles = canAny(PERMISSIONS.rolesManage);
+
   const { data: roles = [], isLoading, isError, refetch } = useRoles();
   const deleteMutation = useDeleteRole();
 
@@ -59,14 +64,16 @@ export default function RolesView() {
         title="Roles & Permissions"
         subtitle="Create custom roles and control who can access features enabled by your organization's subscription plan. The workspace Tenant Admin role is fixed and managed by the Super Administrator."
         action={
-          <Button
-            variant="contained"
-            startIcon={<AddIcon />}
-            onClick={() => setCreateOpen(true)}
-            sx={{ py: 1, px: 2.5, fontSize: 14 }}
-          >
-            Create Role
-          </Button>
+          canManageRoles ? (
+            <Button
+              variant="contained"
+              startIcon={<AddIcon />}
+              onClick={() => setCreateOpen(true)}
+              sx={{ py: 1, px: 2.5, fontSize: 14 }}
+            >
+              Create Role
+            </Button>
+          ) : undefined
         }
       />
 
@@ -139,25 +146,29 @@ export default function RolesView() {
                       <TableCell align="right">
                         <Box sx={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 0.5 }}>
                           {!r.is_system ? (
-                            <>
-                              <Button
-                                size="small"
-                                variant="outlined"
-                                startIcon={<EditOutlinedIcon />}
-                                onClick={() => setEditingRole(r)}
-                                sx={{ textTransform: 'none', fontSize: 12, py: 0.5 }}
-                              >
-                                Edit Permissions
-                              </Button>
-                              <IconButton
-                                size="small"
-                                color="error"
-                                onClick={() => handleDelete(r)}
-                                title="Delete Role"
-                              >
-                                <DeleteOutlineIcon fontSize="small" />
-                              </IconButton>
-                            </>
+                            canManageRoles ? (
+                              <>
+                                <Button
+                                  size="small"
+                                  variant="outlined"
+                                  startIcon={<EditOutlinedIcon />}
+                                  onClick={() => setEditingRole(r)}
+                                  sx={{ textTransform: 'none', fontSize: 12, py: 0.5 }}
+                                >
+                                  Edit Permissions
+                                </Button>
+                                <IconButton
+                                  size="small"
+                                  color="error"
+                                  onClick={() => handleDelete(r)}
+                                  title="Delete Role"
+                                >
+                                  <DeleteOutlineIcon fontSize="small" />
+                                </IconButton>
+                              </>
+                            ) : (
+                              <Chip label="Read Only" size="small" variant="outlined" sx={{ fontSize: 11, height: 22 }} />
+                            )
                           ) : (
                             <Chip
                               label="Fixed · Super Admin Plan"
@@ -184,8 +195,8 @@ export default function RolesView() {
         </Card>
       </Box>
 
-      <CreateRoleModal open={createOpen} onClose={() => setCreateOpen(false)} />
-      <EditRoleModal role={editingRole} open={Boolean(editingRole)} onClose={() => setEditingRole(null)} />
+      {canManageRoles && <CreateRoleModal open={createOpen} onClose={() => setCreateOpen(false)} />}
+      {canManageRoles && <EditRoleModal role={editingRole} open={Boolean(editingRole)} onClose={() => setEditingRole(null)} />}
     </PageContainer>
   );
 }

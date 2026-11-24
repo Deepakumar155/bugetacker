@@ -11,6 +11,7 @@ from sqlalchemy import (
     DateTime,
     Numeric,
     ForeignKey,
+    CheckConstraint,
     UniqueConstraint,
     func,
 )
@@ -183,6 +184,7 @@ class Sprint(Base):
     project = relationship("Project", back_populates="sprints")
     creator = relationship("User", foreign_keys=[created_by])
     status_obj = relationship("ProjectStatus", foreign_keys=[status_id])
+    modules = relationship("ProjectModule", back_populates="sprint", cascade="all, delete-orphan")
 
 
 class Milestone(Base):
@@ -204,14 +206,23 @@ class Milestone(Base):
     project = relationship("Project", back_populates="milestones")
     creator = relationship("User", foreign_keys=[created_by])
     status_obj = relationship("ProjectStatus", foreign_keys=[status_id])
+    modules = relationship("ProjectModule", back_populates="milestone", cascade="all, delete-orphan")
 
 
 class ProjectModule(Base):
     __tablename__ = "project_modules"
-    __table_args__ = {"extend_existing": True}
+    __table_args__ = (
+        CheckConstraint(
+            "NOT (sprint_id IS NOT NULL AND milestone_id IS NOT NULL)",
+            name="ck_project_modules_not_both_sprint_and_milestone",
+        ),
+        {"extend_existing": True},
+    )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
+    sprint_id = Column(UUID(as_uuid=True), ForeignKey("sprints.id", ondelete="CASCADE"), nullable=True, index=True)
+    milestone_id = Column(UUID(as_uuid=True), ForeignKey("milestones.id", ondelete="CASCADE"), nullable=True, index=True)
     module_code = Column(String(50), nullable=True)
     module_name = Column(String(200), nullable=False)
     description = Column(Text, nullable=True)
@@ -224,6 +235,8 @@ class ProjectModule(Base):
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 
     project = relationship("Project", back_populates="modules")
+    sprint = relationship("Sprint", back_populates="modules")
+    milestone = relationship("Milestone", back_populates="modules")
     lead = relationship("User", foreign_keys=[module_lead_id])
     creator = relationship("User", foreign_keys=[created_by])
     status_obj = relationship("ProjectStatus", foreign_keys=[status_id])

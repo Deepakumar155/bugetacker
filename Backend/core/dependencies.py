@@ -181,12 +181,15 @@ def validate_tenant_access(
         )
 
 
+TENANT_ADMIN_ROLE_NAMES = ("admin", "tenant_admin", "tenant admin")
+
+
 def has_permission(user: User, required_permission: str) -> bool:
     """
     Evaluates whether user holds the requested permission:
     1. Platform administrators bypass all permission checks.
-    2. Tenant administrators (role 'admin' or 'tenant_admin') bypass permission checks within their tenant.
-    3. Inactive role or missing role returns False.
+    2. Inactive role or missing role returns False.
+    3. Tenant administrators (role 'admin', 'tenant_admin', or 'tenant admin') bypass permission checks within their tenant.
     4. Global admin permissions: {'admin': True} or {'*': True} pass all checks.
     5. Exact match: permissions.get(required_permission) is True.
     6. Domain wildcard match: e.g. 'issues:*' matches 'issues:create' or 'issues:read'.
@@ -199,7 +202,7 @@ def has_permission(user: User, required_permission: str) -> bool:
 
     # Tenant administrators have complete administrative control over their tenant
     role_name = (user.role.role_name or "").strip().lower()
-    if role_name in ("admin", "tenant_admin"):
+    if role_name in TENANT_ADMIN_ROLE_NAMES:
         return True
 
     perms = user.role.permissions or {}
@@ -267,9 +270,9 @@ def require_tenant_admin(
         return current_user
 
     if current_user.role and current_user.role.is_active:
-        role_name = current_user.role.role_name.lower()
+        role_name = (current_user.role.role_name or "").strip().lower()
         perms = current_user.role.permissions or {}
-        if role_name in ("tenant_admin", "admin") or perms.get("admin") is True:
+        if role_name in TENANT_ADMIN_ROLE_NAMES or perms.get("admin") is True or perms.get("*") is True:
             return current_user
 
     raise HTTPException(

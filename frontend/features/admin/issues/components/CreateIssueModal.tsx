@@ -46,8 +46,11 @@ interface Props {
 export default function CreateIssueModal({ open, onClose, defaultProjectId, defaultTitle, defaultSteps, defaultIsBug }: Props) {
   const toast = useToast();
   const mutation = useCreateIssue();
-  const { data: projectsData } = useProjects({ page: 1, limit: 100, search: '', status: 'all' });
-  const { data: teamsList = [] } = useTeams();
+  const { data: projectsData } = useProjects(
+    { page: 1, limit: 100, search: '', status: 'all' },
+    { enabled: open },
+  );
+  const { data: teamsList = [] } = useTeams(undefined, { enabled: open });
   const projects = projectsData?.items ?? [];
 
   const [form, setForm] = useState({
@@ -149,8 +152,22 @@ export default function CreateIssueModal({ open, onClose, defaultProjectId, defa
   const isBug = selectedType?.code === 'BUG' || selectedType?.display_name?.toLowerCase().includes('bug');
 
   // Methodology check
-  const isAgile = selectedProject?.methodology_name?.toLowerCase().includes('agile') ?? false;
-  const isWaterfall = selectedProject?.methodology_name?.toLowerCase().includes('waterfall') ?? false;
+  const methodologyLower = (selectedProject?.methodology_name ?? '').toLowerCase();
+  const isWaterfall =
+    methodologyLower.includes('waterfall') ||
+    methodologyLower.includes('milestone') ||
+    methodologyLower.includes('phase');
+  const isAgile = Boolean(selectedProject) && !isWaterfall;
+
+  const filteredModules = useMemo(() => {
+    if (isAgile) {
+      return form.sprint_id ? modules.filter((m) => m.sprint_id === form.sprint_id) : [];
+    }
+    if (isWaterfall) {
+      return form.milestone_id ? modules.filter((m) => m.milestone_id === form.milestone_id) : [];
+    }
+    return modules;
+  }, [isAgile, isWaterfall, form.sprint_id, form.milestone_id, modules]);
 
   const handleClose = () => {
     setForm({
@@ -206,6 +223,10 @@ export default function CreateIssueModal({ open, onClose, defaultProjectId, defa
       }
     }
 
+    const validModuleId = filteredModules.some((m) => m.id === form.project_module_id)
+      ? form.project_module_id
+      : undefined;
+
     setError('');
     mutation.mutate(
       {
@@ -223,9 +244,9 @@ export default function CreateIssueModal({ open, onClose, defaultProjectId, defa
         assignee_id: form.assignee_ids[0] || undefined,
         assignee_ids: form.assignee_ids,
         team_ids: form.team_ids,
-        sprint_id: form.sprint_id || undefined,
-        milestone_id: form.milestone_id || undefined,
-        project_module_id: form.project_module_id || undefined,
+        sprint_id: isAgile ? (form.sprint_id || undefined) : undefined,
+        milestone_id: isWaterfall ? (form.milestone_id || undefined) : undefined,
+        project_module_id: validModuleId,
         estimated_hours: form.estimated_hours ? Number(form.estimated_hours) : undefined,
       },
       {
@@ -430,31 +451,19 @@ export default function CreateIssueModal({ open, onClose, defaultProjectId, defa
 
         {/* Row 4: Sprint / Milestone & Project Module */}
         <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: '1fr 1fr' }}>
-          {isAgile || sprints.length > 0 ? (
-            <FormControl size="small" fullWidth>
-              <InputLabel>Sprint (Agile)</InputLabel>
-              <Select
-                label="Sprint (Agile)"
-                value={form.sprint_id}
-                onChange={(e) => setForm((f) => ({ ...f, sprint_id: e.target.value }))}
-              >
-                <MenuItem value="">
-                  <em>No Sprint (Backlog)</em>
-                </MenuItem>
-                {sprints.map((s) => (
-                  <MenuItem key={s.id} value={s.id}>
-                    {s.sprint_name}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-          ) : isWaterfall || milestones.length > 0 ? (
+          {isWaterfall ? (
             <FormControl size="small" fullWidth>
               <InputLabel>Milestone (Waterfall)</InputLabel>
               <Select
                 label="Milestone (Waterfall)"
                 value={form.milestone_id}
-                onChange={(e) => setForm((f) => ({ ...f, milestone_id: e.target.value }))}
+                onChange={(e) =>
+                  setForm((f) => ({
+                    ...f,
+                    milestone_id: e.target.value,
+                    project_module_id: '',
+                  }))
+                }
               >
                 <MenuItem value="">
                   <em>No Milestone</em>
@@ -466,28 +475,68 @@ export default function CreateIssueModal({ open, onClose, defaultProjectId, defa
                 ))}
               </Select>
             </FormControl>
+          ) : isAgile ? (
+            <FormControl size="small" fullWidth>
+              <InputLabel>Sprint (Agile)</InputLabel>
+              <Select
+                label="Sprint (Agile)"
+                value={form.sprint_id}
+                onChange={(e) =>
+                  setForm((f) => ({
+                    ...f,
+                    sprint_id: e.target.value,
+                    project_module_id: '',
+                  }))
+                }
+              >
+                <MenuItem value="">
+                  <em>No Sprint (Backlog)</em>
+                </MenuItem>
+                {sprints.map((s) => (
+                  <MenuItem key={s.id} value={s.id}>
+                    {s.sprint_name}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
           ) : (
             <FormControl size="small" fullWidth disabled>
               <InputLabel>Sprint / Milestone</InputLabel>
               <Select label="Sprint / Milestone" value="">
                 <MenuItem value="">
-                  <em>None defined for project</em>
+                  <em>Select a project first</em>
                 </MenuItem>
               </Select>
             </FormControl>
           )}
 
-          <FormControl size="small" fullWidth>
+          <FormControl
+            size="small"
+            fullWidth
+            disabled={(isAgile && !form.sprint_id) || (isWaterfall && !form.milestone_id)}
+          >
             <InputLabel>Project Module</InputLabel>
             <Select
               label="Project Module"
-              value={form.project_module_id}
+              value={
+                filteredModules.some((m) => m.id === form.project_module_id)
+                  ? form.project_module_id
+                  : ''
+              }
               onChange={(e) => setForm((f) => ({ ...f, project_module_id: e.target.value }))}
             >
               <MenuItem value="">
-                <em>No Module</em>
+                <em>
+                  {isAgile && !form.sprint_id
+                    ? 'Select a sprint first'
+                    : isWaterfall && !form.milestone_id
+                      ? 'Select a milestone first'
+                      : filteredModules.length === 0 && (isAgile || isWaterfall)
+                        ? `No modules in this ${isAgile ? 'sprint' : 'milestone'}`
+                        : 'No Module'}
+                </em>
               </MenuItem>
-              {modules.map((m) => (
+              {filteredModules.map((m) => (
                 <MenuItem key={m.id} value={m.id}>
                   {m.module_name} {m.module_code ? `(${m.module_code})` : ''}
                 </MenuItem>

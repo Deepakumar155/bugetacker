@@ -38,6 +38,13 @@ import { HEADER_HEIGHT } from '@/config/navigation';
 import { useColorMode } from '@/providers/DashboardThemeProvider';
 import { getInitials } from '@/lib/utils';
 
+interface QuickCreateAccess {
+  issue?: boolean;
+  project?: boolean;
+  team?: boolean;
+  time?: boolean;
+}
+
 interface HeaderProps {
   userName: string;
   userEmail?: string;
@@ -46,6 +53,7 @@ interface HeaderProps {
   onLogout: () => void;
   loggingOut?: boolean;
   externalLink?: { label: string; href: string };
+  quickCreateAccess?: QuickCreateAccess;
 }
 
 export default function Header({
@@ -56,7 +64,13 @@ export default function Header({
   onLogout,
   loggingOut = false,
   externalLink,
+  quickCreateAccess,
 }: HeaderProps) {
+  const allowIssue = quickCreateAccess?.issue ?? true;
+  const allowTime = quickCreateAccess?.time ?? true;
+  const allowProject = quickCreateAccess?.project ?? true;
+  const allowTeam = quickCreateAccess?.team ?? true;
+  const hasQuickCreate = allowIssue || allowTime || allowProject || allowTeam;
   const pathname = usePathname();
   const router = useRouter();
   const { mode, toggleMode } = useColorMode();
@@ -231,70 +245,82 @@ export default function Header({
       {/* 3. RIGHT: ACTION CONTROLS */}
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
         {/* + Create Button with Dropdown */}
-        <Button
-          variant="contained"
-          onClick={(e) => setCreateAnchorEl(e.currentTarget)}
-          endIcon={<KeyboardArrowDownIcon sx={{ fontSize: 16 }} />}
-          sx={{
-            bgcolor: '#0284C7',
-            '&:hover': { bgcolor: '#0369A1' },
-            borderRadius: '9px',
-            textTransform: 'none',
-            fontSize: 13,
-            fontWeight: 700,
-            py: 0.75,
-            px: 1.75,
-            boxShadow: 'none',
-          }}
-        >
-          + Create
-        </Button>
+        {hasQuickCreate && (
+          <>
+            <Button
+              variant="contained"
+              onClick={(e) => setCreateAnchorEl(e.currentTarget)}
+              endIcon={<KeyboardArrowDownIcon sx={{ fontSize: 16 }} />}
+              sx={{
+                bgcolor: '#0284C7',
+                '&:hover': { bgcolor: '#0369A1' },
+                borderRadius: '9px',
+                textTransform: 'none',
+                fontSize: 13,
+                fontWeight: 700,
+                py: 0.75,
+                px: 1.75,
+                boxShadow: 'none',
+              }}
+            >
+              + Create
+            </Button>
 
-        {/* Create Dropdown Menu */}
-        <Menu
-          anchorEl={createAnchorEl}
-          open={Boolean(createAnchorEl)}
-          onClose={() => setCreateAnchorEl(null)}
-          anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-          transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-          slotProps={{
-            paper: {
-              sx: {
-                mt: 1,
-                minWidth: 200,
-                borderRadius: '12px',
-                border: '1px solid',
-                borderColor: 'divider',
-                boxShadow: '0 8px 24px rgba(0,0,0,0.15)',
-              },
-            },
-          }}
-        >
-          <MenuItem onClick={() => handleQuickCreate('issues')}>
-            <ListItemIcon>
-              <BugReportOutlinedIcon fontSize="small" sx={{ color: 'error.main' }} />
-            </ListItemIcon>
-            New Bug / Issue
-          </MenuItem>
-          <MenuItem onClick={() => handleQuickCreate('timesheet')}>
-            <ListItemIcon>
-              <AccessTimeOutlinedIcon fontSize="small" sx={{ color: 'primary.main' }} />
-            </ListItemIcon>
-            Log Time
-          </MenuItem>
-          <MenuItem onClick={() => handleQuickCreate('projects')}>
-            <ListItemIcon>
-              <FolderOpenOutlinedIcon fontSize="small" sx={{ color: 'warning.main' }} />
-            </ListItemIcon>
-            New Project
-          </MenuItem>
-          <MenuItem onClick={() => handleQuickCreate('teams')}>
-            <ListItemIcon>
-              <GroupsOutlinedIcon fontSize="small" sx={{ color: 'secondary.main' }} />
-            </ListItemIcon>
-            New Team
-          </MenuItem>
-        </Menu>
+            {/* Create Dropdown Menu */}
+            <Menu
+              anchorEl={createAnchorEl}
+              open={Boolean(createAnchorEl)}
+              onClose={() => setCreateAnchorEl(null)}
+              anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+              transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+              slotProps={{
+                paper: {
+                  sx: {
+                    mt: 1,
+                    minWidth: 200,
+                    borderRadius: '12px',
+                    border: '1px solid',
+                    borderColor: 'divider',
+                    boxShadow: '0 8px 24px rgba(0,0,0,0.15)',
+                  },
+                },
+              }}
+            >
+              {allowIssue && (
+                <MenuItem onClick={() => handleQuickCreate('issues')}>
+                  <ListItemIcon>
+                    <BugReportOutlinedIcon fontSize="small" sx={{ color: 'error.main' }} />
+                  </ListItemIcon>
+                  New Bug / Issue
+                </MenuItem>
+              )}
+              {allowTime && (
+                <MenuItem onClick={() => handleQuickCreate('timesheet')}>
+                  <ListItemIcon>
+                    <AccessTimeOutlinedIcon fontSize="small" sx={{ color: 'primary.main' }} />
+                  </ListItemIcon>
+                  Log Time
+                </MenuItem>
+              )}
+              {allowProject && (
+                <MenuItem onClick={() => handleQuickCreate('projects')}>
+                  <ListItemIcon>
+                    <FolderOpenOutlinedIcon fontSize="small" sx={{ color: 'warning.main' }} />
+                  </ListItemIcon>
+                  New Project
+                </MenuItem>
+              )}
+              {allowTeam && (
+                <MenuItem onClick={() => handleQuickCreate('teams')}>
+                  <ListItemIcon>
+                    <GroupsOutlinedIcon fontSize="small" sx={{ color: 'secondary.main' }} />
+                  </ListItemIcon>
+                  New Team
+                </MenuItem>
+              )}
+            </Menu>
+          </>
+        )}
 
         {externalLink && (
           <Button

@@ -29,14 +29,27 @@ interface Props {
 }
 
 function getInitials(name: string) {
-  return name.split(' ').map((w) => w[0]).join('').toUpperCase().slice(0, 2);
+  return (name || '?')
+    .trim()
+    .split(/\s+/)
+    .map((w) => w[0])
+    .join('')
+    .toUpperCase()
+    .slice(0, 2);
 }
 
 export default function EditTeamModal({ team, open, onClose }: Props) {
   const toast = useToast();
   const mutation = useUpdateTeam();
   const { data: fullTeam } = useTeam(open && team ? team.id : null);
-  const { data: usersData } = useUsers({ page: 1, limit: 200, search: '', role: 'all', status: 'active' });
+  const {
+    data: usersData,
+    isLoading: loadingUsers,
+    isError: usersError,
+  } = useUsers(
+    { page: 1, limit: 100, search: '', role: 'all', status: 'active' },
+    { enabled: open },
+  );
   const allUsers = usersData?.items ?? [];
 
   const [name, setName] = useState('');
@@ -71,7 +84,26 @@ export default function EditTeamModal({ team, open, onClose }: Props) {
     );
   };
 
-  const currentMemberUsers: TenantUser[] = allUsers.filter((u) => selectedMemberIds.includes(u.id));
+  const currentMemberUsers: TenantUser[] = selectedMemberIds
+    .map((id) => {
+      const fromUsers = allUsers.find((u) => u.id === id);
+      if (fromUsers) return fromUsers;
+      const fromTeam = fullTeam?.members?.find((m) => m.user_id === id);
+      if (fromTeam) {
+        return {
+          id: fromTeam.user_id,
+          firstName: '',
+          lastName: '',
+          name: fromTeam.name,
+          email: fromTeam.email,
+          role: 'member',
+          isActive: true,
+          createdAt: fromTeam.joined_at,
+        };
+      }
+      return null;
+    })
+    .filter((u): u is TenantUser => Boolean(u));
   const availableUsers: TenantUser[] = allUsers.filter((u) => !selectedMemberIds.includes(u.id));
 
   const removeMember = (userId: string) => {
@@ -83,6 +115,7 @@ export default function EditTeamModal({ team, open, onClose }: Props) {
     <Modal open={open} onClose={handleClose} title={`Edit Team: ${team?.name ?? ''}`} width={640}>
       <Box component="form" noValidate onSubmit={handleSubmit} sx={{ display: 'grid', gap: 2.5, pt: 1 }}>
         {(error || mutation.isError) && <Alert severity="error">{error || getErrorMessage(mutation.error)}</Alert>}
+        {usersError && <Alert severity="warning">Could not load users list. Existing members remain intact.</Alert>}
 
         <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: '1fr 1fr' }}>
           <TextField label="Team Name *" fullWidth size="small" value={name} onChange={(e) => setName(e.target.value)} />
@@ -120,8 +153,12 @@ export default function EditTeamModal({ team, open, onClose }: Props) {
 
           {/* Add more members */}
           <Autocomplete<TenantUser, true>
-            multiple size="small"
+            multiple
+            disableCloseOnSelect
+            size="small"
+            loading={loadingUsers}
             options={availableUsers}
+            isOptionEqualToValue={(opt, val) => opt.id === val.id}
             getOptionLabel={(u) => `${u.name} (${u.email})`}
             value={[]}
             onChange={(_, vals) => { if (vals.length > 0) setSelectedMemberIds((prev) => [...prev, ...vals.map((v) => v.id)]); }}

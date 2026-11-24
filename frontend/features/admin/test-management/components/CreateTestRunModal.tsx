@@ -28,8 +28,14 @@ export default function CreateTestRunModal({ projectId, open, onClose }: Props) 
   const toast = useToast();
   const mutation = useCreateTestRun();
 
-  const { data: projectsData } = useProjects({ page: 1, limit: 100, search: '', status: 'all' });
-  const { data: usersData } = useUsers({ page: 1, limit: 100, search: '', role: 'all', status: 'all' });
+  const { data: projectsData } = useProjects(
+    { page: 1, limit: 100, search: '', status: 'all' },
+    { enabled: open },
+  );
+  const { data: usersData } = useUsers(
+    { page: 1, limit: 100, search: '', role: 'all', status: 'all' },
+    { enabled: open },
+  );
   const projects = projectsData?.items ?? [];
   const users = usersData?.items ?? [];
 

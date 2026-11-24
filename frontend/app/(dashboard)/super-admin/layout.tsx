@@ -23,6 +23,9 @@ function SuperAdminShell({ children }: { children: ReactNode }) {
 
   const { data: user } = useCurrentUser();
   const logout = useLogout();
+  const favoritesKey = user?.email
+    ? `super-admin:${user.email.toLowerCase()}`
+    : undefined;
 
   const adminUrl = process.env.NEXT_PUBLIC_ADMIN_URL;
 
@@ -64,6 +67,7 @@ function SuperAdminShell({ children }: { children: ReactNode }) {
             onMobileClose={handleMobileClose}
             userName={user?.name ?? user?.email ?? 'Super Admin'}
             userEmail={user?.email}
+            favoritesKey={favoritesKey}
             onLogout={handleLogout}
           />
 

@@ -48,7 +48,7 @@ function toIssue(r: Record<string, any>): Issue {
   };
 }
 
-export function useIssues(params: IssueListParams) {
+export function useIssues(params: IssueListParams, options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: queryKeys.issues.list(params),
     queryFn: async () => {
@@ -62,5 +62,6 @@ export function useIssues(params: IssueListParams) {
       return { items, total: (d.total ?? d.total_count ?? items.length) as number };
     },
     placeholderData: keepPreviousData,
+    enabled: options?.enabled ?? true,
   });
 }

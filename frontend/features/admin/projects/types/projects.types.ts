@@ -40,6 +40,7 @@ export interface Project {
   project_name?: string;
   description: string;
   status: ProjectStatus;
+  status_id?: string;
   status_name?: string;
   methodology_id?: string;
   methodology_name?: string;
@@ -58,8 +59,28 @@ export interface Project {
   teams_count?: number;
   bugs_count?: number;
   test_cases_count?: number;
+  team_member_ids?: string[];
   teams?: ProjectTeamItem[];
   createdAt: string;
+}
+
+export interface UpdateProjectValues {
+  project_code?: string | null;
+  project_name?: string;
+  name?: string;
+  methodology_id?: string | null;
+  description?: string | null;
+  project_type_id?: string | null;
+  status_id?: string | null;
+  priority_id?: string | null;
+  health_status?: string | null;
+  start_date?: string | null;
+  end_date?: string | null;
+  project_owner_id?: string | null;
+  team_member_ids?: string[];
+  team_ids?: string[];
+  budget?: number | null;
+  billing_type?: string | null;
 }
 
 export interface ProjectListParams {
@@ -110,6 +131,7 @@ export interface Sprint {
   created_by?: string;
   created_by_name?: string | null;
   issues_count?: number;
+  modules_count?: number;
   created_at?: string;
 }
 
@@ -124,12 +146,19 @@ export interface Milestone {
   status_id?: string | null;
   status_name?: string | null;
   created_by?: string;
+  created_by_name?: string | null;
+  issues_count?: number;
+  modules_count?: number;
   created_at?: string;
 }
 
 export interface ProjectModule {
   id: string;
   project_id: string;
+  sprint_id?: string | null;
+  sprint_name?: string | null;
+  milestone_id?: string | null;
+  milestone_name?: string | null;
   module_code?: string | null;
   module_name: string;
   description?: string | null;

@@ -30,9 +30,9 @@ export const ENDPOINTS = {
   issues: {
     list: '/issues',
     detail: (id: string) => `/issues/${id}`,
-    transition: (id: string) => `/issues/${id}/transition`,
+    transition: (id: string) => `/issues/${id}/transitions`,
     comments: (id: string) => `/issues/${id}/comments`,
-    comment: (id: string, cid: string) => `/issues/${id}/comments/${cid}`,
+    comment: (_id: string, cid: string) => `/issues/comments/${cid}`,
     history: (id: string) => `/issues/${id}/history`,
   },
   testSuites: {

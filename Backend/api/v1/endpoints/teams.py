@@ -4,15 +4,30 @@ Teams API endpoints — Tenant-scoped team management.
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from core.database import get_db
-from core.dependencies import get_current_user, get_current_tenant_id, require_tenant_admin
+from core.dependencies import get_current_tenant_id, require_any_permission
 from models.user import User
 from services.team_service import TeamService
 
 router = APIRouter()
+
+TEAM_READ_PERMISSIONS = (
+    "admin",
+    "team:read",
+    "team:create",
+    "team:update",
+    "team:delete",
+    "team:manage",
+    "project:create",
+    "project:update",
+    "project:manage",
+    "issue:create",
+    "issue:update",
+    "issue:manage",
+)
 
 
 @router.get("", summary="List teams for this tenant")
@@ -20,7 +35,7 @@ def list_teams(
     search: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission(*TEAM_READ_PERMISSIONS)),
 ):
     return TeamService.list_teams(tenant_id, search, db)
 
@@ -30,7 +45,7 @@ def create_team(
     body: dict,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_tenant_admin),
+    current_user: User = Depends(require_any_permission("admin", "team:create", "team:manage")),
 ):
     return TeamService.create_team(body, tenant_id, current_user.id, db)
 
@@ -40,7 +55,7 @@ def get_team(
     team_id: UUID,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission(*TEAM_READ_PERMISSIONS)),
 ):
     return TeamService.get_team(team_id, tenant_id, db)
 
@@ -51,7 +66,7 @@ def update_team(
     body: dict,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_tenant_admin),
+    current_user: User = Depends(require_any_permission("admin", "team:update", "team:manage")),
 ):
     return TeamService.update_team(team_id, body, tenant_id, db)
 
@@ -61,7 +76,7 @@ def delete_team(
     team_id: UUID,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_tenant_admin),
+    current_user: User = Depends(require_any_permission("admin", "team:delete", "team:manage")),
 ):
     TeamService.delete_team(team_id, tenant_id, db)
 
@@ -72,9 +87,13 @@ def add_member(
     body: dict,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_tenant_admin),
+    current_user: User = Depends(require_any_permission("admin", "team:update", "team:manage")),
 ):
-    user_id = UUID(body.get("user_id"))
+    raw_user_id = body.get("user_id")
+    try:
+        user_id = UUID(str(raw_user_id or ""))
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=422, detail="Valid user_id UUID is required")
     is_lead = bool(body.get("is_lead", False))
     return TeamService.add_member(team_id, user_id, is_lead, tenant_id, db)
 
@@ -85,6 +104,6 @@ def remove_member(
     user_id: UUID,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_tenant_admin),
+    current_user: User = Depends(require_any_permission("admin", "team:update", "team:manage")),
 ):
     TeamService.remove_member(team_id, user_id, tenant_id, db)

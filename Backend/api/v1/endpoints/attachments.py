@@ -35,7 +35,11 @@ router = APIRouter()
 def request_upload_intent(
     data: AttachmentUploadIntent,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_any_permission(["attachments:create", "issue:write", "test:write", "admin"])),
+    current_user: User = Depends(require_any_permission(
+        "attachments:create", "issue:create", "issue:update", "issue:manage",
+        "issue:write", "test_case:create", "test_case:update", "test_runs:execute",
+        "test:write", "admin"
+    )),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
     return AttachmentService.request_upload_intent(db, data, current_user, tenant_id)
@@ -50,7 +54,9 @@ def request_upload_intent(
 def get_attachment(
     attachment_id: UUID,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_any_permission(["attachments:read", "issue:read", "test:read", "admin"])),
+    current_user: User = Depends(require_any_permission(
+        "attachments:read", "issue:read", "test_case:read", "test_runs:read", "test:read", "admin"
+    )),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
     return AttachmentService.get_attachment(db, attachment_id, tenant_id)
@@ -68,7 +74,9 @@ def list_attachments(
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_any_permission(["attachments:read", "issue:read", "test:read", "admin"])),
+    current_user: User = Depends(require_any_permission(
+        "attachments:read", "issue:read", "test_case:read", "test_runs:read", "test:read", "admin"
+    )),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
     items, total = AttachmentService.list_attachments(
@@ -91,7 +99,10 @@ def list_attachments(
 def delete_attachment(
     attachment_id: UUID,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_any_permission(["attachments:delete", "issue:write", "test:write", "admin"])),
+    current_user: User = Depends(require_any_permission(
+        "attachments:delete", "issue:delete", "issue:manage", "issue:write",
+        "test_case:delete", "test:write", "admin"
+    )),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
     AttachmentService.delete_attachment(db, attachment_id, current_user, tenant_id)

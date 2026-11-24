@@ -28,6 +28,8 @@ import EmptyState from '@/components/data-display/EmptyState/EmptyState';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
 import { getInitials } from '@/lib/utils';
+import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
+import { PERMISSIONS } from '@/lib/permissions';
 import {
   useTestRun,
   useExecutionResults,
@@ -57,12 +59,19 @@ interface UnifiedExecutionRow {
 
 export default function ExecutionConsole({ testRun, onBack }: Props) {
   const toast = useToast();
+  const { canAny } = useTenantPermissions();
+  const canViewCases = canAny(PERMISSIONS.testCasesView);
+  const canExecuteRun = canAny(PERMISSIONS.testRunsExecute);
+  const canTransitionRun = canAny([...PERMISSIONS.testRunsExecute, ...PERMISSIONS.testRunsUpdate]);
+  const canCreateIssue = canAny(PERMISSIONS.issuesCreate);
+
   const { data: liveRun } = useTestRun(testRun.id);
   const activeRun = (liveRun as TestRun) ?? testRun;
 
   const { data: resultsData = [], isLoading: loadingResults } = useExecutionResults(activeRun.id);
   const { data: casesData, isLoading: loadingCases } = useTestCases(
-    activeRun.project_id ? { project_id: activeRun.project_id, limit: 100 } : { limit: 100 }
+    activeRun.project_id ? { project_id: activeRun.project_id, limit: 100 } : { limit: 100 },
+    { enabled: canViewCases },
   );
   const { data: validTransitions = [] } = useValidRunTransitions(
     activeRun.workflow_id,
@@ -248,7 +257,7 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
           </Typography>
         </Box>
 
-        {validTransitions.length > 0 && (
+        {canTransitionRun && validTransitions.length > 0 && (
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
             {validTransitions.map((t) => (
               <Button
@@ -308,15 +317,17 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
                 <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary' }}>
                   Notes / Actual Result
                 </TableCell>
-                <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 130 }}>
-                  Action
-                </TableCell>
+                {canExecuteRun && (
+                  <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 130 }}>
+                    Action
+                  </TableCell>
+                )}
               </TableRow>
             </TableHead>
             <TableBody>
               {unifiedRows.length === 0 && !isLoading ? (
                 <TableRow>
-                  <TableCell colSpan={5} sx={{ borderBottom: 0 }}>
+                  <TableCell colSpan={canExecuteRun ? 5 : 4} sx={{ borderBottom: 0 }}>
                     <EmptyState
                       title="No test cases in this project"
                       description="Create test cases in the Test Cases & Suites tab to execute them here"
@@ -371,17 +382,19 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
                       <TableCell sx={{ py: 1.5, fontSize: 13, color: 'text.secondary' }}>
                         {row.latestResult?.notes || row.latestResult?.actual_result || '—'}
                       </TableCell>
-                      <TableCell sx={{ py: 1.5 }}>
-                        <Button
-                          size="small"
-                          variant={isExecuted ? 'outlined' : 'contained'}
-                          startIcon={isExecuted ? <ReplayIcon /> : <PlayArrowIcon />}
-                          onClick={() => handleOpenRecord(row)}
-                          sx={{ py: 0.5, px: 1.5, fontSize: 12 }}
-                        >
-                          {isExecuted ? 'Re-run' : 'Execute'}
-                        </Button>
-                      </TableCell>
+                      {canExecuteRun && (
+                        <TableCell sx={{ py: 1.5 }}>
+                          <Button
+                            size="small"
+                            variant={isExecuted ? 'outlined' : 'contained'}
+                            startIcon={isExecuted ? <ReplayIcon /> : <PlayArrowIcon />}
+                            onClick={() => handleOpenRecord(row)}
+                            sx={{ py: 0.5, px: 1.5, fontSize: 12 }}
+                          >
+                            {isExecuted ? 'Re-run' : 'Execute'}
+                          </Button>
+                        </TableCell>
+                      )}
                     </TableRow>
                   );
                 })
@@ -461,7 +474,7 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
             onChange={(e) => setCommentVal(e.target.value)}
           />
 
-          {statusVal === 'FAILED' && (
+          {statusVal === 'FAILED' && canCreateIssue && (
             <Box sx={{ p: 1.5, bgcolor: 'action.hover', border: '1px dashed', borderColor: 'error.main', borderRadius: 1.5, display: 'flex', flexDirection: 'column', gap: 1 }}>
               <Typography sx={{ fontSize: 12.5, fontWeight: 600, color: 'error.main' }}>
                 Test Failed: Defect Logging Available

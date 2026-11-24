@@ -26,6 +26,8 @@ import ModalActions from '@/components/ui/Modal/ModalActions';
 import EmptyState from '@/components/data-display/EmptyState/EmptyState';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
+import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
+import { PERMISSIONS } from '@/lib/permissions';
 import {
   useWorkflowsList,
   useWorkflowStatesList,
@@ -38,6 +40,9 @@ const SCOPES = ['ISSUE', 'BUG', 'TEST_EXECUTION'];
 
 export default function WorkflowsTab() {
   const toast = useToast();
+  const { canAny } = useTenantPermissions();
+  const canManageWorkflows = canAny(PERMISSIONS.workflowsManage);
+
   const [selectedWf, setSelectedWf] = useState<Workflow | null>(null);
   const [createWfOpen, setCreateWfOpen] = useState(false);
   const [addStateOpen, setAddStateOpen] = useState(false);
@@ -119,9 +124,11 @@ export default function WorkflowsTab() {
               <Typography sx={{ fontWeight: 600, fontSize: 16 }}>Workflows</Typography>
               <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>Configurable lifecycle engines</Typography>
             </Box>
-            <Button startIcon={<AddIcon />} size="small" onClick={() => setCreateWfOpen(true)}>
-              New Workflow
-            </Button>
+            {canManageWorkflows && (
+              <Button startIcon={<AddIcon />} size="small" onClick={() => setCreateWfOpen(true)}>
+                New Workflow
+              </Button>
+            )}
           </Box>
 
           <Card sx={{ position: 'relative', overflow: 'hidden' }}>
@@ -184,7 +191,7 @@ export default function WorkflowsTab() {
                 {selectedWf ? 'Configured states and colors for this workflow' : 'Select a workflow on the left'}
               </Typography>
             </Box>
-            {selectedWf && (
+            {selectedWf && canManageWorkflows && (
               <Button startIcon={<AddIcon />} size="small" onClick={() => setAddStateOpen(true)}>
                 Add State
               </Button>
@@ -251,100 +258,104 @@ export default function WorkflowsTab() {
       </Box>
 
       {/* Modal: Create Workflow */}
-      <Modal open={createWfOpen} onClose={() => setCreateWfOpen(false)} title="Create New Workflow" width={460}>
-        <Box component="form" noValidate onSubmit={handleCreateWf} sx={{ display: 'grid', gap: 2.5 }}>
-          <TextField
-            label="Workflow Name *"
-            size="small"
-            fullWidth
-            placeholder="e.g. Standard Bug Lifecycle"
-            value={wfForm.name}
-            onChange={(e) => setWfForm((f) => ({ ...f, name: e.target.value }))}
-          />
+      {canManageWorkflows && (
+        <Modal open={createWfOpen} onClose={() => setCreateWfOpen(false)} title="Create New Workflow" width={460}>
+          <Box component="form" noValidate onSubmit={handleCreateWf} sx={{ display: 'grid', gap: 2.5 }}>
+            <TextField
+              label="Workflow Name *"
+              size="small"
+              fullWidth
+              placeholder="e.g. Standard Bug Lifecycle"
+              value={wfForm.name}
+              onChange={(e) => setWfForm((f) => ({ ...f, name: e.target.value }))}
+            />
 
-          <FormControl size="small" fullWidth>
-            <InputLabel>Scope</InputLabel>
-            <Select
-              label="Scope"
-              value={wfForm.scope}
-              onChange={(e) => setWfForm((f) => ({ ...f, scope: e.target.value }))}
-            >
-              {SCOPES.map((s) => (
-                <MenuItem key={s} value={s}>
-                  {s}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
+            <FormControl size="small" fullWidth>
+              <InputLabel>Scope</InputLabel>
+              <Select
+                label="Scope"
+                value={wfForm.scope}
+                onChange={(e) => setWfForm((f) => ({ ...f, scope: e.target.value }))}
+              >
+                {SCOPES.map((s) => (
+                  <MenuItem key={s} value={s}>
+                    {s}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
 
-          <FormControlLabel
-            control={
-              <Switch
-                checked={wfForm.is_default}
-                onChange={(e) => setWfForm((f) => ({ ...f, is_default: e.target.checked }))}
-              />
-            }
-            label="Set as default workflow for this scope"
-          />
+            <FormControlLabel
+              control={
+                <Switch
+                  checked={wfForm.is_default}
+                  onChange={(e) => setWfForm((f) => ({ ...f, is_default: e.target.checked }))}
+                />
+              }
+              label="Set as default workflow for this scope"
+            />
 
-          <ModalActions onCancel={() => setCreateWfOpen(false)} submitLabel="Create Workflow" loading={createWfMutation.isPending} />
-        </Box>
-      </Modal>
+            <ModalActions onCancel={() => setCreateWfOpen(false)} submitLabel="Create Workflow" loading={createWfMutation.isPending} />
+          </Box>
+        </Modal>
+      )}
 
       {/* Modal: Add State */}
-      <Modal open={addStateOpen} onClose={() => setAddStateOpen(false)} title="Add Workflow State" width={460}>
-        <Box component="form" noValidate onSubmit={handleAddState} sx={{ display: 'grid', gap: 2.5 }}>
-          <TextField
-            label="State Name *"
-            size="small"
-            fullWidth
-            placeholder="e.g. In Review"
-            value={stateForm.name}
-            onChange={(e) => setStateForm((f) => ({ ...f, name: e.target.value }))}
-          />
-
-          <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2 }}>
+      {canManageWorkflows && (
+        <Modal open={addStateOpen} onClose={() => setAddStateOpen(false)} title="Add Workflow State" width={460}>
+          <Box component="form" noValidate onSubmit={handleAddState} sx={{ display: 'grid', gap: 2.5 }}>
             <TextField
-              label="Color Hex"
+              label="State Name *"
               size="small"
               fullWidth
-              value={stateForm.color}
-              onChange={(e) => setStateForm((f) => ({ ...f, color: e.target.value }))}
+              placeholder="e.g. In Review"
+              value={stateForm.name}
+              onChange={(e) => setStateForm((f) => ({ ...f, name: e.target.value }))}
             />
-            <TextField
-              label="Display Order"
-              size="small"
-              type="number"
-              fullWidth
-              value={stateForm.display_order}
-              onChange={(e) => setStateForm((f) => ({ ...f, display_order: Number(e.target.value) }))}
-            />
-          </Box>
 
-          <Box sx={{ display: 'flex', gap: 2 }}>
-            <FormControlLabel
-              control={
-                <Switch
-                  checked={stateForm.is_initial}
-                  onChange={(e) => setStateForm((f) => ({ ...f, is_initial: e.target.checked }))}
-                />
-              }
-              label="Initial State"
-            />
-            <FormControlLabel
-              control={
-                <Switch
-                  checked={stateForm.is_terminal}
-                  onChange={(e) => setStateForm((f) => ({ ...f, is_terminal: e.target.checked }))}
-                />
-              }
-              label="Terminal State"
-            />
-          </Box>
+            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2 }}>
+              <TextField
+                label="Color Hex"
+                size="small"
+                fullWidth
+                value={stateForm.color}
+                onChange={(e) => setStateForm((f) => ({ ...f, color: e.target.value }))}
+              />
+              <TextField
+                label="Display Order"
+                size="small"
+                type="number"
+                fullWidth
+                value={stateForm.display_order}
+                onChange={(e) => setStateForm((f) => ({ ...f, display_order: Number(e.target.value) }))}
+              />
+            </Box>
 
-          <ModalActions onCancel={() => setAddStateOpen(false)} submitLabel="Add State" loading={addStateMutation.isPending} />
-        </Box>
-      </Modal>
+            <Box sx={{ display: 'flex', gap: 2 }}>
+              <FormControlLabel
+                control={
+                  <Switch
+                    checked={stateForm.is_initial}
+                    onChange={(e) => setStateForm((f) => ({ ...f, is_initial: e.target.checked }))}
+                  />
+                }
+                label="Initial State"
+              />
+              <FormControlLabel
+                control={
+                  <Switch
+                    checked={stateForm.is_terminal}
+                    onChange={(e) => setStateForm((f) => ({ ...f, is_terminal: e.target.checked }))}
+                  />
+                }
+                label="Terminal State"
+              />
+            </Box>
+
+            <ModalActions onCancel={() => setAddStateOpen(false)} submitLabel="Add State" loading={addStateMutation.isPending} />
+          </Box>
+        </Modal>
+      )}
     </Box>
   );
 }

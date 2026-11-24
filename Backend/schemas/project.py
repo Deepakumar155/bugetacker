@@ -125,6 +125,7 @@ class ProjectResponse(BaseModel):
     teams_count: int = 0
     bugs_count: int = 0
     test_cases_count: int = 0
+    team_member_ids: List[uuid.UUID] = Field(default_factory=list)
     teams: List[ProjectTeamItem] = Field(default_factory=list)
 
     @computed_field
@@ -179,6 +180,7 @@ class SprintResponse(BaseModel):
     created_by: uuid.UUID
     created_by_name: Optional[str] = None
     issues_count: int = 0
+    modules_count: int = 0
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -203,6 +205,9 @@ class MilestoneResponse(BaseModel):
     status_id: uuid.UUID
     status_name: Optional[str] = None
     created_by: uuid.UUID
+    created_by_name: Optional[str] = None
+    issues_count: int = 0
+    modules_count: int = 0
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -211,6 +216,18 @@ class MilestoneResponse(BaseModel):
 class ProjectModuleCreate(BaseModel):
     module_code: Optional[str] = Field(None, max_length=50)
     module_name: str = Field(..., max_length=200)
+    description: Optional[str] = None
+    sprint_id: Optional[uuid.UUID] = None
+    milestone_id: Optional[uuid.UUID] = None
+    status_id: Optional[uuid.UUID] = None
+    module_lead_id: Optional[uuid.UUID] = None
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+
+
+class ProjectModuleUpdate(BaseModel):
+    module_code: Optional[str] = Field(None, max_length=50)
+    module_name: Optional[str] = Field(None, min_length=1, max_length=200)
     description: Optional[str] = None
     status_id: Optional[uuid.UUID] = None
     module_lead_id: Optional[uuid.UUID] = None
@@ -221,6 +238,10 @@ class ProjectModuleCreate(BaseModel):
 class ProjectModuleResponse(BaseModel):
     id: uuid.UUID
     project_id: uuid.UUID
+    sprint_id: Optional[uuid.UUID] = None
+    sprint_name: Optional[str] = None
+    milestone_id: Optional[uuid.UUID] = None
+    milestone_name: Optional[str] = None
     module_code: Optional[str] = None
     module_name: str
     description: Optional[str] = None

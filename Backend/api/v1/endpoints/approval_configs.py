@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from core.database import get_db
-from core.dependencies import get_current_user, get_current_tenant_id, require_tenant_admin
+from core.dependencies import get_current_tenant_id, require_any_permission
 from models.user import User
 from models.approval_config import ApprovalConfig
 from models.role import Role
@@ -45,7 +45,7 @@ def list_approval_configs(
     entity_type: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission("admin", "approval:read", "approval:manage")),
 ):
     q = db.query(ApprovalConfig).filter(ApprovalConfig.tenant_id == tenant_id)
     if entity_type:
@@ -59,7 +59,7 @@ def create_approval_config(
     body: dict,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_tenant_admin),
+    current_user: User = Depends(require_any_permission("admin", "approval:manage")),
 ):
     entity_type = (body.get("entity_type") or "").upper()
     event_name = (body.get("event_name") or "").strip()
@@ -97,7 +97,7 @@ def update_approval_config(
     body: dict,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_tenant_admin),
+    current_user: User = Depends(require_any_permission("admin", "approval:manage")),
 ):
     config = db.query(ApprovalConfig).filter(ApprovalConfig.id == config_id, ApprovalConfig.tenant_id == tenant_id).first()
     if not config:
@@ -124,7 +124,7 @@ def delete_approval_config(
     config_id: UUID,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_tenant_admin),
+    current_user: User = Depends(require_any_permission("admin", "approval:manage")),
 ):
     config = db.query(ApprovalConfig).filter(ApprovalConfig.id == config_id, ApprovalConfig.tenant_id == tenant_id).first()
     if not config:

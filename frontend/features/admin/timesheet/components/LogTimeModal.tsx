@@ -16,6 +16,8 @@ import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
 import { useCreateTimeLog } from '../hooks/useTimeLogs';
 import { useIssues } from '@/features/admin/issues/hooks/useIssues';
+import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
+import { PERMISSIONS } from '@/lib/permissions';
 import { ACTIVITY_TYPE_OPTIONS } from '../types/timesheet.types';
 import type { Issue } from '@/features/admin/issues/types/issues.types';
 
@@ -28,12 +30,16 @@ interface Props {
 export default function LogTimeModal({ open, onClose, presetIssue }: Props) {
   const toast = useToast();
   const mutation = useCreateTimeLog();
+  const { canAny } = useTenantPermissions();
 
-  const { data: issuesData } = useIssues({
-    page: 1,
-    limit: 100,
-    search: '',
-  });
+  const { data: issuesData } = useIssues(
+    {
+      page: 1,
+      limit: 100,
+      search: '',
+    },
+    { enabled: open && canAny([...PERMISSIONS.issuesView, ...PERMISSIONS.timesheetsWrite]) },
+  );
   const issueList = (issuesData?.items as Issue[]) ?? [];
 
   const [selectedIssue, setSelectedIssue] = useState<{ id: string; title: string; issue_key?: string } | null>(null);

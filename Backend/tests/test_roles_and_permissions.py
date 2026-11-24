@@ -10,6 +10,13 @@ from core.dependencies import get_current_user, get_current_tenant_id
 from models.user import User
 from models.role import Role
 from models.tenant import Tenant
+from models.project import Project
+from models.issue import Issue, IssueComment, IssueHistory
+from models.workflow import Workflow, WorkflowState
+from models.master_data import MasterDataOption
+from models.approval_config import ApprovalConfig
+from models.team import Team, TeamMember
+from models.time_log import TimeLog, Timesheet
 
 
 def _make_client(user: User, tenant_id: uuid.UUID) -> TestClient:
@@ -70,10 +77,16 @@ def test_roles_and_permissions_lifecycle():
         resp = client.get("/api/v1/roles/permissions")
         assert resp.status_code == 200
         groups = resp.json()
-        assert len(groups) >= 5
+        assert len(groups) == 11
+        total_permissions = sum(len(g["permissions"]) for g in groups)
+        assert total_permissions == 49
         categories = [g["category"] for g in groups]
         assert "Projects & Planning" in categories
         assert "Issues & Bugs" in categories
+        assert "Timesheets & Time Logs" in categories
+        assert "Teams & Squads" in categories
+        assert "Approval Rules" in categories
+        assert "Analytics & Insights" in categories
         assert "Team & Access Administration" in categories
 
         # 2. List accessible roles for this tenant
@@ -146,6 +159,467 @@ def test_roles_and_permissions_lifecycle():
         # Cleanup
         app.dependency_overrides.clear()
         db.rollback()
+        db.query(User).filter(User.tenant_id == tenant_id).delete(synchronize_session=False)
+        db.query(Role).filter(Role.tenant_id == tenant_id).delete(synchronize_session=False)
+        db.query(Tenant).filter(Tenant.id == tenant_id).delete(synchronize_session=False)
+        db.commit()
+        db.close()
+
+
+def test_rbac_enforcement_across_roles():
+    db: Session = SessionLocal()
+    tenant_id = uuid.uuid4()
+    tenant = Tenant(
+        id=tenant_id,
+        tenant_name=f"RBAC Tenant {tenant_id.hex[:6]}",
+        slug=f"rbac-{tenant_id.hex[:6]}",
+        max_admins=1,
+        max_employees=10,
+        is_active=True,
+    )
+    db.add(tenant)
+
+    admin_role = Role(
+        id=uuid.uuid4(),
+        role_name="Admin",
+        tenant_id=tenant_id,
+        permissions={"admin": True},
+        is_active=True,
+    )
+    pm_role = Role(
+        id=uuid.uuid4(),
+        role_name="Project Manager",
+        tenant_id=tenant_id,
+        permissions={
+            "project:read": True,
+            "project:create": True,
+            "project:update": True,
+            "project:delete": True,
+            "project:manage": True,
+        },
+        is_active=True,
+    )
+    employee_role = Role(
+        id=uuid.uuid4(),
+        role_name="Employee",
+        tenant_id=tenant_id,
+        permissions={
+            "project:read": True,
+            "issue:read": True,
+            "issue:update": True,
+            "issue:comment": True,
+        },
+        is_active=True,
+    )
+    tester_role = Role(
+        id=uuid.uuid4(),
+        role_name="Tester",
+        tenant_id=tenant_id,
+        permissions={
+            "project:read": True,
+            "issue:read": True,
+            "issue:create": True,
+            "issue:update": True,
+            "issue:transition": True,
+            "issue:comment": True,
+            "test_case:read": True,
+            "test_case:create": True,
+            "test_runs:read": True,
+            "test_runs:create": True,
+            "test_runs:execute": True,
+        },
+        is_active=True,
+    )
+    wf_role = Role(
+        id=uuid.uuid4(),
+        role_name="Workflow Manager",
+        tenant_id=tenant_id,
+        permissions={
+            "workflow:read": True,
+            "workflow:manage": True,
+        },
+        is_active=True,
+    )
+    approval_role = Role(
+        id=uuid.uuid4(),
+        role_name="Approval Manager",
+        tenant_id=tenant_id,
+        permissions={
+            "approval:read": True,
+            "approval:manage": True,
+        },
+        is_active=True,
+    )
+    team_role = Role(
+        id=uuid.uuid4(),
+        role_name="Team Manager",
+        tenant_id=tenant_id,
+        permissions={
+            "team:read": True,
+            "team:create": True,
+            "team:update": True,
+            "team:delete": True,
+            "team:manage": True,
+        },
+        is_active=True,
+    )
+    analytics_role = Role(
+        id=uuid.uuid4(),
+        role_name="Analytics Viewer",
+        tenant_id=tenant_id,
+        permissions={
+            "analytics:read": True,
+        },
+        is_active=True,
+    )
+    ts_worker_role = Role(
+        id=uuid.uuid4(),
+        role_name="Timesheet Worker",
+        tenant_id=tenant_id,
+        permissions={
+            "timesheet:read": True,
+            "timesheet:write": True,
+        },
+        is_active=True,
+    )
+    ts_approver_role = Role(
+        id=uuid.uuid4(),
+        role_name="Timesheet Approver",
+        tenant_id=tenant_id,
+        permissions={
+            "timesheet:read": True,
+            "timesheet:approve": True,
+        },
+        is_active=True,
+    )
+    minimal_role = Role(
+        id=uuid.uuid4(),
+        role_name="Minimal Viewer",
+        tenant_id=tenant_id,
+        permissions={},
+        is_active=True,
+    )
+    db.add_all([
+        admin_role,
+        pm_role,
+        employee_role,
+        tester_role,
+        wf_role,
+        approval_role,
+        team_role,
+        analytics_role,
+        ts_worker_role,
+        ts_approver_role,
+        minimal_role,
+    ])
+    db.flush()
+
+    def _make_user(prefix: str, role: Role) -> User:
+        u = User(
+            id=uuid.uuid4(),
+            email=f"{prefix}@{tenant.slug}.com",
+            first_name=prefix.title(),
+            last_name="User",
+            password_hash="testpass",
+            tenant_id=tenant_id,
+            role_id=role.id,
+            is_active=True,
+        )
+        db.add(u)
+        return u
+
+    admin_user = _make_user("admin", admin_role)
+    pm_user = _make_user("pm", pm_role)
+    emp_user = _make_user("emp", employee_role)
+    tester_user = _make_user("tester", tester_role)
+    wf_user = _make_user("wf", wf_role)
+    approval_user = _make_user("approval", approval_role)
+    team_user = _make_user("team", team_role)
+    analytics_user = _make_user("analytics", analytics_role)
+    ts_worker_user = _make_user("tsworker", ts_worker_role)
+    ts_approver_user = _make_user("tsapprover", ts_approver_role)
+    minimal_user = _make_user("minimal", minimal_role)
+
+    wf = Workflow(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        entity_type="ISSUE",
+        name="RBAC Issue Workflow",
+        is_default=True,
+        is_active=True,
+    )
+    db.add(wf)
+    db.flush()
+    open_state = WorkflowState(
+        id=uuid.uuid4(),
+        workflow_id=wf.id,
+        name="Open",
+        state_category="OPEN",
+        is_initial=True,
+        is_terminal=False,
+        sort_order=1,
+    )
+    db.add(open_state)
+
+    issue_type = MasterDataOption(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        category="ISSUE_TYPE",
+        code="BUG",
+        display_name="Bug",
+        is_active=True,
+    )
+    priority = MasterDataOption(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        category="PRIORITY",
+        code="HIGH",
+        display_name="High",
+        is_active=True,
+    )
+    db.add_all([issue_type, priority])
+
+    project = Project(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        name="RBAC Project",
+        project_name="RBAC Project",
+        project_code="RBAC",
+        slug="rbac",
+        is_active=True,
+        created_by=admin_user.id,
+    )
+    db.add(project)
+    db.flush()
+
+    issue = Issue(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        project_id=project.id,
+        issue_key="RBAC-1",
+        issue_number=1,
+        issue_category="ISSUE",
+        title="RBAC Test Issue",
+        issue_type_id=issue_type.id,
+        priority_id=priority.id,
+        workflow_id=wf.id,
+        current_state_id=open_state.id,
+        reporter_id=admin_user.id,
+    )
+    db.add(issue)
+    db.commit()
+
+    # Load relationship eagerly on all user objects
+    for u in (
+        admin_user,
+        pm_user,
+        emp_user,
+        tester_user,
+        wf_user,
+        approval_user,
+        team_user,
+        analytics_user,
+        ts_worker_user,
+        ts_approver_user,
+        minimal_user,
+    ):
+        db.refresh(u)
+        _ = u.role
+
+    try:
+        # 1. Project Manager checks
+        pm_client = _make_client(pm_user, tenant_id)
+        assert pm_client.get("/api/v1/projects").status_code == 200
+        create_proj = pm_client.post(
+            "/api/v1/projects",
+            json={"name": "PM Deletable Project", "key": "PMDEL"},
+        )
+        assert create_proj.status_code == 201, create_proj.text
+        created_proj_id = create_proj.json()["id"]
+        assert pm_client.delete(f"/api/v1/projects/{created_proj_id}").status_code == 204
+        assert pm_client.get("/api/v1/issues").status_code == 403
+        assert pm_client.get("/api/v1/test-cases").status_code == 403
+        assert pm_client.get("/api/v1/test-runs").status_code == 403
+        assert pm_client.get("/api/v1/roles").status_code == 403
+        assert pm_client.get("/api/v1/users").status_code == 403
+        assert pm_client.get("/api/v1/tenant/usage").status_code == 403
+        assert pm_client.get("/api/v1/approval-configs").status_code == 403
+        assert pm_client.post("/api/v1/teams", json={"name": "PM Team"}).status_code == 403
+
+        # 2. Employee checks
+        emp_client = _make_client(emp_user, tenant_id)
+        assert emp_client.get("/api/v1/projects").status_code == 200
+        assert emp_client.get("/api/v1/issues").status_code == 200
+        comment_res = emp_client.post(
+            f"/api/v1/issues/{issue.id}/comments",
+            json={"comment_body": "Employee comment", "is_internal": False},
+        )
+        assert comment_res.status_code == 201, comment_res.text
+        assert emp_client.post("/api/v1/projects", json={"name": "X", "key": "EMPX"}).status_code == 403
+        assert emp_client.delete(f"/api/v1/projects/{project.id}").status_code == 403
+        assert emp_client.post(
+            "/api/v1/issues",
+            json={
+                "title": "Blocked",
+                "issue_category": "ISSUE",
+                "issue_type_id": str(issue_type.id),
+                "priority_id": str(priority.id),
+                "project_id": str(project.id),
+            },
+        ).status_code == 403
+        assert emp_client.delete(f"/api/v1/issues/{issue.id}").status_code == 403
+        assert emp_client.post(
+            f"/api/v1/issues/{issue.id}/transitions",
+            json={"transition_id": str(uuid.uuid4())},
+        ).status_code == 403
+        assert emp_client.get("/api/v1/test-cases").status_code == 403
+        assert emp_client.get("/api/v1/roles").status_code == 403
+        assert emp_client.get("/api/v1/users").status_code == 403
+
+        # 3. Tester checks
+        tester_client = _make_client(tester_user, tenant_id)
+        assert tester_client.get("/api/v1/projects").status_code == 200
+        assert tester_client.get("/api/v1/issues").status_code == 200
+        assert tester_client.get("/api/v1/test-cases").status_code == 200
+        assert tester_client.get("/api/v1/test-runs").status_code == 200
+        assert tester_client.post("/api/v1/projects", json={"name": "Y", "key": "TSTY"}).status_code == 403
+        assert tester_client.get("/api/v1/roles").status_code == 403
+        assert tester_client.get("/api/v1/approval-configs").status_code == 403
+        assert tester_client.post("/api/v1/teams", json={"name": "QA Team"}).status_code == 403
+
+        # 4. Workflow Manager checks (workflows only — not approval rules)
+        wf_client = _make_client(wf_user, tenant_id)
+        assert wf_client.get("/api/v1/workflows").status_code == 200
+        assert wf_client.get("/api/v1/roles").status_code == 200
+        assert wf_client.get("/api/v1/approval-configs").status_code == 403
+        assert wf_client.post(
+            "/api/v1/approval-configs",
+            json={
+                "entity_type": "ISSUE",
+                "event_name": "close",
+                "approver_role_ids": [str(admin_role.id)],
+            },
+        ).status_code == 403
+        assert wf_client.get("/api/v1/issues").status_code == 403
+        assert wf_client.post(
+            "/api/v1/roles",
+            json={"role_name": "Unauthorized Role", "permissions": {}},
+        ).status_code == 403
+
+        # 4b. Approval Manager checks
+        approval_client = _make_client(approval_user, tenant_id)
+        assert approval_client.get("/api/v1/approval-configs").status_code == 200
+        assert approval_client.get("/api/v1/roles").status_code == 200
+        created_cfg = approval_client.post(
+            "/api/v1/approval-configs",
+            json={
+                "entity_type": "ISSUE",
+                "event_name": "close",
+                "approver_role_ids": [str(admin_role.id)],
+            },
+        )
+        assert created_cfg.status_code == 201, created_cfg.text
+        cfg_id = created_cfg.json()["id"]
+        assert approval_client.delete(f"/api/v1/approval-configs/{cfg_id}").status_code == 204
+        assert approval_client.get("/api/v1/workflows").status_code == 403
+        assert approval_client.get("/api/v1/teams").status_code == 403
+
+        # 4c. Team Manager checks
+        team_client = _make_client(team_user, tenant_id)
+        assert team_client.get("/api/v1/teams").status_code == 200
+        assert team_client.get("/api/v1/users").status_code == 200
+        created_team = team_client.post(
+            "/api/v1/teams",
+            json={"name": "Managed Squad", "description": "Created by team:create"},
+        )
+        assert created_team.status_code == 201, created_team.text
+        tid = created_team.json()["id"]
+        assert team_client.put(f"/api/v1/teams/{tid}", json={"name": "Updated Squad"}).status_code == 200
+        assert team_client.delete(f"/api/v1/teams/{tid}").status_code == 204
+        assert team_client.get("/api/v1/projects").status_code == 403
+        assert team_client.get("/api/v1/approval-configs").status_code == 403
+
+        # 4d. Analytics Viewer checks
+        analytics_client = _make_client(analytics_user, tenant_id)
+        assert analytics_client.get("/api/v1/analytics/overview").status_code == 200
+        assert analytics_client.get("/api/v1/projects").status_code == 200
+        assert analytics_client.get("/api/v1/issues").status_code == 403
+        assert analytics_client.get("/api/v1/teams").status_code == 403
+        assert analytics_client.get("/api/v1/time-logs").status_code == 403
+
+        # 4e. Timesheet Worker & Timesheet Approver checks
+        worker_client = _make_client(ts_worker_user, tenant_id)
+        assert worker_client.get("/api/v1/time-logs").status_code == 200
+        assert worker_client.get("/api/v1/time-logs/summary").status_code == 200
+        assert worker_client.get("/api/v1/timesheets").status_code == 200
+        assert worker_client.get("/api/v1/issues").status_code == 200
+        created_log = worker_client.post(
+            "/api/v1/time-logs",
+            json={"issue_id": str(issue.id), "hours": 1.5, "activity_type": "Testing"},
+        )
+        assert created_log.status_code == 201, created_log.text
+        assert worker_client.get("/api/v1/timesheets/pending-approvals").status_code == 403
+        assert worker_client.get("/api/v1/users").status_code == 403
+
+        approver_client = _make_client(ts_approver_user, tenant_id)
+        assert approver_client.get("/api/v1/timesheets/pending-approvals").status_code == 200
+        assert approver_client.get("/api/v1/time-logs").status_code == 200
+        assert approver_client.get("/api/v1/time-logs/summary").status_code == 200
+        assert approver_client.get("/api/v1/timesheets").status_code == 200
+        assert approver_client.get("/api/v1/users").status_code == 200
+        assert approver_client.post(
+            "/api/v1/time-logs",
+            json={"issue_id": str(issue.id), "hours": 1.0, "activity_type": "Code Review"},
+        ).status_code == 403
+
+        # 5. Minimal Viewer checks
+        min_client = _make_client(minimal_user, tenant_id)
+        assert min_client.get("/api/v1/projects").status_code == 403
+        assert min_client.get("/api/v1/issues").status_code == 403
+        assert min_client.get("/api/v1/roles").status_code == 403
+        assert min_client.get("/api/v1/users").status_code == 403
+        assert min_client.get("/api/v1/tenant/usage").status_code == 403
+        assert min_client.get("/api/v1/approval-configs").status_code == 403
+        assert min_client.get("/api/v1/analytics/overview").status_code == 403
+        assert min_client.get("/api/v1/teams").status_code == 403
+        assert min_client.get("/api/v1/time-logs").status_code == 403
+        assert min_client.get("/api/v1/timesheets").status_code == 403
+        assert min_client.get("/api/v1/timesheets/pending-approvals").status_code == 403
+
+        # 6. Admin role promotion quota & reserved role name protections
+        admin_client = _make_client(admin_user, tenant_id)
+        quota_res = admin_client.put(
+            f"/api/v1/roles/users/{emp_user.id}/role",
+            json={"role_id": str(admin_role.id)},
+        )
+        assert quota_res.status_code == 400
+        assert "admin limit reached" in quota_res.json()["detail"].lower()
+
+        reserved_res = admin_client.put(
+            f"/api/v1/roles/{pm_role.id}",
+            json={"role_name": "Admin"},
+        )
+        assert reserved_res.status_code == 400
+
+    finally:
+        app.dependency_overrides.clear()
+        db.rollback()
+        db.query(TimeLog).filter(TimeLog.tenant_id == tenant_id).delete(synchronize_session=False)
+        db.query(Timesheet).filter(Timesheet.tenant_id == tenant_id).delete(synchronize_session=False)
+        db.query(IssueComment).filter(IssueComment.tenant_id == tenant_id).delete(synchronize_session=False)
+        db.query(IssueHistory).filter(IssueHistory.tenant_id == tenant_id).delete(synchronize_session=False)
+        db.query(Issue).filter(Issue.tenant_id == tenant_id).delete(synchronize_session=False)
+        db.query(ApprovalConfig).filter(ApprovalConfig.tenant_id == tenant_id).delete(synchronize_session=False)
+        team_ids = [t.id for t in db.query(Team.id).filter(Team.tenant_id == tenant_id).all()]
+        if team_ids:
+            db.query(TeamMember).filter(TeamMember.team_id.in_(team_ids)).delete(synchronize_session=False)
+        db.query(Team).filter(Team.tenant_id == tenant_id).delete(synchronize_session=False)
+        db.query(Project).filter(Project.tenant_id == tenant_id).delete(synchronize_session=False)
+        db.query(Workflow).filter(Workflow.tenant_id == tenant_id).update({"is_active": False}, synchronize_session=False)
+        db.flush()
+        db.query(WorkflowState).filter(WorkflowState.workflow_id == wf.id).delete(synchronize_session=False)
+        db.query(Workflow).filter(Workflow.tenant_id == tenant_id).delete(synchronize_session=False)
+        db.query(MasterDataOption).filter(MasterDataOption.tenant_id == tenant_id).delete(synchronize_session=False)
         db.query(User).filter(User.tenant_id == tenant_id).delete(synchronize_session=False)
         db.query(Role).filter(Role.tenant_id == tenant_id).delete(synchronize_session=False)
         db.query(Tenant).filter(Tenant.id == tenant_id).delete(synchronize_session=False)

@@ -13,54 +13,91 @@ import OutlinedInput from '@mui/material/OutlinedInput';
 import Chip from '@mui/material/Chip';
 import IconButton from '@mui/material/IconButton';
 import Alert from '@mui/material/Alert';
+import CircularProgress from '@mui/material/CircularProgress';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import Card from '@/components/ui/Card/Card';
 import Button from '@/components/ui/Button/Button';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
 import { useCreateProject } from '../hooks/useCreateProject';
+import { useUpdateProject } from '../hooks/useUpdateProject';
 import { useProjectMetaOptions } from '../hooks/useProjectMetaOptions';
+import type { Project } from '../types/projects.types';
 import { tenantRoute } from '@/lib/tenant-path';
 import { useTenantCurrentUser } from '@/features/admin/auth/hooks/useTenantCurrentUser';
 
 interface Props {
+  project?: Project | null;
   onCancel?: () => void;
-  onSuccess?: () => void;
+  onSuccess?: (savedProject?: Project) => void;
   isModal?: boolean;
 }
 
-export default function NewProjectForm({ onCancel, onSuccess, isModal = false }: Props) {
+function buildInitialForm(project?: Project | null) {
+  if (!project) {
+    return {
+      project_code: '',
+      project_name: '',
+      methodology_id: '',
+      description: '',
+      project_type_id: '',
+      status_id: '',
+      priority_id: '',
+      health_status: 'On Track',
+      start_date: new Date().toISOString().split('T')[0],
+      end_date: '',
+      project_owner_id: '',
+      team_member_ids: [] as string[],
+      team_ids: [] as string[],
+      budget: '',
+      billing_type: 'Fixed Price',
+    };
+  }
+
+  return {
+    project_code: project.project_code ?? project.key ?? '',
+    project_name: project.project_name ?? project.name ?? '',
+    methodology_id: project.methodology_id ?? '',
+    description: project.description ?? '',
+    project_type_id: project.project_type_id ?? '',
+    status_id: project.status_id ?? '',
+    priority_id: project.priority_id ?? '',
+    health_status: project.health_status ?? 'On Track',
+    start_date: project.start_date ?? '',
+    end_date: project.end_date ?? '',
+    project_owner_id: project.project_owner_id ?? '',
+    team_member_ids: project.team_member_ids ?? [],
+    team_ids: (project.teams ?? []).map((t) => t.team_id),
+    budget: project.budget != null ? String(project.budget) : '',
+    billing_type: project.billing_type ?? 'Fixed Price',
+  };
+}
+
+export default function NewProjectForm({ project, onCancel, onSuccess, isModal = false }: Props) {
   const router = useRouter();
   const toast = useToast();
   const { data: user } = useTenantCurrentUser();
   const slug = user?.tenantSlug ?? '';
 
+  const isEdit = Boolean(project);
   const { data: meta, isLoading: metaLoading } = useProjectMetaOptions();
   const createMutation = useCreateProject();
+  const updateMutation = useUpdateProject();
+  const isPending = isEdit ? updateMutation.isPending : createMutation.isPending;
 
-  const [form, setForm] = useState({
-    project_code: '',
-    project_name: '',
-    methodology_id: '',
-    description: '',
-    project_type_id: '',
-    status_id: '',
-    priority_id: '',
-    health_status: 'On Track',
-    start_date: new Date().toISOString().split('T')[0],
-    end_date: '',
-    project_owner_id: '',
-    team_member_ids: [] as string[],
-    team_ids: [] as string[],
-    budget: '',
-    billing_type: 'Fixed Price',
-  });
-
+  const [form, setForm] = useState(() => buildInitialForm(project));
   const [error, setError] = useState('');
 
-  // Auto-select defaults when meta loads
   useEffect(() => {
-    if (meta) {
+    if (project) {
+      setForm(buildInitialForm(project));
+      setError('');
+    }
+  }, [project]);
+
+  // Auto-select defaults when meta loads (create mode only)
+  useEffect(() => {
+    if (meta && !isEdit) {
       setForm((prev) => ({
         ...prev,
         methodology_id: prev.methodology_id || meta.methodologies[0]?.id || '',
@@ -70,7 +107,18 @@ export default function NewProjectForm({ onCancel, onSuccess, isModal = false }:
         project_owner_id: prev.project_owner_id || user?.id || meta.users[0]?.id || '',
       }));
     }
-  }, [meta, user]);
+  }, [meta, user, isEdit]);
+
+  // Align case of saved health_status with loaded options in edit mode
+  useEffect(() => {
+    if (!meta || !isEdit || !form.health_status) return;
+    const match = meta.health_statuses.find(
+      (h) => h.toLowerCase() === form.health_status.toLowerCase(),
+    );
+    if (match && match !== form.health_status) {
+      setForm((prev) => ({ ...prev, health_status: match }));
+    }
+  }, [meta, isEdit, form.health_status]);
 
   const handleCancel = () => {
     if (onCancel) {
@@ -86,7 +134,61 @@ export default function NewProjectForm({ onCancel, onSuccess, isModal = false }:
       setError('Project name is required');
       return;
     }
+    if (form.start_date && form.end_date && form.end_date < form.start_date) {
+      setError('End date cannot be earlier than start date');
+      return;
+    }
+    const trimmedBudget = form.budget.trim();
+    if (trimmedBudget) {
+      const numericBudget = Number(trimmedBudget);
+      if (Number.isNaN(numericBudget) || numericBudget < 0) {
+        setError('Budget must be a valid non-negative number');
+        return;
+      }
+    }
     setError('');
+
+    if (isEdit && project) {
+      updateMutation.mutate(
+        {
+          projectId: project.id,
+          data: {
+            project_code: form.project_code.trim() || null,
+            project_name: form.project_name.trim(),
+            name: form.project_name.trim(),
+            description: form.description.trim() || null,
+            methodology_id: form.methodology_id || null,
+            project_type_id: form.project_type_id || null,
+            status_id: form.status_id || null,
+            priority_id: form.priority_id || null,
+            health_status: form.health_status || null,
+            start_date: form.start_date || null,
+            end_date: form.end_date || null,
+            project_owner_id: form.project_owner_id || null,
+            team_member_ids: form.team_member_ids,
+            team_ids: form.team_ids,
+            budget: trimmedBudget ? Number(trimmedBudget) : null,
+            billing_type: form.billing_type || null,
+          },
+        },
+        {
+          onSuccess: (updatedProject) => {
+            toast.success(`Project "${form.project_name.trim()}" updated successfully`);
+            if (onSuccess) {
+              onSuccess(updatedProject);
+            } else {
+              router.push(tenantRoute(slug, 'projects'));
+            }
+          },
+          onError: (err) => {
+            const msg = getErrorMessage(err);
+            setError(msg);
+            toast.error(msg);
+          },
+        },
+      );
+      return;
+    }
 
     createMutation.mutate(
       {
@@ -104,12 +206,12 @@ export default function NewProjectForm({ onCancel, onSuccess, isModal = false }:
         project_owner_id: form.project_owner_id || undefined,
         team_member_ids: form.team_member_ids,
         team_ids: form.team_ids,
-        budget: form.budget ? Number(form.budget) : undefined,
+        budget: trimmedBudget ? Number(trimmedBudget) : undefined,
         billing_type: form.billing_type || undefined,
       },
       {
         onSuccess: () => {
-          toast.success(`Project "${form.project_name}" created successfully`);
+          toast.success(`Project "${form.project_name.trim()}" created successfully`);
           if (onSuccess) {
             onSuccess();
           } else {
@@ -124,6 +226,14 @@ export default function NewProjectForm({ onCancel, onSuccess, isModal = false }:
     );
   };
 
+  if (metaLoading && !meta) {
+    return (
+      <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
+        <CircularProgress size={28} />
+      </Box>
+    );
+  }
+
   return (
     <Box component="form" noValidate onSubmit={handleSubmit} sx={{ display: 'grid', gap: 3.5, width: '100%' }}>
       {/* Top Header Bar matching screenshot */}
@@ -134,9 +244,11 @@ export default function NewProjectForm({ onCancel, onSuccess, isModal = false }:
               <ArrowBackIcon fontSize="small" />
             </IconButton>
             <Box>
-              <Typography sx={{ fontSize: 24, fontWeight: 700, lineHeight: 1.2 }}>New project</Typography>
+              <Typography sx={{ fontSize: 24, fontWeight: 700, lineHeight: 1.2 }}>
+                {isEdit ? 'Edit project' : 'New project'}
+              </Typography>
               <Typography sx={{ fontSize: 13, color: 'text.secondary', mt: 0.25 }}>
-                Create a project in your tenant.
+                {isEdit ? 'Update project details, methodology, and team assignments.' : 'Create a project in your tenant.'}
               </Typography>
             </Box>
           </Box>
@@ -144,8 +256,8 @@ export default function NewProjectForm({ onCancel, onSuccess, isModal = false }:
             <Button variant="outlined" onClick={handleCancel} sx={{ px: 2.5, py: 0.75 }}>
               Cancel
             </Button>
-            <Button type="submit" loading={createMutation.isPending} sx={{ px: 2.5, py: 0.75 }}>
-              Create project
+            <Button type="submit" loading={isPending} sx={{ px: 2.5, py: 0.75 }}>
+              {isEdit ? 'Save Changes' : 'Create project'}
             </Button>
           </Box>
         </Box>
@@ -187,6 +299,7 @@ export default function NewProjectForm({ onCancel, onSuccess, isModal = false }:
             <Select
               value={form.methodology_id}
               onChange={(e) => setForm((f) => ({ ...f, methodology_id: e.target.value }))}
+              displayEmpty
             >
               {(meta?.methodologies ?? []).map((m) => (
                 <MenuItem key={m.id} value={m.id}>
@@ -238,6 +351,7 @@ export default function NewProjectForm({ onCancel, onSuccess, isModal = false }:
               <Select
                 value={form.status_id}
                 onChange={(e) => setForm((f) => ({ ...f, status_id: e.target.value }))}
+                displayEmpty
               >
                 {(meta?.statuses ?? []).map((s) => (
                   <MenuItem key={s.id} value={s.id}>
@@ -254,6 +368,7 @@ export default function NewProjectForm({ onCancel, onSuccess, isModal = false }:
               <Select
                 value={form.priority_id}
                 onChange={(e) => setForm((f) => ({ ...f, priority_id: e.target.value }))}
+                displayEmpty
               >
                 {(meta?.priorities ?? []).map((p) => (
                   <MenuItem key={p.id} value={p.id}>
@@ -316,6 +431,7 @@ export default function NewProjectForm({ onCancel, onSuccess, isModal = false }:
               <Select
                 value={form.project_owner_id}
                 onChange={(e) => setForm((f) => ({ ...f, project_owner_id: e.target.value }))}
+                displayEmpty
               >
                 {(meta?.users ?? []).map((u) => (
                   <MenuItem key={u.id} value={u.id}>
@@ -427,8 +543,8 @@ export default function NewProjectForm({ onCancel, onSuccess, isModal = false }:
             <Button variant="outlined" onClick={onCancel}>
               Cancel
             </Button>
-            <Button type="submit" loading={createMutation.isPending}>
-              Create Project
+            <Button type="submit" loading={isPending}>
+              {isEdit ? 'Save Changes' : 'Create Project'}
             </Button>
           </Box>
         )}

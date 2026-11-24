@@ -26,6 +26,8 @@ import Modal from '@/components/ui/Modal/Modal';
 import ModalActions from '@/components/ui/Modal/ModalActions';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
+import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
+import { PERMISSIONS } from '@/lib/permissions';
 import { useApprovalConfigs, useCreateApprovalConfig, useUpdateApprovalConfig, useDeleteApprovalConfig } from '../hooks/useApprovals';
 import { useRoles } from '../../roles/hooks/useRoles';
 import { ENTITY_TYPE_OPTIONS, ENTITY_EVENT_OPTIONS } from '../types/approvals.types';
@@ -36,7 +38,7 @@ import type { Role } from '../../roles/types/roles.types';
 function CreateApprovalModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const toast = useToast();
   const mutation = useCreateApprovalConfig();
-  const { data: roles = [] } = useRoles();
+  const { data: roles = [] } = useRoles({ enabled: open });
   const [entityType, setEntityType] = useState('ISSUE');
   const [eventName, setEventName] = useState('');
   const [customEvent, setCustomEvent] = useState('');
@@ -127,6 +129,9 @@ function CreateApprovalModal({ open, onClose }: { open: boolean; onClose: () => 
 // ─── Main View ─────────────────────────────────────────────────────────────────
 export default function ApprovalsView() {
   const toast = useToast();
+  const { canAny } = useTenantPermissions();
+  const canManageApprovals = canAny(PERMISSIONS.approvalsManage);
+
   const [createOpen, setCreateOpen] = useState(false);
   const [filterEntity, setFilterEntity] = useState('');
   const { data: configs = [], isLoading, isError, refetch } = useApprovalConfigs(filterEntity || undefined);
@@ -165,9 +170,11 @@ export default function ApprovalsView() {
         title="Approval Configuration"
         subtitle="Define which roles must approve status changes for issues, bugs, test cases, test runs, and projects"
         action={
-          <Button variant="contained" startIcon={<AddIcon />} onClick={() => setCreateOpen(true)} sx={{ py: 1, px: 2.5, fontSize: 14 }}>
-            Add Rule
-          </Button>
+          canManageApprovals ? (
+            <Button variant="contained" startIcon={<AddIcon />} onClick={() => setCreateOpen(true)} sx={{ py: 1, px: 2.5, fontSize: 14 }}>
+              Add Rule
+            </Button>
+          ) : undefined
         }
       />
 
@@ -189,7 +196,9 @@ export default function ApprovalsView() {
             <VerifiedOutlinedIcon sx={{ fontSize: 48, color: 'text.disabled', mb: 1 }} />
             <Typography variant="h6" sx={{ color: 'text.secondary' }}>No approval rules configured</Typography>
             <Typography variant="body2" sx={{ color: 'text.disabled', mb: 2 }}>Add rules to require approval before status transitions</Typography>
-            <Button variant="outlined" startIcon={<AddIcon />} onClick={() => setCreateOpen(true)}>Add First Rule</Button>
+            {canManageApprovals && (
+              <Button variant="outlined" startIcon={<AddIcon />} onClick={() => setCreateOpen(true)}>Add First Rule</Button>
+            )}
           </Box>
         )}
 
@@ -229,17 +238,21 @@ export default function ApprovalsView() {
                     </Box>
                     {/* Toggle + delete */}
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                      <Switch
-                        size="small"
-                        checked={config.is_active}
-                        onChange={() => handleToggle(config)}
-                        disabled={updateMutation.isPending}
-                        color="success"
-                      />
+                      {canManageApprovals && (
+                        <Switch
+                          size="small"
+                          checked={config.is_active}
+                          onChange={() => handleToggle(config)}
+                          disabled={updateMutation.isPending}
+                          color="success"
+                        />
+                      )}
                       <Typography sx={{ fontSize: 12, color: config.is_active ? 'success.main' : 'text.disabled' }}>{config.is_active ? 'Active' : 'Inactive'}</Typography>
-                      <IconButton size="small" color="error" onClick={() => handleDelete(config)} title="Delete rule">
-                        <DeleteOutlinedIcon fontSize="small" />
-                      </IconButton>
+                      {canManageApprovals && (
+                        <IconButton size="small" color="error" onClick={() => handleDelete(config)} title="Delete rule">
+                          <DeleteOutlinedIcon fontSize="small" />
+                        </IconButton>
+                      )}
                     </Box>
                   </Box>
                 </Box>
@@ -249,7 +262,7 @@ export default function ApprovalsView() {
         ))}
       </Box>
 
-      <CreateApprovalModal open={createOpen} onClose={() => setCreateOpen(false)} />
+      {canManageApprovals && <CreateApprovalModal open={createOpen} onClose={() => setCreateOpen(false)} />}
     </PageContainer>
   );
 }

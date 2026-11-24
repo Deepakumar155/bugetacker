@@ -14,6 +14,8 @@ import Button from '@/components/ui/Button/Button';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
 import { usePagedList } from '@/hooks/usePagedList';
+import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
+import { PERMISSIONS } from '@/lib/permissions';
 import { useUsers } from '../hooks/useUsers';
 import { useTenantUsage } from '../hooks/useTenantUsage';
 import { useToggleUserStatus } from '../hooks/useToggleUserStatus';
@@ -32,6 +34,10 @@ const STATUS_FILTER_OPTIONS = [
 
 export default function UsersView() {
   const toast = useToast();
+  const { canAny } = useTenantPermissions();
+  const canCreateUsers = canAny(PERMISSIONS.usersCreate);
+  const canManageUsers = canAny(PERMISSIONS.usersManage);
+
   const [createOpen, setCreateOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<TenantUser | null>(null);
   const [resetUser, setResetUser] = useState<TenantUser | null>(null);
@@ -71,9 +77,11 @@ export default function UsersView() {
         title="User Management"
         subtitle="Add, edit, and manage users across your organisation"
         action={
-          <Button startIcon={<AddIcon />} onClick={() => setCreateOpen(true)} sx={{ py: 1, px: 2.5, fontSize: 14 }}>
-            Add User
-          </Button>
+          canCreateUsers ? (
+            <Button startIcon={<AddIcon />} onClick={() => setCreateOpen(true)} sx={{ py: 1, px: 2.5, fontSize: 14 }}>
+              Add User
+            </Button>
+          ) : undefined
         }
       />
 
@@ -113,6 +121,7 @@ export default function UsersView() {
             users={data?.items ?? []}
             loading={isFetching}
             togglingId={togglingId}
+            canManage={canManageUsers}
             onToggleStatus={handleToggle}
             onEdit={(u) => setEditingUser(u)}
             onResetPassword={(u) => setResetUser(u)}
@@ -127,9 +136,9 @@ export default function UsersView() {
         </Box>
       </Box>
 
-      <CreateUserModal open={createOpen} onClose={() => setCreateOpen(false)} />
-      <EditUserModal user={editingUser} open={Boolean(editingUser)} onClose={() => setEditingUser(null)} />
-      <ResetPasswordModal user={resetUser} open={Boolean(resetUser)} onClose={() => setResetUser(null)} />
+      {canCreateUsers && <CreateUserModal open={createOpen} onClose={() => setCreateOpen(false)} />}
+      {canManageUsers && <EditUserModal user={editingUser} open={Boolean(editingUser)} onClose={() => setEditingUser(null)} />}
+      {canManageUsers && <ResetPasswordModal user={resetUser} open={Boolean(resetUser)} onClose={() => setResetUser(null)} />}
     </PageContainer>
   );
 }

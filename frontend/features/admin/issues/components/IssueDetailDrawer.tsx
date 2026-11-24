@@ -22,6 +22,8 @@ import Chip from '@mui/material/Chip';
 import LinearProgress from '@mui/material/LinearProgress';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
+import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
+import { PERMISSIONS } from '@/lib/permissions';
 import { useIssueDetail, useIssueComments, useIssueHistory } from '../hooks/useIssueDetail';
 import { useAddIssueComment } from '../hooks/useAddIssueComment';
 import { useIssueTimeLogs } from '@/features/admin/timesheet/hooks/useTimeLogs';
@@ -42,6 +44,10 @@ function TabPanel({ children, value, index }: { children: React.ReactNode; value
 }
 
 export default function IssueDetailDrawer({ issue, open, onClose }: Props) {
+  const { canAny } = useTenantPermissions();
+  const canComment = canAny(PERMISSIONS.issuesComment);
+  const canLogTime = canAny(PERMISSIONS.timesheetsWrite);
+
   const [tab, setTab] = useState(0);
   const [commentText, setCommentText] = useState('');
   const [logTimeOpen, setLogTimeOpen] = useState(false);
@@ -323,26 +329,32 @@ export default function IssueDetailDrawer({ issue, open, onClose }: Props) {
           )}
 
           {/* Add comment */}
-          <Box sx={{ mt: 3, display: 'flex', gap: 1 }}>
-            <TextField
-              multiline
-              minRows={2}
-              fullWidth
-              placeholder="Write a comment..."
-              value={commentText}
-              onChange={(e) => setCommentText(e.target.value)}
-              size="small"
-              sx={{ fontSize: 14 }}
-            />
-            <IconButton
-              onClick={handleSendComment}
-              disabled={!commentText.trim() || addComment.isPending}
-              color="primary"
-              sx={{ alignSelf: 'flex-end' }}
-            >
-              {addComment.isPending ? <CircularProgress size={20} /> : <SendIcon />}
-            </IconButton>
-          </Box>
+          {canComment ? (
+            <Box sx={{ mt: 3, display: 'flex', gap: 1 }}>
+              <TextField
+                multiline
+                minRows={2}
+                fullWidth
+                placeholder="Write a comment..."
+                value={commentText}
+                onChange={(e) => setCommentText(e.target.value)}
+                size="small"
+                sx={{ fontSize: 14 }}
+              />
+              <IconButton
+                onClick={handleSendComment}
+                disabled={!commentText.trim() || addComment.isPending}
+                color="primary"
+                sx={{ alignSelf: 'flex-end' }}
+              >
+                {addComment.isPending ? <CircularProgress size={20} /> : <SendIcon />}
+              </IconButton>
+            </Box>
+          ) : (
+            <Typography sx={{ mt: 3, fontSize: 12.5, color: 'text.secondary', fontStyle: 'italic' }}>
+              You have read-only access to issue comments.
+            </Typography>
+          )}
         </TabPanel>
 
         {/* History Tab */}
@@ -390,15 +402,17 @@ export default function IssueDetailDrawer({ issue, open, onClose }: Props) {
                     </Typography>
                   </Typography>
                 </Box>
-                <Button
-                  variant="contained"
-                  size="small"
-                  startIcon={<AddIcon />}
-                  onClick={() => setLogTimeOpen(true)}
-                  sx={{ textTransform: 'none', fontSize: 12.5 }}
-                >
-                  Log Time
-                </Button>
+                {canLogTime && (
+                  <Button
+                    variant="contained"
+                    size="small"
+                    startIcon={<AddIcon />}
+                    onClick={() => setLogTimeOpen(true)}
+                    sx={{ textTransform: 'none', fontSize: 12.5 }}
+                  >
+                    Log Time
+                  </Button>
+                )}
               </Box>
 
               {Boolean(displayIssue?.estimated_hours && Number(displayIssue.estimated_hours) > 0) && (
@@ -417,15 +431,17 @@ export default function IssueDetailDrawer({ issue, open, onClose }: Props) {
               <Box sx={{ textAlign: 'center', py: 4 }}>
                 <AccessTimeOutlinedIcon sx={{ fontSize: 32, color: 'text.disabled', mb: 1 }} />
                 <Typography sx={{ fontSize: 13.5, color: 'text.secondary' }}>No work time logged on this bug yet.</Typography>
-                <Button
-                  variant="outlined"
-                  size="small"
-                  startIcon={<AddIcon />}
-                  onClick={() => setLogTimeOpen(true)}
-                  sx={{ mt: 1.5, textTransform: 'none' }}
-                >
-                  Log First Work Entry
-                </Button>
+                {canLogTime && (
+                  <Button
+                    variant="outlined"
+                    size="small"
+                    startIcon={<AddIcon />}
+                    onClick={() => setLogTimeOpen(true)}
+                    sx={{ mt: 1.5, textTransform: 'none' }}
+                  >
+                    Log First Work Entry
+                  </Button>
+                )}
               </Box>
             ) : (
               <Box sx={{ display: 'grid', gap: 1.5 }}>
@@ -472,7 +488,7 @@ export default function IssueDetailDrawer({ issue, open, onClose }: Props) {
         </TabPanel>
       </Box>
 
-      {displayIssue && (
+      {canLogTime && displayIssue && (
         <LogTimeModal
           open={logTimeOpen}
           onClose={() => setLogTimeOpen(false)}

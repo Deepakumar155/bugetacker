@@ -4,13 +4,14 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getTeams, getTeam, createTeam, updateTeam, deleteTeam, addTeamMember, removeTeamMember } from '@/api/teams.api';
 import type { Team } from '../types/teams.types';
 
-export function useTeams(search?: string) {
+export function useTeams(search?: string, options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: ['teams', 'list', search],
     queryFn: async () => {
       const res = await getTeams({ search });
       return (res as unknown as Team[]) ?? [];
     },
+    enabled: options?.enabled ?? true,
   });
 }
 

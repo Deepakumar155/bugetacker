@@ -9,25 +9,28 @@ import {
   deleteRole,
   assignUserRole,
 } from '@/api/roles.api';
+import { queryKeys } from '@/lib/query-keys';
 import type { Role, PermissionGroup } from '../types/roles.types';
 
-export function useRoles() {
+export function useRoles(options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: ['roles', 'list'],
     queryFn: async () => {
       const res = await getRoles();
       return (res as unknown as Role[]) ?? [];
     },
+    enabled: options?.enabled ?? true,
   });
 }
 
-export function usePermissions() {
+export function usePermissions(options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: ['roles', 'permissions'],
     queryFn: async () => {
       const res = await getPermissions();
       return (res as unknown as PermissionGroup[]) ?? [];
     },
+    enabled: options?.enabled ?? true,
   });
 }
 
@@ -48,6 +51,7 @@ export function useUpdateRole() {
       updateRole(id, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['roles', 'list'] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.tenantAuth.me });
     },
   });
 }
@@ -70,6 +74,7 @@ export function useAssignUserRole() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['users'] });
       queryClient.invalidateQueries({ queryKey: ['roles', 'list'] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.tenantAuth.me });
     },
   });
 }

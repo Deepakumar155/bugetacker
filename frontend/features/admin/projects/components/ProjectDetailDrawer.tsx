@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import Box from '@mui/material/Box';
@@ -51,31 +51,64 @@ import {
   deleteProjectSprint,
   createProjectMilestone,
   createProjectModule,
+  updateProjectModule,
+  deleteProjectModule,
 } from '@/api/projects.api';
 import { getIssues } from '@/api/issues.api';
 import { getTestCases } from '@/api/test-management.api';
+import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
+import { PERMISSIONS } from '@/lib/permissions';
 import { useProjectMetaOptions } from '../hooks/useProjectMetaOptions';
 import type { Project, Sprint, Milestone, ProjectModule } from '../types/projects.types';
+
+type DrawerTab = 'overview' | 'bugs' | 'tests' | 'sprints' | 'milestones';
 
 interface Props {
   project: Project | null;
   open: boolean;
   onClose: () => void;
+  onEditProject?: (project: Project) => void;
 }
 
-function TabPanel({ children, value, index }: { children: React.ReactNode; value: number; index: number }) {
-  return value === index ? <Box sx={{ pt: 2.5 }}>{children}</Box> : null;
+function TabPanel({
+  children,
+  value,
+  tabKey,
+}: {
+  children: React.ReactNode;
+  value: DrawerTab;
+  tabKey: DrawerTab;
+}) {
+  return value === tabKey ? <Box sx={{ pt: 2.5 }}>{children}</Box> : null;
 }
 
-export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
-  const [tab, setTab] = useState(0);
+export default function ProjectDetailDrawer({ project, open, onClose, onEditProject }: Props) {
+  const { canAny } = useTenantPermissions();
+  const canReadIssues = canAny(PERMISSIONS.issuesView);
+  const canReadTestCases = canAny(PERMISSIONS.testCasesView);
+  const canManagePlan = canAny(PERMISSIONS.projectsManage);
+
+  const [tab, setTab] = useState<DrawerTab>('overview');
   const toast = useToast();
   const queryClient = useQueryClient();
   const params = useParams();
-  const tenantPath = (params?.tenantPath as string) || 'admin-demo-corp';
+  const tenantPath = (params?.tenantPath as string) || '';
 
   const projectId = project?.id ?? '';
-  const isAgile = project?.methodology_name?.toLowerCase().includes('agile') ?? true;
+  const methodologyLower = (project?.methodology_name ?? '').toLowerCase();
+  const isWaterfall =
+    methodologyLower.includes('waterfall') ||
+    methodologyLower.includes('milestone') ||
+    methodologyLower.includes('phase');
+  const isAgile = !isWaterfall;
+  let resolvedTab: DrawerTab =
+    tab === 'sprints' && !isAgile
+      ? 'milestones'
+      : tab === 'milestones' && !isWaterfall
+        ? 'sprints'
+        : tab;
+  if (resolvedTab === 'bugs' && !canReadIssues) resolvedTab = 'overview';
+  if (resolvedTab === 'tests' && !canReadTestCases) resolvedTab = 'overview';
   const { data: meta } = useProjectMetaOptions();
   const projectStatuses = meta?.statuses ?? [];
 
@@ -87,7 +120,7 @@ export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
       const d = res as Record<string, unknown>;
       return ((d.items ?? d.data ?? []) as any[]) ?? [];
     },
-    enabled: Boolean(projectId) && open,
+    enabled: Boolean(projectId) && open && canReadIssues,
   });
   const projectIssues = (issuesData ?? []) as any[];
 
@@ -98,7 +131,7 @@ export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
       const d = res as Record<string, unknown>;
       return ((d.items ?? d.data ?? []) as any[]) ?? [];
     },
-    enabled: Boolean(projectId) && open,
+    enabled: Boolean(projectId) && open && canReadTestCases,
   });
   const projectTestCases = (testCasesData ?? []) as any[];
 
@@ -109,7 +142,7 @@ export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
       const res = await getProjectSprints(projectId);
       return (res as unknown as Sprint[]) ?? [];
     },
-    enabled: Boolean(projectId) && open,
+    enabled: Boolean(projectId) && open && isAgile,
   });
 
   const { data: milestones = [], isLoading: loadingMilestones } = useQuery({
@@ -118,7 +151,7 @@ export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
       const res = await getProjectMilestones(projectId);
       return (res as unknown as Milestone[]) ?? [];
     },
-    enabled: Boolean(projectId) && open,
+    enabled: Boolean(projectId) && open && isWaterfall,
   });
 
   const { data: modules = [], isLoading: loadingModules } = useQuery({
@@ -129,6 +162,21 @@ export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
     },
     enabled: Boolean(projectId) && open,
   });
+
+  useEffect(() => {
+    if (!open || !projectId) {
+      setTab('overview');
+      setShowAddSprint(false);
+      setShowAddMilestone(false);
+      setAddingModuleFor(null);
+    }
+  }, [open, projectId]);
+
+  useEffect(() => {
+    if (resolvedTab !== tab) {
+      setTab(resolvedTab);
+    }
+  }, [resolvedTab, tab]);
 
   // Sprint Creation State
   const [showAddSprint, setShowAddSprint] = useState(false);
@@ -193,6 +241,7 @@ export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
     mutationFn: (id: string) => deleteProjectSprint(projectId, id),
     onSuccess: (_, deletedId) => {
       queryClient.invalidateQueries({ queryKey: ['projects', projectId, 'sprints'] });
+      queryClient.invalidateQueries({ queryKey: ['projects', projectId, 'modules'] });
       queryClient.invalidateQueries({ queryKey: ['projects', projectId, 'issues'] });
       setDeletingSprint(null);
       if (viewingSprint?.id === deletedId) {
@@ -248,21 +297,70 @@ export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
     onError: (e) => setMilestoneError(getErrorMessage(e)),
   });
 
-  // Module Creation State
-  const [showAddModule, setShowAddModule] = useState(false);
+  // Nested Module Creation / Edit / Delete State
+  const [addingModuleFor, setAddingModuleFor] = useState<{ kind: 'sprint' | 'milestone'; id: string } | null>(null);
   const [moduleForm, setModuleForm] = useState({ module_name: '', module_code: '', description: '' });
   const [moduleError, setModuleError] = useState('');
+  const [editingModule, setEditingModule] = useState<ProjectModule | null>(null);
+  const [editModuleForm, setEditModuleForm] = useState({
+    module_code: '',
+    module_name: '',
+    description: '',
+    status_id: '',
+  });
+  const [editModuleError, setEditModuleError] = useState('');
+  const [deletingModule, setDeletingModule] = useState<ProjectModule | null>(null);
+
+  const invalidateModuleRelatedQueries = () => {
+    queryClient.invalidateQueries({ queryKey: ['projects', projectId, 'modules'] });
+    queryClient.invalidateQueries({ queryKey: ['projects', projectId, 'sprints'] });
+    queryClient.invalidateQueries({ queryKey: ['projects', projectId, 'milestones'] });
+    queryClient.invalidateQueries({ queryKey: ['projects', projectId, 'issues'] });
+  };
 
   const addModuleMutation = useMutation({
     mutationFn: (data: Record<string, unknown>) => createProjectModule(projectId, data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['projects', projectId, 'modules'] });
+      invalidateModuleRelatedQueries();
       toast.success('Module created successfully');
       setModuleForm({ module_name: '', module_code: '', description: '' });
-      setShowAddModule(false);
+      setAddingModuleFor(null);
       setModuleError('');
     },
     onError: (e) => setModuleError(getErrorMessage(e)),
+  });
+
+  const openEditModule = (m: ProjectModule) => {
+    setEditingModule(m);
+    setEditModuleForm({
+      module_code: m.module_code ?? '',
+      module_name: m.module_name,
+      description: m.description ?? '',
+      status_id: m.status_id ?? projectStatuses[0]?.id ?? '',
+    });
+    setEditModuleError('');
+  };
+
+  const updateModuleMutation = useMutation({
+    mutationFn: ({ id, data }: { id: string; data: Record<string, unknown> }) =>
+      updateProjectModule(projectId, id, data),
+    onSuccess: () => {
+      invalidateModuleRelatedQueries();
+      setEditingModule(null);
+      setEditModuleError('');
+      toast.success('Module updated successfully');
+    },
+    onError: (e) => setEditModuleError(getErrorMessage(e)),
+  });
+
+  const deleteModuleMutation = useMutation({
+    mutationFn: (id: string) => deleteProjectModule(projectId, id),
+    onSuccess: () => {
+      invalidateModuleRelatedQueries();
+      setDeletingModule(null);
+      toast.success('Module deleted successfully');
+    },
+    onError: (e) => toast.error(getErrorMessage(e)),
   });
 
   const handleCreateSprint = (e: React.FormEvent) => {
@@ -293,15 +391,218 @@ export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
     });
   };
 
-  const handleCreateModule = (e: React.FormEvent) => {
+  const handleCreateModule = (
+    e: React.FormEvent,
+    kind: 'sprint' | 'milestone',
+    parentId: string,
+  ) => {
     e.preventDefault();
-    if (!moduleForm.module_name.trim()) { setModuleError('Module name is required'); return; }
+    if (!moduleForm.module_name.trim()) {
+      setModuleError('Module name is required');
+      return;
+    }
     setModuleError('');
     addModuleMutation.mutate({
+      ...(kind === 'sprint' ? { sprint_id: parentId } : { milestone_id: parentId }),
       module_name: moduleForm.module_name.trim(),
       module_code: moduleForm.module_code.trim() || undefined,
       description: moduleForm.description.trim() || undefined,
     });
+  };
+
+  const handleUpdateModule = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingModule) return;
+    if (!editModuleForm.module_name.trim()) {
+      setEditModuleError('Module name is required');
+      return;
+    }
+    setEditModuleError('');
+    updateModuleMutation.mutate({
+      id: editingModule.id,
+      data: {
+        module_code: editModuleForm.module_code.trim() || null,
+        module_name: editModuleForm.module_name.trim(),
+        description: editModuleForm.description.trim() || null,
+        status_id: editModuleForm.status_id || undefined,
+      },
+    });
+  };
+
+  const renderNestedModules = (
+    kind: 'sprint' | 'milestone',
+    parentId: string,
+    parentModules: ProjectModule[],
+  ) => {
+    const isAddingHere = addingModuleFor?.kind === kind && addingModuleFor.id === parentId;
+
+    return (
+      <Box sx={{ mt: 1.5, pt: 1.5, borderTop: '1px solid', borderColor: 'divider' }}>
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
+          <Typography
+            sx={{
+              fontSize: 12,
+              fontWeight: 700,
+              color: 'text.secondary',
+              textTransform: 'uppercase',
+              letterSpacing: '0.04em',
+            }}
+          >
+            Modules ({parentModules.length})
+          </Typography>
+          {canManagePlan && (
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<AddIcon fontSize="small" />}
+              onClick={() => {
+                if (isAddingHere) {
+                  setAddingModuleFor(null);
+                } else {
+                  setModuleForm({ module_name: '', module_code: '', description: '' });
+                  setModuleError('');
+                  setAddingModuleFor({ kind, id: parentId });
+                }
+              }}
+              sx={{ fontSize: 11, py: 0.25, px: 1, textTransform: 'none' }}
+            >
+              {isAddingHere ? 'Cancel' : 'Add Module'}
+            </Button>
+          )}
+        </Box>
+
+        {canManagePlan && isAddingHere && (
+          <Paper variant="outlined" sx={{ p: 1.75, mb: 1.5, bgcolor: 'action.hover' }}>
+            <Box
+              component="form"
+              onSubmit={(e) => handleCreateModule(e, kind, parentId)}
+              sx={{ display: 'grid', gap: 1.25 }}
+            >
+              <Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>Create New Module</Typography>
+              {moduleError && <Alert severity="error">{moduleError}</Alert>}
+              <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: '1fr 2fr' }}>
+                <TextField
+                  label="Module Code"
+                  size="small"
+                  placeholder="e.g. AUTH"
+                  value={moduleForm.module_code}
+                  onChange={(e) => setModuleForm((f) => ({ ...f, module_code: e.target.value }))}
+                />
+                <TextField
+                  label="Module Name *"
+                  size="small"
+                  placeholder="e.g. Authentication & RBAC"
+                  value={moduleForm.module_name}
+                  onChange={(e) => setModuleForm((f) => ({ ...f, module_name: e.target.value }))}
+                />
+              </Box>
+              <TextField
+                label="Description"
+                size="small"
+                fullWidth
+                multiline
+                minRows={2}
+                placeholder="Component scope and responsibilities..."
+                value={moduleForm.description}
+                onChange={(e) => setModuleForm((f) => ({ ...f, description: e.target.value }))}
+              />
+              <Box sx={{ display: 'flex', gap: 1 }}>
+                <Button
+                  type="submit"
+                  size="small"
+                  variant="contained"
+                  disabled={addModuleMutation.isPending}
+                >
+                  {addModuleMutation.isPending ? <CircularProgress size={16} /> : 'Save Module'}
+                </Button>
+                <Button size="small" variant="text" onClick={() => setAddingModuleFor(null)}>
+                  Cancel
+                </Button>
+              </Box>
+            </Box>
+          </Paper>
+        )}
+
+        {loadingModules ? (
+          <Box sx={{ display: 'flex', justifyContent: 'center', py: 1.5 }}>
+            <CircularProgress size={18} />
+          </Box>
+        ) : parentModules.length === 0 ? (
+          <Typography sx={{ fontSize: 12, color: 'text.secondary', fontStyle: 'italic' }}>
+            No modules in this {kind} yet.
+          </Typography>
+        ) : (
+          <Box sx={{ display: 'grid', gap: 0.75 }}>
+            {parentModules.map((mod) => (
+              <Box
+                key={mod.id}
+                sx={{
+                  px: 1.25,
+                  py: 0.9,
+                  borderRadius: 1.25,
+                  border: '1px solid',
+                  borderColor: 'divider',
+                  bgcolor: 'background.default',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 1.5,
+                }}
+              >
+                <Box sx={{ minWidth: 0, flex: 1 }}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                    <Typography sx={{ fontWeight: 600, fontSize: 13 }}>{mod.module_name}</Typography>
+                    {mod.module_code && (
+                      <Chip
+                        label={mod.module_code}
+                        size="small"
+                        variant="outlined"
+                        sx={{ height: 18, fontSize: 10, fontFamily: 'monospace' }}
+                      />
+                    )}
+                    <Chip label={mod.status_name || 'In progress'} size="small" sx={{ height: 18, fontSize: 10 }} />
+                  </Box>
+                  {mod.description && (
+                    <Typography sx={{ fontSize: 12, color: 'text.secondary', mt: 0.25 }}>
+                      {mod.description}
+                    </Typography>
+                  )}
+                </Box>
+                {canManagePlan && (
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25, flexShrink: 0 }}>
+                    <Tooltip title="Edit Module">
+                      <IconButton
+                        size="small"
+                        aria-label={`Edit module ${mod.module_name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openEditModule(mod);
+                        }}
+                      >
+                        <EditOutlinedIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                    <Tooltip title="Delete Module">
+                      <IconButton
+                        size="small"
+                        color="error"
+                        aria-label={`Delete module ${mod.module_name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeletingModule(mod);
+                        }}
+                      >
+                        <DeleteOutlineIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                  </Box>
+                )}
+              </Box>
+            ))}
+          </Box>
+        )}
+      </Box>
+    );
   };
 
   return (
@@ -331,100 +632,128 @@ export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
               <Chip label={`Priority: ${project.priority_name}`} size="small" />
             )}
             {project?.health_status && (
-              <Chip label={`Health: ${project.health_status}`} size="small" color={project.health_status === 'On track' ? 'success' : 'warning'} />
+              <Chip
+                label={`Health: ${project.health_status}`}
+                size="small"
+                color={project.health_status.toLowerCase() === 'on track' ? 'success' : 'warning'}
+              />
             )}
-            <Chip
-              label={`${project?.bugs_count ?? projectIssues.length} Bugs`}
-              size="small"
-              color={projectIssues.length ? 'error' : 'default'}
-              variant="outlined"
-              onClick={() => setTab(1)}
-              sx={{ cursor: 'pointer', height: 24, fontSize: 11, fontWeight: 600 }}
-            />
-            <Chip
-              label={`${project?.test_cases_count ?? projectTestCases.length} Tests`}
-              size="small"
-              color={projectTestCases.length ? 'primary' : 'default'}
-              variant="outlined"
-              onClick={() => setTab(2)}
-              sx={{ cursor: 'pointer', height: 24, fontSize: 11, fontWeight: 600 }}
-            />
+            {canReadIssues && (
+              <Chip
+                label={`${project?.bugs_count ?? projectIssues.length} Bugs`}
+                size="small"
+                color={projectIssues.length ? 'error' : 'default'}
+                variant="outlined"
+                onClick={() => setTab('bugs')}
+                sx={{ cursor: 'pointer', height: 24, fontSize: 11, fontWeight: 600 }}
+              />
+            )}
+            {canReadTestCases && (
+              <Chip
+                label={`${project?.test_cases_count ?? projectTestCases.length} Tests`}
+                size="small"
+                color={projectTestCases.length ? 'primary' : 'default'}
+                variant="outlined"
+                onClick={() => setTab('tests')}
+                sx={{ cursor: 'pointer', height: 24, fontSize: 11, fontWeight: 600 }}
+              />
+            )}
           </Box>
         </Box>
-        <IconButton onClick={onClose} size="small"><CloseIcon fontSize="small" /></IconButton>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
+          {onEditProject && project && (
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<EditOutlinedIcon fontSize="small" />}
+              onClick={() => onEditProject(project)}
+              sx={{ textTransform: 'none', fontWeight: 600 }}
+            >
+              Edit Project
+            </Button>
+          )}
+          <IconButton onClick={onClose} size="small" aria-label="Close project details">
+            <CloseIcon fontSize="small" />
+          </IconButton>
+        </Box>
       </Box>
 
       {/* Tabs */}
       <Box sx={{ borderBottom: '1px solid', borderColor: 'divider', px: 3 }}>
         <Tabs
-          value={tab}
-          onChange={(_, v) => setTab(v)}
+          value={resolvedTab}
+          onChange={(_, v) => setTab(v as DrawerTab)}
           variant="scrollable"
           scrollButtons="auto"
           sx={{ minHeight: 44 }}
         >
-          <Tab label="Overview" sx={{ fontSize: 13, minHeight: 44 }} />
-          <Tab label={`Bugs (${projectIssues.length})`} sx={{ fontSize: 13, minHeight: 44 }} />
-          <Tab label={`Test Cases (${projectTestCases.length})`} sx={{ fontSize: 13, minHeight: 44 }} />
-          <Tab label={`Sprints (${sprints.length})`} sx={{ fontSize: 13, minHeight: 44 }} />
-          <Tab label={`Milestones (${milestones.length})`} sx={{ fontSize: 13, minHeight: 44 }} />
-          <Tab label={`Modules (${modules.length})`} sx={{ fontSize: 13, minHeight: 44 }} />
+          <Tab value="overview" label="Overview" sx={{ fontSize: 13, minHeight: 44 }} />
+          {canReadIssues && <Tab value="bugs" label={`Bugs (${projectIssues.length})`} sx={{ fontSize: 13, minHeight: 44 }} />}
+          {canReadTestCases && <Tab value="tests" label={`Test Cases (${projectTestCases.length})`} sx={{ fontSize: 13, minHeight: 44 }} />}
+          {isAgile && <Tab value="sprints" label={`Sprints (${sprints.length})`} sx={{ fontSize: 13, minHeight: 44 }} />}
+          {isWaterfall && <Tab value="milestones" label={`Milestones (${milestones.length})`} sx={{ fontSize: 13, minHeight: 44 }} />}
         </Tabs>
       </Box>
 
       <Box sx={{ flex: 1, overflowY: 'auto', px: 3, pb: 4 }}>
         {/* Overview Tab */}
-        <TabPanel value={tab} index={0}>
+        <TabPanel value={resolvedTab} tabKey="overview">
           <Box sx={{ display: 'grid', gap: 2 }}>
             {/* Connected Work Quick Dashboard */}
-            <Box sx={{ p: 2, borderRadius: 2, bgcolor: 'action.hover', border: '1px solid', borderColor: 'divider' }}>
-              <Typography sx={{ fontSize: 13, fontWeight: 700, mb: 1.5 }}>
-                Connected Project Work & Quality
-              </Typography>
-              <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 1.5 }}>
-                <Box
-                  onClick={() => setTab(1)}
-                  sx={{
-                    p: 1.5,
-                    borderRadius: 1.5,
-                    bgcolor: 'background.paper',
-                    border: '1px solid',
-                    borderColor: 'divider',
-                    cursor: 'pointer',
-                    transition: 'all 0.2s',
-                    '&:hover': { borderColor: 'error.main', boxShadow: 1 },
-                  }}
-                >
-                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <Typography sx={{ fontSize: 12, color: 'text.secondary', fontWeight: 600 }}>Bugs & Issues</Typography>
-                    <Chip label={projectIssues.length} size="small" color="error" sx={{ height: 20, fontSize: 11 }} />
-                  </Box>
-                  <Typography sx={{ fontSize: 20, fontWeight: 700, mt: 0.5 }}>{projectIssues.length}</Typography>
-                  <Typography sx={{ fontSize: 11, color: 'error.main', mt: 0.5, fontWeight: 500 }}>View bugs list →</Typography>
-                </Box>
+            {(canReadIssues || canReadTestCases) && (
+              <Box sx={{ p: 2, borderRadius: 2, bgcolor: 'action.hover', border: '1px solid', borderColor: 'divider' }}>
+                <Typography sx={{ fontSize: 13, fontWeight: 700, mb: 1.5 }}>
+                  Connected Project Work & Quality
+                </Typography>
+                <Box sx={{ display: 'grid', gridTemplateColumns: canReadIssues && canReadTestCases ? 'repeat(2, 1fr)' : '1fr', gap: 1.5 }}>
+                  {canReadIssues && (
+                    <Box
+                      onClick={() => setTab('bugs')}
+                      sx={{
+                        p: 1.5,
+                        borderRadius: 1.5,
+                        bgcolor: 'background.paper',
+                        border: '1px solid',
+                        borderColor: 'divider',
+                        cursor: 'pointer',
+                        transition: 'all 0.2s',
+                        '&:hover': { borderColor: 'error.main', boxShadow: 1 },
+                      }}
+                    >
+                      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <Typography sx={{ fontSize: 12, color: 'text.secondary', fontWeight: 600 }}>Bugs & Issues</Typography>
+                        <Chip label={projectIssues.length} size="small" color="error" sx={{ height: 20, fontSize: 11 }} />
+                      </Box>
+                      <Typography sx={{ fontSize: 20, fontWeight: 700, mt: 0.5 }}>{projectIssues.length}</Typography>
+                      <Typography sx={{ fontSize: 11, color: 'error.main', mt: 0.5, fontWeight: 500 }}>View bugs list →</Typography>
+                    </Box>
+                  )}
 
-                <Box
-                  onClick={() => setTab(2)}
-                  sx={{
-                    p: 1.5,
-                    borderRadius: 1.5,
-                    bgcolor: 'background.paper',
-                    border: '1px solid',
-                    borderColor: 'divider',
-                    cursor: 'pointer',
-                    transition: 'all 0.2s',
-                    '&:hover': { borderColor: 'primary.main', boxShadow: 1 },
-                  }}
-                >
-                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <Typography sx={{ fontSize: 12, color: 'text.secondary', fontWeight: 600 }}>Test Cases</Typography>
-                    <Chip label={projectTestCases.length} size="small" color="primary" sx={{ height: 20, fontSize: 11 }} />
-                  </Box>
-                  <Typography sx={{ fontSize: 20, fontWeight: 700, mt: 0.5 }}>{projectTestCases.length}</Typography>
-                  <Typography sx={{ fontSize: 11, color: 'primary.main', mt: 0.5, fontWeight: 500 }}>View test cases →</Typography>
+                  {canReadTestCases && (
+                    <Box
+                      onClick={() => setTab('tests')}
+                      sx={{
+                        p: 1.5,
+                        borderRadius: 1.5,
+                        bgcolor: 'background.paper',
+                        border: '1px solid',
+                        borderColor: 'divider',
+                        cursor: 'pointer',
+                        transition: 'all 0.2s',
+                        '&:hover': { borderColor: 'primary.main', boxShadow: 1 },
+                      }}
+                    >
+                      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <Typography sx={{ fontSize: 12, color: 'text.secondary', fontWeight: 600 }}>Test Cases</Typography>
+                        <Chip label={projectTestCases.length} size="small" color="primary" sx={{ height: 20, fontSize: 11 }} />
+                      </Box>
+                      <Typography sx={{ fontSize: 20, fontWeight: 700, mt: 0.5 }}>{projectTestCases.length}</Typography>
+                      <Typography sx={{ fontSize: 11, color: 'primary.main', mt: 0.5, fontWeight: 500 }}>View test cases →</Typography>
+                    </Box>
+                  )}
                 </Box>
               </Box>
-            </Box>
+            )}
 
             {[
               { label: 'Project Code', value: project?.project_code || project?.key },
@@ -436,7 +765,7 @@ export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
               { label: 'Owner / Manager', value: project?.project_owner_name },
               { label: 'Start Date', value: project?.start_date },
               { label: 'End Date', value: project?.end_date },
-              { label: 'Budget', value: project?.budget ? `$${project.budget.toLocaleString()}` : null },
+              { label: 'Budget', value: project?.budget != null ? `$${Number(project.budget).toLocaleString()}` : null },
               { label: 'Billing Type', value: project?.billing_type },
               { label: 'Created At', value: project?.createdAt ? new Date(project.createdAt).toLocaleString() : null },
             ].map(({ label, value }) => value ? (
@@ -445,6 +774,17 @@ export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
                 <Typography sx={{ fontSize: 13, fontWeight: 500 }}>{value}</Typography>
               </Box>
             ) : null)}
+
+            {Boolean(project?.teams?.length) && (
+              <Box sx={{ display: 'flex', gap: 2, alignItems: 'center' }}>
+                <Typography sx={{ width: 130, fontSize: 13, color: 'text.secondary', flexShrink: 0 }}>Assigned Teams</Typography>
+                <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
+                  {project?.teams?.map((t) => (
+                    <Chip key={t.id} label={t.team_name} size="small" color="primary" variant="outlined" sx={{ height: 22, fontSize: 11 }} />
+                  ))}
+                </Box>
+              </Box>
+            )}
 
             {Boolean(project?.description) && (
               <>
@@ -461,7 +801,7 @@ export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
         </TabPanel>
 
         {/* Bugs & Issues Tab */}
-        <TabPanel value={tab} index={1}>
+        <TabPanel value={resolvedTab} tabKey="bugs">
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
             <Box>
               <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
@@ -475,7 +815,7 @@ export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
               size="small"
               variant="outlined"
               component={Link}
-              href={`/${tenantPath}/issues`}
+              href={tenantPath ? `/${tenantPath}/issues` : '/issues'}
               startIcon={<LaunchOutlinedIcon sx={{ fontSize: 14 }} />}
               sx={{ fontSize: 12 }}
             >
@@ -543,7 +883,7 @@ export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
         </TabPanel>
 
         {/* Test Cases Tab */}
-        <TabPanel value={tab} index={2}>
+        <TabPanel value={resolvedTab} tabKey="tests">
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
             <Box>
               <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
@@ -557,7 +897,7 @@ export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
               size="small"
               variant="outlined"
               component={Link}
-              href={`/${tenantPath}/test-management`}
+              href={tenantPath ? `/${tenantPath}/test-management` : '/test-management'}
               startIcon={<LaunchOutlinedIcon sx={{ fontSize: 14 }} />}
               sx={{ fontSize: 12 }}
             >
@@ -579,6 +919,8 @@ export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
                   <TableRow sx={{ bgcolor: 'action.hover' }}>
                     <TableCell sx={{ fontWeight: 600, fontSize: 11 }}>Case ID</TableCell>
                     <TableCell sx={{ fontWeight: 600, fontSize: 11 }}>Title</TableCell>
+                    <TableCell sx={{ fontWeight: 600, fontSize: 11 }}>{isWaterfall ? 'Milestone' : 'Sprint'}</TableCell>
+                    <TableCell sx={{ fontWeight: 600, fontSize: 11 }}>Module</TableCell>
                     <TableCell sx={{ fontWeight: 600, fontSize: 11 }}>Priority</TableCell>
                     <TableCell sx={{ fontWeight: 600, fontSize: 11 }}>Type</TableCell>
                     <TableCell sx={{ fontWeight: 600, fontSize: 11 }}>Status</TableCell>
@@ -594,12 +936,18 @@ export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
                       <TableCell sx={{ fontSize: 13, fontWeight: 500 }}>
                         {tc.title}
                       </TableCell>
+                      <TableCell sx={{ fontSize: 12, color: 'text.secondary' }}>
+                        {(isWaterfall ? tc.milestone_name : tc.sprint_name) || '—'}
+                      </TableCell>
+                      <TableCell sx={{ fontSize: 12, color: 'text.secondary' }}>
+                        {tc.module_name || '—'}
+                      </TableCell>
                       <TableCell sx={{ fontSize: 12, textTransform: 'capitalize' }}>
-                        {tc.priority || 'Medium'}
+                        {tc.priority_name || tc.priority || 'Medium'}
                       </TableCell>
                       <TableCell>
                         <Chip
-                          label={tc.test_type || 'MANUAL'}
+                          label={tc.execution_type_name || tc.test_type || 'MANUAL'}
                           size="small"
                           variant="outlined"
                           sx={{ height: 20, fontSize: 10 }}
@@ -625,22 +973,25 @@ export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
         </TabPanel>
 
         {/* Sprints Tab */}
-        <TabPanel value={tab} index={3}>
+        {isAgile && (
+        <TabPanel value={resolvedTab} tabKey="sprints">
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
             <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
               Project Sprints (Agile)
             </Typography>
-            <Button
-              size="small"
-              variant="contained"
-              startIcon={<AddIcon />}
-              onClick={() => setShowAddSprint(!showAddSprint)}
-            >
-              {showAddSprint ? 'Cancel' : 'New Sprint'}
-            </Button>
+            {canManagePlan && (
+              <Button
+                size="small"
+                variant="contained"
+                startIcon={<AddIcon />}
+                onClick={() => setShowAddSprint(!showAddSprint)}
+              >
+                {showAddSprint ? 'Cancel' : 'New Sprint'}
+              </Button>
+            )}
           </Box>
 
-          {showAddSprint && (
+          {canManagePlan && showAddSprint && (
             <Paper variant="outlined" sx={{ p: 2, mb: 3, bgcolor: 'action.hover' }}>
               <Box component="form" onSubmit={handleCreateSprint} sx={{ display: 'grid', gap: 1.5 }}>
                 <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>Create New Sprint</Typography>
@@ -692,111 +1043,121 @@ export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
             <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress size={24} /></Box>
           ) : sprints.length === 0 ? (
             <Typography sx={{ color: 'text.secondary', fontSize: 13, py: 2 }}>
-              No sprints created yet. Click &quot;New Sprint&quot; to plan your first iteration.
+              {canManagePlan
+                ? 'No sprints created yet. Click "New Sprint" to plan your first iteration and add modules inside it.'
+                : 'No sprints created yet.'}
             </Typography>
           ) : (
-            <TableContainer component={Paper} variant="outlined">
-              <Table size="small">
-                <TableHead>
-                  <TableRow>
-                    <TableCell sx={{ fontWeight: 600 }}>Sprint Name</TableCell>
-                    <TableCell sx={{ fontWeight: 600 }}>Dates</TableCell>
-                    <TableCell sx={{ fontWeight: 600 }}>Status</TableCell>
-                    <TableCell sx={{ fontWeight: 600 }} align="right">Actions</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {sprints.map((s) => (
-                    <TableRow
-                      key={s.id}
-                      hover
-                      onClick={() => setViewingSprint(s)}
-                      sx={{ cursor: 'pointer', '&:last-child td': { borderBottom: 0 } }}
-                    >
-                      <TableCell>
+            <Box sx={{ display: 'grid', gap: 2 }}>
+              {sprints.map((s) => {
+                const sprintModules = modules.filter((mod) => mod.sprint_id === s.id);
+                return (
+                  <Paper key={s.id} variant="outlined" sx={{ p: 2 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 1.5 }}>
+                      <Box sx={{ minWidth: 0, flex: 1 }}>
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                          <Typography sx={{ fontWeight: 600, fontSize: 13 }}>{s.sprint_name}</Typography>
+                          <Typography
+                            onClick={() => setViewingSprint(s)}
+                            sx={{
+                              fontWeight: 700,
+                              fontSize: 14,
+                              cursor: 'pointer',
+                              '&:hover': { color: 'primary.main', textDecoration: 'underline' },
+                            }}
+                          >
+                            {s.sprint_name}
+                          </Typography>
+                          <Chip label={s.status_name || 'Not started'} size="small" sx={{ height: 20, fontSize: 10.5 }} />
+                          <Chip
+                            label={`${sprintModules.length} module${sprintModules.length === 1 ? '' : 's'}`}
+                            size="small"
+                            color="primary"
+                            variant="outlined"
+                            sx={{ height: 20, fontSize: 10.5 }}
+                          />
                           {(s.issues_count ?? 0) > 0 && (
                             <Chip
                               label={`${s.issues_count} issue${s.issues_count === 1 ? '' : 's'}`}
                               size="small"
                               variant="outlined"
-                              sx={{ height: 18, fontSize: 10 }}
+                              sx={{ height: 20, fontSize: 10.5 }}
                             />
                           )}
                         </Box>
-                        {s.goal && <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>{s.goal}</Typography>}
-                      </TableCell>
-                      <TableCell sx={{ fontSize: 12 }}>
-                        {s.start_date} to {s.end_date}
-                      </TableCell>
-                      <TableCell>
-                        <Chip label={s.status_name || 'Not started'} size="small" />
-                      </TableCell>
-                      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                        <Typography sx={{ fontSize: 12, color: 'text.secondary', mt: 0.5 }}>
+                          {s.start_date} to {s.end_date}
+                        </Typography>
+                        {s.goal && (
+                          <Typography sx={{ fontSize: 12.5, color: 'text.secondary', mt: 0.5 }}>
+                            {s.goal}
+                          </Typography>
+                        )}
+                      </Box>
+                      <Box sx={{ display: 'flex', alignItems: 'center', whiteSpace: 'nowrap', flexShrink: 0 }}>
                         <Tooltip title="View Details">
                           <IconButton
                             size="small"
                             aria-label="View sprint details"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setViewingSprint(s);
-                            }}
+                            onClick={() => setViewingSprint(s)}
                           >
                             <VisibilityOutlinedIcon fontSize="small" />
                           </IconButton>
                         </Tooltip>
-                        <Tooltip title="Edit Sprint">
-                          <IconButton
-                            size="small"
-                            aria-label="Edit sprint"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openEditSprint(s);
-                            }}
-                          >
-                            <EditOutlinedIcon fontSize="small" />
-                          </IconButton>
-                        </Tooltip>
-                        <Tooltip title="Delete Sprint">
-                          <IconButton
-                            size="small"
-                            color="error"
-                            aria-label="Delete sprint"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setDeletingSprint(s);
-                            }}
-                          >
-                            <DeleteOutlineIcon fontSize="small" />
-                          </IconButton>
-                        </Tooltip>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </TableContainer>
+                        {canManagePlan && (
+                          <>
+                            <Tooltip title="Edit Sprint">
+                              <IconButton
+                                size="small"
+                                aria-label="Edit sprint"
+                                onClick={() => openEditSprint(s)}
+                              >
+                                <EditOutlinedIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
+                            <Tooltip title="Delete Sprint">
+                              <IconButton
+                                size="small"
+                                color="error"
+                                aria-label="Delete sprint"
+                                onClick={() => setDeletingSprint(s)}
+                              >
+                                <DeleteOutlineIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
+                          </>
+                        )}
+                      </Box>
+                    </Box>
+
+                    {renderNestedModules('sprint', s.id, sprintModules)}
+                  </Paper>
+                );
+              })}
+            </Box>
           )}
         </TabPanel>
+        )}
 
         {/* Milestones Tab */}
-        <TabPanel value={tab} index={4}>
+        {isWaterfall && (
+        <TabPanel value={resolvedTab} tabKey="milestones">
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
             <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
               Project Milestones (Waterfall)
             </Typography>
-            <Button
-              size="small"
-              variant="contained"
-              startIcon={<AddIcon />}
-              onClick={() => setShowAddMilestone(!showAddMilestone)}
-            >
-              {showAddMilestone ? 'Cancel' : 'New Milestone'}
-            </Button>
+            {canManagePlan && (
+              <Button
+                size="small"
+                variant="contained"
+                startIcon={<AddIcon />}
+                onClick={() => setShowAddMilestone(!showAddMilestone)}
+              >
+                {showAddMilestone ? 'Cancel' : 'New Milestone'}
+              </Button>
+            )}
           </Box>
 
-          {showAddMilestone && (
+          {canManagePlan && showAddMilestone && (
             <Paper variant="outlined" sx={{ p: 2, mb: 3, bgcolor: 'action.hover' }}>
               <Box component="form" onSubmit={handleCreateMilestone} sx={{ display: 'grid', gap: 1.5 }}>
                 <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>Create New Milestone</Typography>
@@ -848,134 +1209,48 @@ export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
             <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress size={24} /></Box>
           ) : milestones.length === 0 ? (
             <Typography sx={{ color: 'text.secondary', fontSize: 13, py: 2 }}>
-              No milestones defined yet. Click &quot;New Milestone&quot; to define project phases.
+              {canManagePlan
+                ? 'No milestones defined yet. Click "New Milestone" to define project phases and add modules inside them.'
+                : 'No milestones defined yet.'}
             </Typography>
           ) : (
-            <TableContainer component={Paper} variant="outlined">
-              <Table size="small">
-                <TableHead>
-                  <TableRow>
-                    <TableCell sx={{ fontWeight: 600 }}>Milestone</TableCell>
-                    <TableCell sx={{ fontWeight: 600 }}>Planned Timeline</TableCell>
-                    <TableCell sx={{ fontWeight: 600 }}>Status</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {milestones.map((m) => (
-                    <TableRow key={m.id}>
-                      <TableCell>
-                        <Typography sx={{ fontWeight: 600, fontSize: 13 }}>{m.milestone_name}</Typography>
-                        {m.description && <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>{m.description}</Typography>}
-                      </TableCell>
-                      <TableCell sx={{ fontSize: 12 }}>
-                        {m.planned_start_date} to {m.planned_end_date}
-                      </TableCell>
-                      <TableCell>
-                        <Chip label={m.status_name || 'Planned'} size="small" />
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </TableContainer>
+            <Box sx={{ display: 'grid', gap: 2 }}>
+              {milestones.map((m) => {
+                const milestoneModules = modules.filter((mod) => mod.milestone_id === m.id);
+                return (
+                  <Paper key={m.id} variant="outlined" sx={{ p: 2 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 1.5 }}>
+                      <Box sx={{ minWidth: 0, flex: 1 }}>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                          <Typography sx={{ fontWeight: 700, fontSize: 14 }}>{m.milestone_name}</Typography>
+                          <Chip label={m.status_name || 'Planned'} size="small" sx={{ height: 20, fontSize: 10.5 }} />
+                          <Chip
+                            label={`${milestoneModules.length} module${milestoneModules.length === 1 ? '' : 's'}`}
+                            size="small"
+                            color="primary"
+                            variant="outlined"
+                            sx={{ height: 20, fontSize: 10.5 }}
+                          />
+                        </Box>
+                        <Typography sx={{ fontSize: 12, color: 'text.secondary', mt: 0.5 }}>
+                          {m.planned_start_date} to {m.planned_end_date}
+                        </Typography>
+                        {m.description && (
+                          <Typography sx={{ fontSize: 12.5, color: 'text.secondary', mt: 0.5 }}>
+                            {m.description}
+                          </Typography>
+                        )}
+                      </Box>
+                    </Box>
+
+                    {renderNestedModules('milestone', m.id, milestoneModules)}
+                  </Paper>
+                );
+              })}
+            </Box>
           )}
         </TabPanel>
-
-        {/* Modules Tab */}
-        <TabPanel value={tab} index={5}>
-          <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-            <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-              Project Sub-Modules
-            </Typography>
-            <Button
-              size="small"
-              variant="contained"
-              startIcon={<AddIcon />}
-              onClick={() => setShowAddModule(!showAddModule)}
-            >
-              {showAddModule ? 'Cancel' : 'New Module'}
-            </Button>
-          </Box>
-
-          {showAddModule && (
-            <Paper variant="outlined" sx={{ p: 2, mb: 3, bgcolor: 'action.hover' }}>
-              <Box component="form" onSubmit={handleCreateModule} sx={{ display: 'grid', gap: 1.5 }}>
-                <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>Create New Module</Typography>
-                {moduleError && <Alert severity="error">{moduleError}</Alert>}
-                <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: '1fr 2fr' }}>
-                  <TextField
-                    label="Module Code"
-                    size="small"
-                    placeholder="e.g. AUTH"
-                    value={moduleForm.module_code}
-                    onChange={(e) => setModuleForm((f) => ({ ...f, module_code: e.target.value }))}
-                  />
-                  <TextField
-                    label="Module Name *"
-                    size="small"
-                    placeholder="e.g. Authentication & RBAC"
-                    value={moduleForm.module_name}
-                    onChange={(e) => setModuleForm((f) => ({ ...f, module_name: e.target.value }))}
-                  />
-                </Box>
-                <TextField
-                  label="Description"
-                  size="small"
-                  fullWidth
-                  multiline
-                  minRows={2}
-                  placeholder="Component scope and responsibilities..."
-                  value={moduleForm.description}
-                  onChange={(e) => setModuleForm((f) => ({ ...f, description: e.target.value }))}
-                />
-                <Button
-                  type="submit"
-                  variant="contained"
-                  disabled={addModuleMutation.isPending}
-                  sx={{ alignSelf: 'flex-start', mt: 1 }}
-                >
-                  {addModuleMutation.isPending ? <CircularProgress size={20} /> : 'Save Module'}
-                </Button>
-              </Box>
-            </Paper>
-          )}
-
-          {loadingModules ? (
-            <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress size={24} /></Box>
-          ) : modules.length === 0 ? (
-            <Typography sx={{ color: 'text.secondary', fontSize: 13, py: 2 }}>
-              No modules defined yet. Click &quot;New Module&quot; to break down the project.
-            </Typography>
-          ) : (
-            <TableContainer component={Paper} variant="outlined">
-              <Table size="small">
-                <TableHead>
-                  <TableRow>
-                    <TableCell sx={{ fontWeight: 600 }}>Module</TableCell>
-                    <TableCell sx={{ fontWeight: 600 }}>Code</TableCell>
-                    <TableCell sx={{ fontWeight: 600 }}>Status</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {modules.map((m) => (
-                    <TableRow key={m.id}>
-                      <TableCell>
-                        <Typography sx={{ fontWeight: 600, fontSize: 13 }}>{m.module_name}</Typography>
-                        {m.description && <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>{m.description}</Typography>}
-                      </TableCell>
-                      <TableCell sx={{ fontSize: 12, fontFamily: 'monospace' }}>
-                        {m.module_code || '—'}
-                      </TableCell>
-                      <TableCell>
-                        <Chip label={m.status_name || 'Active'} size="small" />
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </TableContainer>
-          )}
-        </TabPanel>
+        )}
       </Box>
 
       {/* Sprint Details Dialog */}
@@ -993,6 +1268,7 @@ export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
             Math.round((new Date(ey, em - 1, ed).getTime() - new Date(sy, sm - 1, sd).getTime()) / 86400000) + 1,
           );
           const sprintIssues = projectIssues.filter((i) => i.sprint_id === viewingSprint.id);
+          const sprintModules = modules.filter((m) => m.sprint_id === viewingSprint.id);
 
           return (
             <>
@@ -1065,60 +1341,91 @@ export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
 
                 <Box>
                   <Typography sx={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: 'text.secondary', mb: 1 }}>
-                    Linked Bugs &amp; Issues ({sprintIssues.length})
+                    Modules ({sprintModules.length})
                   </Typography>
-                  {sprintIssues.length === 0 ? (
+                  {sprintModules.length === 0 ? (
                     <Typography sx={{ fontSize: 13, color: 'text.secondary', fontStyle: 'italic' }}>
-                      No bugs or issues are assigned to this sprint yet.
+                      No modules added to this sprint yet.
                     </Typography>
                   ) : (
-                    <TableContainer component={Paper} variant="outlined">
-                      <Table size="small">
-                        <TableHead>
-                          <TableRow>
-                            <TableCell sx={{ fontWeight: 600, fontSize: 11 }}>Key</TableCell>
-                            <TableCell sx={{ fontWeight: 600, fontSize: 11 }}>Title</TableCell>
-                            <TableCell sx={{ fontWeight: 600, fontSize: 11 }}>Status</TableCell>
-                          </TableRow>
-                        </TableHead>
-                        <TableBody>
-                          {sprintIssues.map((issue) => (
-                            <TableRow key={issue.id}>
-                              <TableCell sx={{ fontSize: 12, fontFamily: 'monospace', fontWeight: 600 }}>
-                                {issue.issue_key || issue.key || '—'}
-                              </TableCell>
-                              <TableCell sx={{ fontSize: 12.5 }}>{issue.title}</TableCell>
-                              <TableCell>
-                                <Chip label={issue.status_name || issue.status || 'Open'} size="small" sx={{ height: 20, fontSize: 10 }} />
-                              </TableCell>
-                            </TableRow>
-                          ))}
-                        </TableBody>
-                      </Table>
-                    </TableContainer>
+                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+                      {sprintModules.map((mod) => (
+                        <Chip
+                          key={mod.id}
+                          label={mod.module_code ? `${mod.module_name} (${mod.module_code})` : mod.module_name}
+                          size="small"
+                          variant="outlined"
+                          color="primary"
+                        />
+                      ))}
+                    </Box>
                   )}
                 </Box>
+
+                {canReadIssues && (
+                  <>
+                    <Divider />
+
+                    <Box>
+                      <Typography sx={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: 'text.secondary', mb: 1 }}>
+                        Linked Bugs &amp; Issues ({sprintIssues.length})
+                      </Typography>
+                      {sprintIssues.length === 0 ? (
+                        <Typography sx={{ fontSize: 13, color: 'text.secondary', fontStyle: 'italic' }}>
+                          No bugs or issues are assigned to this sprint yet.
+                        </Typography>
+                      ) : (
+                        <TableContainer component={Paper} variant="outlined">
+                          <Table size="small">
+                            <TableHead>
+                              <TableRow>
+                                <TableCell sx={{ fontWeight: 600, fontSize: 11 }}>Key</TableCell>
+                                <TableCell sx={{ fontWeight: 600, fontSize: 11 }}>Title</TableCell>
+                                <TableCell sx={{ fontWeight: 600, fontSize: 11 }}>Status</TableCell>
+                              </TableRow>
+                            </TableHead>
+                            <TableBody>
+                              {sprintIssues.map((issue) => (
+                                <TableRow key={issue.id}>
+                                  <TableCell sx={{ fontSize: 12, fontFamily: 'monospace', fontWeight: 600 }}>
+                                    {issue.issue_key || issue.key || '—'}
+                                  </TableCell>
+                                  <TableCell sx={{ fontSize: 12.5 }}>{issue.title}</TableCell>
+                                  <TableCell>
+                                    <Chip label={issue.status_name || issue.status || 'Open'} size="small" sx={{ height: 20, fontSize: 10 }} />
+                                  </TableCell>
+                                </TableRow>
+                              ))}
+                            </TableBody>
+                          </Table>
+                        </TableContainer>
+                      )}
+                    </Box>
+                  </>
+                )}
               </DialogContent>
-              <DialogActions sx={{ px: 3, py: 2, justifyContent: 'space-between' }}>
-                <Box sx={{ display: 'flex', gap: 1 }}>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    startIcon={<EditOutlinedIcon />}
-                    onClick={() => openEditSprint(viewingSprint)}
-                  >
-                    Edit
-                  </Button>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    color="error"
-                    startIcon={<DeleteOutlineIcon />}
-                    onClick={() => setDeletingSprint(viewingSprint)}
-                  >
-                    Delete
-                  </Button>
-                </Box>
+              <DialogActions sx={{ px: 3, py: 2, justifyContent: canManagePlan ? 'space-between' : 'flex-end' }}>
+                {canManagePlan && (
+                  <Box sx={{ display: 'flex', gap: 1 }}>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={<EditOutlinedIcon />}
+                      onClick={() => openEditSprint(viewingSprint)}
+                    >
+                      Edit
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      color="error"
+                      startIcon={<DeleteOutlineIcon />}
+                      onClick={() => setDeletingSprint(viewingSprint)}
+                    >
+                      Delete
+                    </Button>
+                  </Box>
+                )}
                 <Button size="small" variant="contained" onClick={() => setViewingSprint(null)}>
                   Close
                 </Button>
@@ -1213,7 +1520,7 @@ export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
             Are you sure you want to delete <strong>{deletingSprint?.sprint_name}</strong>?
           </Typography>
           <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>
-            This removes the sprint permanently. Any bugs or issues linked to this sprint will safely move back to the Backlog (<em>No Sprint</em>).
+            This removes the sprint permanently. Any modules inside it will be removed, and linked bugs or issues will safely move back to the Backlog (<em>No Sprint</em>).
           </Typography>
         </DialogContent>
         <DialogActions sx={{ px: 3, py: 2 }}>
@@ -1228,6 +1535,105 @@ export default function ProjectDetailDrawer({ project, open, onClose }: Props) {
             onClick={() => deletingSprint && deleteSprintMutation.mutate(deletingSprint.id)}
           >
             {deleteSprintMutation.isPending ? <CircularProgress size={18} /> : 'Delete Sprint'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Edit Module Dialog */}
+      <Dialog
+        open={Boolean(editingModule)}
+        onClose={() => setEditingModule(null)}
+        fullWidth
+        maxWidth="sm"
+        disableEnforceFocus
+      >
+        <DialogTitle sx={{ fontWeight: 700, fontSize: 17 }}>Edit Module</DialogTitle>
+        <Box component="form" onSubmit={handleUpdateModule}>
+          <DialogContent dividers sx={{ display: 'grid', gap: 2 }}>
+            {editModuleError && <Alert severity="error">{editModuleError}</Alert>}
+            <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: '1fr 2fr' }}>
+              <TextField
+                label="Module Code"
+                size="small"
+                placeholder="e.g. AUTH"
+                value={editModuleForm.module_code}
+                onChange={(e) => setEditModuleForm((f) => ({ ...f, module_code: e.target.value }))}
+              />
+              <TextField
+                label="Module Name *"
+                size="small"
+                value={editModuleForm.module_name}
+                onChange={(e) => setEditModuleForm((f) => ({ ...f, module_name: e.target.value }))}
+              />
+            </Box>
+            <TextField
+              label="Description"
+              size="small"
+              fullWidth
+              multiline
+              minRows={2}
+              value={editModuleForm.description}
+              onChange={(e) => setEditModuleForm((f) => ({ ...f, description: e.target.value }))}
+            />
+            <FormControl size="small" fullWidth>
+              <InputLabel>Status</InputLabel>
+              <Select
+                label="Status"
+                value={editModuleForm.status_id}
+                onChange={(e) => setEditModuleForm((f) => ({ ...f, status_id: e.target.value }))}
+              >
+                {projectStatuses.map((st) => (
+                  <MenuItem key={st.id} value={st.id}>
+                    {st.name}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          </DialogContent>
+          <DialogActions sx={{ px: 3, py: 2 }}>
+            <Button size="small" variant="outlined" onClick={() => setEditingModule(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              size="small"
+              variant="contained"
+              disabled={updateModuleMutation.isPending}
+            >
+              {updateModuleMutation.isPending ? <CircularProgress size={18} /> : 'Save Changes'}
+            </Button>
+          </DialogActions>
+        </Box>
+      </Dialog>
+
+      {/* Delete Module Confirmation Dialog */}
+      <Dialog
+        open={Boolean(deletingModule)}
+        onClose={() => setDeletingModule(null)}
+        fullWidth
+        maxWidth="xs"
+      >
+        <DialogTitle sx={{ fontWeight: 700, fontSize: 17 }}>Delete Module</DialogTitle>
+        <DialogContent dividers>
+          <Typography sx={{ fontSize: 14, mb: 1 }}>
+            Are you sure you want to delete <strong>{deletingModule?.module_name}</strong>?
+          </Typography>
+          <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>
+            This removes the module permanently. Any linked bugs or test suites will safely remain with no module assigned.
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 2 }}>
+          <Button size="small" variant="outlined" onClick={() => setDeletingModule(null)}>
+            Cancel
+          </Button>
+          <Button
+            size="small"
+            variant="contained"
+            color="error"
+            disabled={deleteModuleMutation.isPending}
+            onClick={() => deletingModule && deleteModuleMutation.mutate(deletingModule.id)}
+          >
+            {deleteModuleMutation.isPending ? <CircularProgress size={18} /> : 'Delete Module'}
           </Button>
         </DialogActions>
       </Dialog>

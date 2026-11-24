@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from models.user import User
 from models.test_management import TestSuite, TestCase, TestStep
+from models.project import Project, Sprint, Milestone, ProjectModule
 from models.master_data import MasterDataOption
 from schemas.test_management import (
     TestSuiteCreate,
@@ -281,6 +282,136 @@ class TestSuiteService:
 class TestCaseService:
 
     @staticmethod
+    def _validate_and_resolve_hierarchy(
+        db: Session,
+        project_id: UUID,
+        sprint_id: Optional[UUID],
+        milestone_id: Optional[UUID],
+        project_module_id: Optional[UUID],
+        enforce_when_configured: bool = True,
+    ) -> Tuple[Optional[UUID], Optional[UUID], Optional[UUID]]:
+        if sprint_id is not None and milestone_id is not None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="A test case cannot belong to both a sprint and a milestone",
+            )
+
+        proj = db.query(Project).filter(Project.id == project_id).first()
+        methodology_name = (proj.methodology.name if proj and proj.methodology else "").lower()
+        is_waterfall = any(tok in methodology_name for tok in ("waterfall", "milestone", "phase"))
+
+        if sprint_id is not None:
+            sprint = db.query(Sprint).filter(Sprint.id == sprint_id, Sprint.project_id == project_id).first()
+            if not sprint:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Selected sprint does not belong to this project",
+                )
+            if is_waterfall:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Sprints are not applicable for Waterfall projects; choose a milestone instead",
+                )
+
+        if milestone_id is not None:
+            ms = db.query(Milestone).filter(Milestone.id == milestone_id, Milestone.project_id == project_id).first()
+            if not ms:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Selected milestone does not belong to this project",
+                )
+            if proj and proj.methodology and not is_waterfall:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Milestones are not applicable for Agile projects; choose a sprint instead",
+                )
+
+        if project_module_id is not None:
+            mod = db.query(ProjectModule).filter(
+                ProjectModule.id == project_module_id,
+                ProjectModule.project_id == project_id,
+            ).first()
+            if not mod:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Selected module does not belong to this project",
+                )
+            if mod.sprint_id is not None:
+                if milestone_id is not None:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Selected module belongs to a sprint, not a milestone",
+                    )
+                if sprint_id is not None and mod.sprint_id != sprint_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Selected module does not belong to the selected sprint",
+                    )
+                if sprint_id is None:
+                    if is_waterfall:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Selected module belongs to a sprint, not applicable for Waterfall projects",
+                        )
+                    sprint_id = mod.sprint_id
+            if mod.milestone_id is not None:
+                if sprint_id is not None:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Selected module belongs to a milestone, not a sprint",
+                    )
+                if milestone_id is not None and mod.milestone_id != milestone_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Selected module does not belong to the selected milestone",
+                    )
+                if milestone_id is None:
+                    if proj and proj.methodology and not is_waterfall:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Selected module belongs to a milestone, not applicable for Agile projects",
+                        )
+                    milestone_id = mod.milestone_id
+
+        if enforce_when_configured:
+            if is_waterfall:
+                if milestone_id is None and db.query(Milestone.id).filter(Milestone.project_id == project_id).first():
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="A milestone is required for test cases in this project",
+                    )
+                if (
+                    milestone_id is not None
+                    and project_module_id is None
+                    and db.query(ProjectModule.id)
+                    .filter(ProjectModule.project_id == project_id, ProjectModule.milestone_id == milestone_id)
+                    .first()
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="A module is required for test cases in this milestone",
+                    )
+            else:
+                if sprint_id is None and db.query(Sprint.id).filter(Sprint.project_id == project_id).first():
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="A sprint is required for test cases in this project",
+                    )
+                if (
+                    sprint_id is not None
+                    and project_module_id is None
+                    and db.query(ProjectModule.id)
+                    .filter(ProjectModule.project_id == project_id, ProjectModule.sprint_id == sprint_id)
+                    .first()
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="A module is required for test cases in this sprint",
+                    )
+
+        return sprint_id, milestone_id, project_module_id
+
+    @staticmethod
     def create_test_case(
         db: Session,
         data: TestCaseCreate,
@@ -294,8 +425,14 @@ class TestCaseService:
         suite = None
         if target_suite_id:
             suite = TestSuiteRepository.get_by_id(db, target_suite_id, tenant_id=tenant_id)
-            if suite and not target_project_id:
-                target_project_id = suite.project_id
+            if suite:
+                if target_project_id and suite.project_id != target_project_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Selected test suite does not belong to the selected project",
+                    )
+                if not target_project_id:
+                    target_project_id = suite.project_id
 
         if not target_project_id:
             proj_row = db.execute(
@@ -332,6 +469,15 @@ class TestCaseService:
 
         if suite.is_deleted:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot create test case in a deleted test suite")
+
+        resolved_sprint_id, resolved_milestone_id, resolved_module_id = TestCaseService._validate_and_resolve_hierarchy(
+            db=db,
+            project_id=target_project_id,
+            sprint_id=data.sprint_id,
+            milestone_id=data.milestone_id,
+            project_module_id=data.project_module_id,
+            enforce_when_configured=True,
+        )
 
         # 2. Resolve & Validate Priority
         target_priority_id = data.priority_id
@@ -456,6 +602,9 @@ class TestCaseService:
             tenant_id=tenant_id,
             project_id=target_project_id,
             test_suite_id=target_suite_id,
+            sprint_id=resolved_sprint_id,
+            milestone_id=resolved_milestone_id,
+            project_module_id=resolved_module_id,
             case_key=case_key,
             case_number=next_num,
             title=data.title,
@@ -509,6 +658,9 @@ class TestCaseService:
         tenant_id: UUID,
         project_id: Optional[UUID] = None,
         test_suite_id: Optional[UUID] = None,
+        sprint_id: Optional[UUID] = None,
+        milestone_id: Optional[UUID] = None,
+        project_module_id: Optional[UUID] = None,
         priority_id: Optional[UUID] = None,
         execution_type_id: Optional[UUID] = None,
         current_state_id: Optional[UUID] = None,
@@ -523,6 +675,9 @@ class TestCaseService:
             tenant_id=tenant_id,
             project_id=project_id,
             test_suite_id=test_suite_id,
+            sprint_id=sprint_id,
+            milestone_id=milestone_id,
+            project_module_id=project_module_id,
             priority_id=priority_id,
             execution_type_id=execution_type_id,
             current_state_id=current_state_id,
@@ -546,6 +701,11 @@ class TestCaseService:
         if not update_dict:
             return case
 
+        if "suite_id" in update_dict:
+            suite_alias = update_dict.pop("suite_id")
+            if "test_suite_id" not in update_dict and suite_alias is not None:
+                update_dict["test_suite_id"] = suite_alias
+
         # Validate suite change
         if "test_suite_id" in update_dict and update_dict["test_suite_id"] != case.test_suite_id:
             suite = TestSuiteRepository.get_by_id(db, update_dict["test_suite_id"], tenant_id=tenant_id)
@@ -555,6 +715,29 @@ class TestCaseService:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Test suite must belong to the same project")
             if suite.is_deleted:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot move test case to deleted test suite")
+
+        # Validate sprint / milestone / module hierarchy changes
+        if any(k in update_dict for k in ("sprint_id", "milestone_id", "project_module_id")):
+            new_sprint_id = update_dict["sprint_id"] if "sprint_id" in update_dict else case.sprint_id
+            new_milestone_id = update_dict["milestone_id"] if "milestone_id" in update_dict else case.milestone_id
+            new_module_id = update_dict["project_module_id"] if "project_module_id" in update_dict else case.project_module_id
+
+            if "sprint_id" in update_dict and update_dict["sprint_id"] is not None and "milestone_id" not in update_dict:
+                new_milestone_id = None
+            if "milestone_id" in update_dict and update_dict["milestone_id"] is not None and "sprint_id" not in update_dict:
+                new_sprint_id = None
+
+            resolved_sprint_id, resolved_milestone_id, resolved_module_id = TestCaseService._validate_and_resolve_hierarchy(
+                db=db,
+                project_id=case.project_id,
+                sprint_id=new_sprint_id,
+                milestone_id=new_milestone_id,
+                project_module_id=new_module_id,
+                enforce_when_configured=True,
+            )
+            update_dict["sprint_id"] = resolved_sprint_id
+            update_dict["milestone_id"] = resolved_milestone_id
+            update_dict["project_module_id"] = resolved_module_id
 
         # Validate priority change
         if "priority_id" in update_dict and update_dict["priority_id"] != case.priority_id:

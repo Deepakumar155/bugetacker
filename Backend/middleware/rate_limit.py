@@ -11,6 +11,7 @@ logger = logging.getLogger(__name__)
 # Endpoints exempted from global rate limiting
 EXEMPT_PATHS = {
     "/",
+    "/health",
     "/docs",
     "/redoc",
     "/openapi.json",
@@ -24,7 +25,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     """
 
     async def dispatch(self, request: Request, call_next) -> Response:
-        if not settings.RATE_LIMIT_ENABLED or request.url.path in EXEMPT_PATHS:
+        if not settings.RATE_LIMIT_ENABLED or request.method == "OPTIONS" or request.url.path in EXEMPT_PATHS:
             return await call_next(request)
 
         client_ip = get_client_ip(request)

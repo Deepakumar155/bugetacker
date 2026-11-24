@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, or_, text
 
 from core.database import get_db
-from core.dependencies import get_current_user, get_current_tenant_id, require_tenant_admin
+from core.dependencies import get_current_user, get_current_tenant_id, require_any_permission
 from models.user import User
 from models.team import Team
 from models.project import (
@@ -28,7 +28,9 @@ from models.project import (
     ProjectModule,
 )
 from models.issue import Issue
-from models.test_management import TestCase
+from models.test_management import TestSuite, TestCase
+from models.test_execution import TestRun, TestExecutionResult
+from models.time_log import TimeLog
 from schemas.project import (
     ProjectCreate,
     ProjectUpdate,
@@ -44,6 +46,7 @@ from schemas.project import (
     MilestoneCreate,
     MilestoneResponse,
     ProjectModuleCreate,
+    ProjectModuleUpdate,
     ProjectModuleResponse,
 )
 
@@ -57,6 +60,21 @@ def _slug_from_name(name: str) -> str:
     return slug[:100]
 
 
+def _project_methodology_kind(p: Project) -> str:
+    name = (p.methodology.name if p.methodology else "").lower()
+    if "waterfall" in name or "milestone" in name or "phase" in name:
+        return "waterfall"
+    return "agile"
+
+
+def _validate_master_option(db: Session, model, option_id: UUID, label: str, tenant_id: Optional[UUID]) -> None:
+    obj = db.query(model).filter(model.id == option_id).first()
+    if not obj:
+        raise HTTPException(status_code=404, detail=f"{label} not found")
+    if obj.tenant_id is not None and tenant_id is not None and obj.tenant_id != tenant_id:
+        raise HTTPException(status_code=400, detail=f"{label} belongs to another tenant")
+
+
 def _resolve_project_status_id(
     db: Session,
     provided_status_id: Optional[UUID],
@@ -64,12 +82,8 @@ def _resolve_project_status_id(
     tenant_id: Optional[UUID] = None,
 ) -> UUID:
     if provided_status_id is not None:
-        st = db.query(ProjectStatus).filter(ProjectStatus.id == provided_status_id).first()
-        if not st:
-            raise HTTPException(status_code=404, detail="Project status not found")
-        if st.tenant_id is not None and tenant_id is not None and st.tenant_id != tenant_id:
-            raise HTTPException(status_code=400, detail="Project status belongs to another tenant")
-        return st.id
+        _validate_master_option(db, ProjectStatus, provided_status_id, "Project status", tenant_id)
+        return provided_status_id
 
     q = db.query(ProjectStatus).filter(ProjectStatus.is_active.is_(True))
     if tenant_id is not None:
@@ -92,7 +106,8 @@ def _build_project_response(db: Session, p: Project) -> ProjectResponse:
     status_name = p.status_obj.name if p.status_obj else None
     priority_name = p.priority_obj.name if p.priority_obj else None
     owner_name = f"{p.owner.first_name} {p.owner.last_name}".strip() if p.owner else None
-    members_count = len(p.members) if p.members else 0
+    active_member_ids = [m.user_id for m in (p.members or []) if m.is_active]
+    members_count = len(active_member_ids)
 
     teams_list = []
     for pt in getattr(p, "teams", []):
@@ -151,6 +166,7 @@ def _build_project_response(db: Session, p: Project) -> ProjectResponse:
         teams_count=len(teams_list),
         bugs_count=bugs_count,
         test_cases_count=test_cases_count,
+        team_member_ids=active_member_ids,
         teams=teams_list,
     )
 
@@ -209,6 +225,43 @@ def get_project_meta_options(
     )
 
 
+PROJECT_LOOKUP_PERMISSIONS = (
+    "admin",
+    "project:read",
+    "project:create",
+    "project:update",
+    "project:delete",
+    "project:manage",
+    "issue:read",
+    "issue:create",
+    "issue:update",
+    "issue:manage",
+    "test_case:read",
+    "test_case:create",
+    "test_case:update",
+    "test_case:delete",
+    "test_case:manage",
+    "test_runs:read",
+    "test_runs:create",
+    "test_runs:update",
+    "test_runs:delete",
+    "test_runs:execute",
+    "timesheet:read",
+    "timesheet:write",
+    "timesheet:approve",
+    "timesheet:manage",
+    "analytics:read",
+)
+PROJECT_READ_PERMISSIONS = (
+    "admin",
+    "project:read",
+    "project:create",
+    "project:update",
+    "project:delete",
+    "project:manage",
+)
+
+
 @router.get("", response_model=PaginatedProjectsResponse)
 def list_projects(
     page: int = Query(1, ge=1),
@@ -217,7 +270,7 @@ def list_projects(
     status: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission(*PROJECT_LOOKUP_PERMISSIONS)),
 ):
     q = db.query(Project).filter(Project.tenant_id == tenant_id)
 
@@ -249,7 +302,7 @@ def create_project(
     body: ProjectCreate,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_tenant_admin),
+    current_user: User = Depends(require_any_permission("admin", "project:create")),
 ):
     # Support both project_name/name and project_code/key/slug
     proj_name = (body.project_name or body.name or "Untitled Project").strip()
@@ -337,7 +390,7 @@ def get_project(
     project_id: UUID,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission(*PROJECT_READ_PERMISSIONS)),
 ):
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
@@ -351,64 +404,233 @@ def update_project(
     body: ProjectUpdate,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_tenant_admin),
+    current_user: User = Depends(require_any_permission("admin", "project:update", "project:manage")),
 ):
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
 
     if body.name is not None:
-        p.name = body.name.strip()
-        p.project_name = body.name.strip()
+        cleaned_name = body.name.strip()
+        if not cleaned_name:
+            raise HTTPException(status_code=400, detail="Project name cannot be empty")
+        p.name = cleaned_name
+        p.project_name = cleaned_name
     if body.project_name is not None:
-        p.project_name = body.project_name.strip()
-        p.name = body.project_name.strip()
-    if body.project_code is not None:
-        p.project_code = body.project_code.strip().upper()
-    if body.description is not None:
-        p.description = body.description
-    if body.methodology_id is not None:
+        cleaned_project_name = body.project_name.strip()
+        if not cleaned_project_name:
+            raise HTTPException(status_code=400, detail="Project name cannot be empty")
+        p.project_name = cleaned_project_name
+        p.name = cleaned_project_name
+
+    if "project_code" in body.model_fields_set:
+        cleaned_code = body.project_code.strip().upper() if body.project_code else ""
+        if cleaned_code:
+            duplicate_code = db.query(Project).filter(
+                Project.tenant_id == tenant_id,
+                Project.id != p.id,
+                func.upper(Project.project_code) == cleaned_code,
+            ).first()
+            if duplicate_code:
+                raise HTTPException(status_code=400, detail="Project code already exists in this tenant")
+            p.project_code = cleaned_code
+        else:
+            p.project_code = None
+
+    if "description" in body.model_fields_set:
+        p.description = body.description.strip() if body.description and body.description.strip() else None
+
+    if "methodology_id" in body.model_fields_set:
+        if body.methodology_id is not None:
+            _validate_master_option(db, ProjectMethodology, body.methodology_id, "Project methodology", tenant_id)
         p.methodology_id = body.methodology_id
-    if body.project_type_id is not None:
+
+    if "project_type_id" in body.model_fields_set:
+        if body.project_type_id is not None:
+            _validate_master_option(db, ProjectType, body.project_type_id, "Project type", tenant_id)
         p.project_type_id = body.project_type_id
-    if body.status_id is not None:
+
+    if "status_id" in body.model_fields_set:
+        if body.status_id is not None:
+            _validate_master_option(db, ProjectStatus, body.status_id, "Project status", tenant_id)
         p.status_id = body.status_id
-    if body.priority_id is not None:
+
+    if "priority_id" in body.model_fields_set:
+        if body.priority_id is not None:
+            _validate_master_option(db, ProjectPriority, body.priority_id, "Project priority", tenant_id)
         p.priority_id = body.priority_id
-    if body.project_owner_id is not None:
+
+    if "project_owner_id" in body.model_fields_set:
+        if body.project_owner_id is not None:
+            owner = db.query(User).filter(
+                User.id == body.project_owner_id,
+                User.tenant_id == tenant_id,
+                User.is_active.is_(True),
+            ).first()
+            if not owner:
+                raise HTTPException(status_code=404, detail="Project owner not found in this tenant")
         p.project_owner_id = body.project_owner_id
-    if body.start_date is not None:
+
+    if "start_date" in body.model_fields_set:
         p.start_date = body.start_date
-    if body.end_date is not None:
+    if "end_date" in body.model_fields_set:
         p.end_date = body.end_date
-    if body.budget is not None:
+    if p.start_date and p.end_date and p.end_date < p.start_date:
+        raise HTTPException(status_code=400, detail="End date cannot be earlier than start date")
+
+    if "budget" in body.model_fields_set:
         p.budget = body.budget
-    if body.billing_type is not None:
-        p.billing_type = body.billing_type
-    if body.health_status is not None:
-        p.health_status = body.health_status
+    if "billing_type" in body.model_fields_set:
+        p.billing_type = body.billing_type.strip() if body.billing_type and body.billing_type.strip() else None
+    if "health_status" in body.model_fields_set:
+        p.health_status = body.health_status.strip() if body.health_status and body.health_status.strip() else None
+
     if body.is_active is not None:
         p.is_active = body.is_active
     elif body.status is not None:
         p.is_active = body.status == "active"
-    if body.settings is not None:
+    if "settings" in body.model_fields_set and body.settings is not None:
         p.settings = body.settings
+
+    if body.team_member_ids is not None or "project_owner_id" in body.model_fields_set:
+        existing_members = db.query(ProjectMember).filter(ProjectMember.project_id == p.id).all()
+        existing_by_uid = {pm.user_id: pm for pm in existing_members}
+
+        if body.team_member_ids is not None:
+            desired_uids = set(body.team_member_ids)
+        else:
+            desired_uids = {pm.user_id for pm in existing_members if pm.is_active}
+
+        if p.project_owner_id:
+            desired_uids.add(p.project_owner_id)
+
+        if body.team_member_ids is not None:
+            for pm in existing_members:
+                if pm.user_id not in desired_uids:
+                    db.delete(pm)
+
+        for uid in desired_uids:
+            role_label = "Project Owner" if uid == p.project_owner_id else "Member"
+            existing_pm = existing_by_uid.get(uid)
+            if existing_pm:
+                existing_pm.is_active = True
+                existing_pm.project_role = role_label
+            else:
+                u = db.query(User).filter(
+                    User.id == uid,
+                    User.tenant_id == tenant_id,
+                    User.is_active.is_(True),
+                ).first()
+                if u:
+                    db.add(
+                        ProjectMember(
+                            tenant_id=tenant_id,
+                            project_id=p.id,
+                            user_id=uid,
+                            role_id=u.role_id,
+                            project_role=role_label,
+                            is_active=True,
+                        )
+                    )
 
     if body.team_ids is not None:
         db.query(ProjectTeam).filter(ProjectTeam.project_id == p.id).delete()
-        for tid in body.team_ids:
+        for tid in dict.fromkeys(body.team_ids):
             team = db.query(Team).filter(Team.id == tid, Team.tenant_id == tenant_id).first()
             if team:
-                pt = ProjectTeam(
-                    tenant_id=tenant_id,
-                    project_id=p.id,
-                    team_id=tid,
+                db.add(
+                    ProjectTeam(
+                        tenant_id=tenant_id,
+                        project_id=p.id,
+                        team_id=tid,
+                    )
                 )
-                db.add(pt)
 
     db.commit()
-    db.refresh(p)
+    db.expire(p)
     return _build_project_response(db, p)
+
+
+@router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_project(
+    project_id: UUID,
+    db: Session = Depends(get_db),
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(require_any_permission("admin", "project:delete")),
+):
+    p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    active_issues = (
+        db.query(Issue)
+        .filter(Issue.project_id == project_id, Issue.tenant_id == tenant_id, Issue.is_deleted.is_(False))
+        .count()
+    )
+    active_suites = (
+        db.query(TestSuite)
+        .filter(TestSuite.project_id == project_id, TestSuite.tenant_id == tenant_id, TestSuite.is_deleted.is_(False))
+        .count()
+    )
+    active_cases = (
+        db.query(TestCase)
+        .filter(TestCase.project_id == project_id, TestCase.tenant_id == tenant_id, TestCase.is_deleted.is_(False))
+        .count()
+    )
+    active_runs = (
+        db.query(TestRun)
+        .filter(TestRun.project_id == project_id, TestRun.tenant_id == tenant_id, TestRun.is_deleted.is_(False))
+        .count()
+    )
+    linked_logs = (
+        db.query(TimeLog)
+        .filter(TimeLog.project_id == project_id, TimeLog.tenant_id == tenant_id)
+        .count()
+    )
+
+    blockers = []
+    if active_issues:
+        blockers.append(f"{active_issues} issue(s)")
+    if active_suites:
+        blockers.append(f"{active_suites} test suite(s)")
+    if active_cases:
+        blockers.append(f"{active_cases} test case(s)")
+    if active_runs:
+        blockers.append(f"{active_runs} test run(s)")
+    if linked_logs:
+        blockers.append(f"{linked_logs} time log(s)")
+
+    if blockers:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot delete project '{p.name}': it still contains {', '.join(blockers)}.",
+        )
+
+    # Clean up soft-deleted QA/issue rows (in FK-safe order) and project planning entities
+    db.query(TestExecutionResult).filter(
+        TestExecutionResult.project_id == project_id, TestExecutionResult.tenant_id == tenant_id
+    ).delete(synchronize_session=False)
+    db.query(TestRun).filter(TestRun.project_id == project_id, TestRun.tenant_id == tenant_id).delete(
+        synchronize_session=False
+    )
+    db.query(TestCase).filter(TestCase.project_id == project_id, TestCase.tenant_id == tenant_id).delete(
+        synchronize_session=False
+    )
+    db.query(TestSuite).filter(TestSuite.project_id == project_id, TestSuite.tenant_id == tenant_id).delete(
+        synchronize_session=False
+    )
+    db.query(Issue).filter(Issue.project_id == project_id, Issue.tenant_id == tenant_id).delete(
+        synchronize_session=False
+    )
+    db.query(ProjectModule).filter(ProjectModule.project_id == project_id).delete(synchronize_session=False)
+    db.query(Sprint).filter(Sprint.project_id == project_id).delete(synchronize_session=False)
+    db.query(Milestone).filter(Milestone.project_id == project_id).delete(synchronize_session=False)
+    db.query(ProjectTeam).filter(ProjectTeam.project_id == project_id).delete(synchronize_session=False)
+    db.query(ProjectMember).filter(ProjectMember.project_id == project_id).delete(synchronize_session=False)
+
+    db.delete(p)
+    db.commit()
+    return None
 
 
 # ============================================================================
@@ -420,7 +642,7 @@ def list_project_teams(
     project_id: UUID,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission(*PROJECT_READ_PERMISSIONS)),
 ):
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
@@ -448,7 +670,7 @@ def add_team_to_project(
     team_id: UUID,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_tenant_admin),
+    current_user: User = Depends(require_any_permission("admin", "project:update", "project:manage")),
 ):
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
@@ -493,7 +715,7 @@ def remove_team_from_project(
     team_id: UUID,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_tenant_admin),
+    current_user: User = Depends(require_any_permission("admin", "project:update", "project:manage")),
 ):
     pt = db.query(ProjectTeam).filter(ProjectTeam.project_id == project_id, ProjectTeam.team_id == team_id, ProjectTeam.tenant_id == tenant_id).first()
     if pt:
@@ -518,6 +740,12 @@ def _build_sprint_response(db: Session, s: Sprint) -> SprintResponse:
         .scalar()
         or 0
     )
+    modules_count = (
+        db.query(func.count(ProjectModule.id))
+        .filter(ProjectModule.sprint_id == s.id)
+        .scalar()
+        or 0
+    )
     return SprintResponse(
         id=s.id,
         project_id=s.project_id,
@@ -530,6 +758,7 @@ def _build_sprint_response(db: Session, s: Sprint) -> SprintResponse:
         created_by=s.created_by,
         created_by_name=creator_name,
         issues_count=issues_count,
+        modules_count=modules_count,
         created_at=s.created_at,
     )
 
@@ -539,7 +768,7 @@ def list_sprints(
     project_id: UUID,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission(*PROJECT_LOOKUP_PERMISSIONS)),
 ):
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
@@ -555,11 +784,14 @@ def create_sprint(
     body: SprintCreate,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_tenant_admin),
+    current_user: User = Depends(require_any_permission("admin", "project:manage", "project:update")),
 ):
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
+
+    if _project_methodology_kind(p) != "agile":
+        raise HTTPException(status_code=400, detail="Sprints are only available for Agile projects")
 
     if body.end_date < body.start_date:
         raise HTTPException(status_code=400, detail="End date cannot be earlier than start date")
@@ -585,7 +817,7 @@ def get_sprint(
     sprint_id: UUID,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission(*PROJECT_LOOKUP_PERMISSIONS)),
 ):
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
@@ -604,7 +836,7 @@ def update_sprint(
     body: SprintUpdate,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_tenant_admin),
+    current_user: User = Depends(require_any_permission("admin", "project:manage", "project:update")),
 ):
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
@@ -642,7 +874,7 @@ def delete_sprint(
     sprint_id: UUID,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_tenant_admin),
+    current_user: User = Depends(require_any_permission("admin", "project:manage", "project:update")),
 ):
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
@@ -652,8 +884,23 @@ def delete_sprint(
     if not sprint:
         raise HTTPException(status_code=404, detail="Sprint not found")
 
-    # Clear deferred test_runs.sprint_id reference; issues.sprint_id cascades to NULL via FK
+    # Clear deferred test_runs.sprint_id, test_cases sprint/module refs, and test_suites.project_module_id references
     db.execute(text("UPDATE test_runs SET sprint_id = NULL WHERE sprint_id = :s"), {"s": str(sprint_id)})
+    db.execute(
+        text(
+            "UPDATE test_cases SET project_module_id = NULL "
+            "WHERE project_module_id IN (SELECT id FROM project_modules WHERE sprint_id = :s)"
+        ),
+        {"s": str(sprint_id)},
+    )
+    db.execute(text("UPDATE test_cases SET sprint_id = NULL WHERE sprint_id = :s"), {"s": str(sprint_id)})
+    db.execute(
+        text(
+            "UPDATE test_suites SET project_module_id = NULL "
+            "WHERE project_module_id IN (SELECT id FROM project_modules WHERE sprint_id = :s)"
+        ),
+        {"s": str(sprint_id)},
+    )
     db.delete(sprint)
     db.commit()
     return None
@@ -663,37 +910,55 @@ def delete_sprint(
 # Milestones Sub-endpoints
 # ============================================================================
 
+def _build_milestone_response(db: Session, m: Milestone) -> MilestoneResponse:
+    status_name = m.status_obj.name if m.status_obj else None
+    creator_name = None
+    if m.creator:
+        full_name = f"{m.creator.first_name or ''} {m.creator.last_name or ''}".strip()
+        creator_name = full_name or m.creator.email
+    issues_count = (
+        db.query(func.count(Issue.id))
+        .filter(Issue.milestone_id == m.id, Issue.is_deleted.is_(False))
+        .scalar()
+        or 0
+    )
+    modules_count = (
+        db.query(func.count(ProjectModule.id))
+        .filter(ProjectModule.milestone_id == m.id)
+        .scalar()
+        or 0
+    )
+    return MilestoneResponse(
+        id=m.id,
+        project_id=m.project_id,
+        milestone_name=m.milestone_name,
+        description=m.description,
+        planned_start_date=m.planned_start_date,
+        planned_end_date=m.planned_end_date,
+        actual_completion_date=m.actual_completion_date,
+        status_id=m.status_id,
+        status_name=status_name,
+        created_by=m.created_by,
+        created_by_name=creator_name,
+        issues_count=issues_count,
+        modules_count=modules_count,
+        created_at=m.created_at,
+    )
+
+
 @router.get("/{project_id}/milestones", response_model=List[MilestoneResponse])
 def list_milestones(
     project_id: UUID,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission(*PROJECT_LOOKUP_PERMISSIONS)),
 ):
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
 
     milestones = db.query(Milestone).filter(Milestone.project_id == project_id).order_by(Milestone.planned_start_date.asc()).all()
-    res = []
-    for m in milestones:
-        status_name = m.status_obj.name if m.status_obj else None
-        res.append(
-            MilestoneResponse(
-                id=m.id,
-                project_id=m.project_id,
-                milestone_name=m.milestone_name,
-                description=m.description,
-                planned_start_date=m.planned_start_date,
-                planned_end_date=m.planned_end_date,
-                actual_completion_date=m.actual_completion_date,
-                status_id=m.status_id,
-                status_name=status_name,
-                created_by=m.created_by,
-                created_at=m.created_at,
-            )
-        )
-    return res
+    return [_build_milestone_response(db, m) for m in milestones]
 
 
 @router.post("/{project_id}/milestones", response_model=MilestoneResponse, status_code=status.HTTP_201_CREATED)
@@ -702,11 +967,17 @@ def create_milestone(
     body: MilestoneCreate,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_tenant_admin),
+    current_user: User = Depends(require_any_permission("admin", "project:manage", "project:update")),
 ):
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
+
+    if _project_methodology_kind(p) != "waterfall":
+        raise HTTPException(status_code=400, detail="Milestones are only available for Waterfall projects")
+
+    if body.planned_end_date < body.planned_start_date:
+        raise HTTPException(status_code=400, detail="Planned end date cannot be earlier than planned start date")
 
     status_id = _resolve_project_status_id(db, body.status_id, "Not started", tenant_id=tenant_id)
     milestone = Milestone(
@@ -721,59 +992,58 @@ def create_milestone(
     db.add(milestone)
     db.commit()
     db.refresh(milestone)
-
-    status_name = milestone.status_obj.name if milestone.status_obj else None
-    return MilestoneResponse(
-        id=milestone.id,
-        project_id=milestone.project_id,
-        milestone_name=milestone.milestone_name,
-        description=milestone.description,
-        planned_start_date=milestone.planned_start_date,
-        planned_end_date=milestone.planned_end_date,
-        actual_completion_date=milestone.actual_completion_date,
-        status_id=milestone.status_id,
-        status_name=status_name,
-        created_by=milestone.created_by,
-        created_at=milestone.created_at,
-    )
+    return _build_milestone_response(db, milestone)
 
 
 # ============================================================================
 # Project Modules Sub-endpoints
 # ============================================================================
 
+def _build_module_response(m: ProjectModule) -> ProjectModuleResponse:
+    status_name = m.status_obj.name if m.status_obj else None
+    lead_name = f"{m.lead.first_name or ''} {m.lead.last_name or ''}".strip() if m.lead else None
+    sprint_name = m.sprint.sprint_name if m.sprint else None
+    milestone_name = m.milestone.milestone_name if m.milestone else None
+    return ProjectModuleResponse(
+        id=m.id,
+        project_id=m.project_id,
+        sprint_id=m.sprint_id,
+        sprint_name=sprint_name,
+        milestone_id=m.milestone_id,
+        milestone_name=milestone_name,
+        module_code=m.module_code,
+        module_name=m.module_name,
+        description=m.description,
+        status_id=m.status_id,
+        status_name=status_name,
+        module_lead_id=m.module_lead_id,
+        module_lead_name=lead_name,
+        created_by=m.created_by,
+        created_at=m.created_at,
+    )
+
+
 @router.get("/{project_id}/modules", response_model=List[ProjectModuleResponse])
 def list_project_modules(
     project_id: UUID,
+    sprint_id: Optional[UUID] = Query(None),
+    milestone_id: Optional[UUID] = Query(None),
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission(*PROJECT_LOOKUP_PERMISSIONS)),
 ):
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    modules = db.query(ProjectModule).filter(ProjectModule.project_id == project_id).order_by(ProjectModule.module_name.asc()).all()
-    res = []
-    for m in modules:
-        status_name = m.status_obj.name if m.status_obj else None
-        lead_name = f"{m.lead.first_name} {m.lead.last_name}".strip() if m.lead else None
-        res.append(
-            ProjectModuleResponse(
-                id=m.id,
-                project_id=m.project_id,
-                module_code=m.module_code,
-                module_name=m.module_name,
-                description=m.description,
-                status_id=m.status_id,
-                status_name=status_name,
-                module_lead_id=m.module_lead_id,
-                module_lead_name=lead_name,
-                created_by=m.created_by,
-                created_at=m.created_at,
-            )
-        )
-    return res
+    q = db.query(ProjectModule).filter(ProjectModule.project_id == project_id)
+    if sprint_id is not None:
+        q = q.filter(ProjectModule.sprint_id == sprint_id)
+    if milestone_id is not None:
+        q = q.filter(ProjectModule.milestone_id == milestone_id)
+
+    modules = q.order_by(ProjectModule.module_name.asc()).all()
+    return [_build_module_response(m) for m in modules]
 
 
 @router.post("/{project_id}/modules", response_model=ProjectModuleResponse, status_code=status.HTTP_201_CREATED)
@@ -782,11 +1052,45 @@ def create_project_module(
     body: ProjectModuleCreate,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_tenant_admin),
+    current_user: User = Depends(require_any_permission("admin", "project:manage", "project:update")),
 ):
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
+
+    cleaned_name = body.module_name.strip()
+    if not cleaned_name:
+        raise HTTPException(status_code=400, detail="Module name cannot be empty")
+
+    kind = _project_methodology_kind(p)
+    if kind == "agile":
+        if body.milestone_id is not None:
+            raise HTTPException(
+                status_code=400,
+                detail="Agile project modules must belong to a Sprint, not a Milestone",
+            )
+        if body.sprint_id is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Sprint is required when creating a module in an Agile project",
+            )
+        sprint_obj = db.query(Sprint).filter(Sprint.id == body.sprint_id, Sprint.project_id == project_id).first()
+        if not sprint_obj:
+            raise HTTPException(status_code=404, detail="Sprint not found in this project")
+    else:
+        if body.sprint_id is not None:
+            raise HTTPException(
+                status_code=400,
+                detail="Waterfall project modules must belong to a Milestone, not a Sprint",
+            )
+        if body.milestone_id is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Milestone is required when creating a module in a Waterfall project",
+            )
+        milestone_obj = db.query(Milestone).filter(Milestone.id == body.milestone_id, Milestone.project_id == project_id).first()
+        if not milestone_obj:
+            raise HTTPException(status_code=404, detail="Milestone not found in this project")
 
     if body.module_lead_id is not None:
         lead = db.query(User).filter(User.id == body.module_lead_id, User.tenant_id == tenant_id).first()
@@ -796,8 +1100,10 @@ def create_project_module(
     status_id = _resolve_project_status_id(db, body.status_id, "In progress", tenant_id=tenant_id)
     module = ProjectModule(
         project_id=project_id,
+        sprint_id=body.sprint_id,
+        milestone_id=body.milestone_id,
         module_code=body.module_code.strip() if body.module_code and body.module_code.strip() else None,
-        module_name=body.module_name.strip(),
+        module_name=cleaned_name,
         description=body.description.strip() if body.description and body.description.strip() else None,
         status_id=status_id,
         module_lead_id=body.module_lead_id,
@@ -808,19 +1114,77 @@ def create_project_module(
     db.add(module)
     db.commit()
     db.refresh(module)
+    return _build_module_response(module)
 
-    status_name = module.status_obj.name if module.status_obj else None
-    lead_name = f"{module.lead.first_name or ''} {module.lead.last_name or ''}".strip() if module.lead else None
-    return ProjectModuleResponse(
-        id=module.id,
-        project_id=module.project_id,
-        module_code=module.module_code,
-        module_name=module.module_name,
-        description=module.description,
-        status_id=module.status_id,
-        status_name=status_name,
-        module_lead_id=module.module_lead_id,
-        module_lead_name=lead_name,
-        created_by=module.created_by,
-        created_at=module.created_at,
-    )
+
+@router.patch("/{project_id}/modules/{module_id}", response_model=ProjectModuleResponse)
+def update_project_module(
+    project_id: UUID,
+    module_id: UUID,
+    body: ProjectModuleUpdate,
+    db: Session = Depends(get_db),
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(require_any_permission("admin", "project:manage", "project:update")),
+):
+    p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    module = db.query(ProjectModule).filter(
+        ProjectModule.id == module_id,
+        ProjectModule.project_id == project_id,
+    ).first()
+    if not module:
+        raise HTTPException(status_code=404, detail="Module not found")
+
+    if body.module_name is not None:
+        cleaned_name = body.module_name.strip()
+        if not cleaned_name:
+            raise HTTPException(status_code=400, detail="Module name cannot be empty")
+        module.module_name = cleaned_name
+    if "module_code" in body.model_fields_set:
+        module.module_code = body.module_code.strip() if body.module_code and body.module_code.strip() else None
+    if "description" in body.model_fields_set:
+        module.description = body.description.strip() if body.description and body.description.strip() else None
+    if body.status_id is not None:
+        module.status_id = _resolve_project_status_id(db, body.status_id, tenant_id=tenant_id)
+    if "module_lead_id" in body.model_fields_set:
+        if body.module_lead_id is not None:
+            lead = db.query(User).filter(User.id == body.module_lead_id, User.tenant_id == tenant_id).first()
+            if not lead:
+                raise HTTPException(status_code=400, detail="Module lead user not found in this tenant")
+        module.module_lead_id = body.module_lead_id
+    if "start_date" in body.model_fields_set:
+        module.start_date = body.start_date
+    if "end_date" in body.model_fields_set:
+        module.end_date = body.end_date
+
+    db.commit()
+    db.expire(module)
+    return _build_module_response(module)
+
+
+@router.delete("/{project_id}/modules/{module_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_project_module(
+    project_id: UUID,
+    module_id: UUID,
+    db: Session = Depends(get_db),
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(require_any_permission("admin", "project:manage", "project:update")),
+):
+    p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    module = db.query(ProjectModule).filter(
+        ProjectModule.id == module_id,
+        ProjectModule.project_id == project_id,
+    ).first()
+    if not module:
+        raise HTTPException(status_code=404, detail="Module not found")
+
+    db.execute(text("UPDATE test_cases SET project_module_id = NULL WHERE project_module_id = :m"), {"m": str(module_id)})
+    db.execute(text("UPDATE test_suites SET project_module_id = NULL WHERE project_module_id = :m"), {"m": str(module_id)})
+    db.delete(module)
+    db.commit()
+    return None

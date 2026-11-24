@@ -19,6 +19,7 @@ from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from core.database import Base
+from models.project import Project, Sprint, Milestone, ProjectModule
 
 # Minimal stub so SQLAlchemy metadata can resolve FK to Developer 1's projects table
 if "projects" not in Base.metadata.tables:
@@ -157,6 +158,24 @@ class TestCase(Base):
         nullable=False,
         index=True
     )
+    sprint_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("sprints.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True
+    )
+    milestone_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("milestones.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True
+    )
+    project_module_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("project_modules.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True
+    )
     case_key: Mapped[str] = mapped_column(
         String(30),
         nullable=False
@@ -230,14 +249,54 @@ class TestCase(Base):
     )
 
     # Relationships
-    tenant = relationship("Tenant", foreign_keys=[tenant_id], overlaps="test_cases,test_suite")
-    test_suite = relationship("TestSuite", back_populates="test_cases", foreign_keys=[test_suite_id])
+    tenant = relationship("Tenant", foreign_keys=[tenant_id], overlaps="test_cases,test_suite,project")
+    project = relationship("Project", foreign_keys=[project_id], primaryjoin="TestCase.project_id == Project.id", overlaps="tenant,test_suite,test_cases")
+    test_suite = relationship("TestSuite", back_populates="test_cases", foreign_keys=[test_suite_id], overlaps="project,tenant")
+    sprint = relationship("Sprint", foreign_keys=[sprint_id], primaryjoin="TestCase.sprint_id == Sprint.id")
+    milestone = relationship("Milestone", foreign_keys=[milestone_id], primaryjoin="TestCase.milestone_id == Milestone.id")
+    project_module = relationship("ProjectModule", foreign_keys=[project_module_id], primaryjoin="TestCase.project_module_id == ProjectModule.id")
     priority = relationship("MasterDataOption", foreign_keys=[priority_id])
     execution_type = relationship("MasterDataOption", foreign_keys=[execution_type_id])
     workflow = relationship("Workflow", foreign_keys=[workflow_id])
     current_state = relationship("WorkflowState", foreign_keys=[current_state_id])
     created_by_user = relationship("User", foreign_keys=[created_by_user_id])
     steps = relationship("TestStep", back_populates="test_case", cascade="all, delete-orphan", order_by="TestStep.step_number")
+
+    @property
+    def project_name(self) -> str | None:
+        if not self.project:
+            return None
+        return self.project.project_name or self.project.name
+
+    @property
+    def project_key(self) -> str | None:
+        if not self.project:
+            return None
+        return self.project.project_code or self.project.slug
+
+    @property
+    def suite_name(self) -> str | None:
+        return self.test_suite.name if self.test_suite else None
+
+    @property
+    def sprint_name(self) -> str | None:
+        return self.sprint.sprint_name if self.sprint else None
+
+    @property
+    def milestone_name(self) -> str | None:
+        return self.milestone.milestone_name if self.milestone else None
+
+    @property
+    def module_name(self) -> str | None:
+        return self.project_module.module_name if self.project_module else None
+
+    @property
+    def priority_name(self) -> str | None:
+        return self.priority.display_name if self.priority else None
+
+    @property
+    def execution_type_name(self) -> str | None:
+        return self.execution_type.display_name if self.execution_type else None
 
     @property
     def created_by_name(self) -> str | None:
@@ -264,6 +323,10 @@ class TestCase(Base):
             ["workflow_states.id", "workflow_states.workflow_id"],
             ondelete="RESTRICT",
             name="fk_tc_state_workflow"
+        ),
+        CheckConstraint(
+            "NOT (sprint_id IS NOT NULL AND milestone_id IS NOT NULL)",
+            name="ck_test_cases_not_both_sprint_and_milestone",
         ),
         UniqueConstraint("tenant_id", "project_id", "case_number", name="uq_tc_number"),
         UniqueConstraint("tenant_id", "case_key", name="uq_tc_key"),

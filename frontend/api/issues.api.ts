@@ -27,7 +27,7 @@ export async function createIssue(body: Record<string, unknown>) {
 }
 
 export async function updateIssue(id: string, body: Record<string, unknown>) {
-  return api.patch(ENDPOINTS.issues.detail(id), body);
+  return api.put(ENDPOINTS.issues.detail(id), body);
 }
 
 export async function deleteIssue(id: string) {
@@ -53,7 +53,7 @@ export async function updateIssueComment(
   commentId: string,
   body: Record<string, unknown>,
 ) {
-  return api.patch(ENDPOINTS.issues.comment(issueId, commentId), body);
+  return api.put(ENDPOINTS.issues.comment(issueId, commentId), body);
 }
 
 export async function deleteIssueComment(issueId: string, commentId: string) {

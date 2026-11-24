@@ -35,7 +35,7 @@ router = APIRouter()
 def create_notification_rule(
     data: NotificationRuleCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_any_permission(["notification_rules:create", "admin"])),
+    current_user: User = Depends(require_any_permission("notification_rules:manage", "notification_rules:create", "admin")),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
     return NotificationRuleService.create_rule(db, data, current_user, tenant_id)
@@ -54,7 +54,7 @@ def list_notification_rules(
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_any_permission(["notification_rules:read", "admin"])),
+    current_user: User = Depends(require_any_permission("notification_rules:read", "notification_rules:manage", "admin")),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
     items, total = NotificationRuleService.list_rules(
@@ -78,7 +78,7 @@ def list_notification_rules(
 def get_notification_rule(
     rule_id: UUID,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_any_permission(["notification_rules:read", "admin"])),
+    current_user: User = Depends(require_any_permission("notification_rules:read", "notification_rules:manage", "admin")),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
     return NotificationRuleService.get_rule_by_id(db, rule_id, tenant_id)
@@ -94,7 +94,7 @@ def update_notification_rule(
     rule_id: UUID,
     data: NotificationRuleUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_any_permission(["notification_rules:update", "admin"])),
+    current_user: User = Depends(require_any_permission("notification_rules:manage", "notification_rules:update", "admin")),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
     return NotificationRuleService.update_rule(db, rule_id, data, current_user, tenant_id)
@@ -109,7 +109,7 @@ def update_notification_rule(
 def delete_notification_rule(
     rule_id: UUID,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_any_permission(["notification_rules:delete", "admin"])),
+    current_user: User = Depends(require_any_permission("notification_rules:manage", "notification_rules:delete", "admin")),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
     NotificationRuleService.delete_rule(db, rule_id, current_user, tenant_id)

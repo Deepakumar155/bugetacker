@@ -6,6 +6,7 @@ from sqlalchemy import func, or_
 
 from models.role import Role
 from models.user import User
+from core.dependencies import TENANT_ADMIN_ROLE_NAMES
 from schemas.role import (
     PermissionGroup,
     PermissionItem,
@@ -83,6 +84,42 @@ SYSTEM_PERMISSION_GROUPS: List[PermissionGroup] = [
         ],
     ),
     PermissionGroup(
+        category="Timesheets & Time Logs",
+        description="Log billable/work hours, generate periodic timesheets, and approve team submissions",
+        permissions=[
+            PermissionItem(key="timesheet:read", label="View Timesheets & Time Logs", description="View own time logs, breakdowns, and periodic timesheets"),
+            PermissionItem(key="timesheet:write", label="Log Time & Submit Timesheets", description="Log, edit, and delete own work hours, and generate or submit timesheets"),
+            PermissionItem(key="timesheet:approve", label="Approve & Reject Timesheets", description="View all team time logs/timesheets and approve or reject submitted timesheets"),
+            PermissionItem(key="timesheet:manage", label="Manage All Timesheets & Logs", description="Full administrative control over all team members' time logs and timesheets"),
+        ],
+    ),
+    PermissionGroup(
+        category="Teams & Squads",
+        description="Create cross-functional teams and manage team memberships",
+        permissions=[
+            PermissionItem(key="team:read", label="View Teams", description="View workspace teams, squads, and team memberships"),
+            PermissionItem(key="team:create", label="Create Teams", description="Create new teams and assign initial members"),
+            PermissionItem(key="team:update", label="Edit Teams & Members", description="Edit team details and add or remove team members"),
+            PermissionItem(key="team:delete", label="Delete Teams", description="Delete teams with no assigned members"),
+            PermissionItem(key="team:manage", label="Full Team Management", description="Full administrative control over all teams and memberships"),
+        ],
+    ),
+    PermissionGroup(
+        category="Approval Rules",
+        description="Configure required approver roles and approval thresholds across workspace entities",
+        permissions=[
+            PermissionItem(key="approval:read", label="View Approval Rules", description="View approval configurations and assigned approver roles"),
+            PermissionItem(key="approval:manage", label="Manage Approval Rules", description="Create, toggle, and delete approval rules"),
+        ],
+    ),
+    PermissionGroup(
+        category="Analytics & Insights",
+        description="Access workspace delivery KPIs, quality charts, and team velocity dashboards",
+        permissions=[
+            PermissionItem(key="analytics:read", label="View Analytics & Insights", description="View workspace KPIs, defect metrics, test pass rates, and team velocity"),
+        ],
+    ),
+    PermissionGroup(
         category="Team & Access Administration",
         description="Manage workspace users, custom roles, and security permissions",
         permissions=[
@@ -98,6 +135,10 @@ SYSTEM_PERMISSION_GROUPS: List[PermissionGroup] = [
 
 
 class RoleService:
+    @staticmethod
+    def _is_system_admin_role_name(name: Optional[str]) -> bool:
+        return (name or "").strip().lower() in TENANT_ADMIN_ROLE_NAMES
+
     @staticmethod
     def get_permission_catalog() -> List[PermissionGroup]:
         return SYSTEM_PERMISSION_GROUPS
@@ -137,7 +178,7 @@ class RoleService:
                     description=r.description,
                     permissions=r.permissions or {},
                     is_active=r.is_active,
-                    is_system=(r.role_name.lower() in ("admin", "tenant_admin")),
+                    is_system=RoleService._is_system_admin_role_name(r.role_name),
                     users_count=user_counts.get(r.id, 0),
                     created_at=r.created_at,
                     updated_at=r.updated_at,
@@ -167,15 +208,15 @@ class RoleService:
         """Create a new custom role specifically for this tenant."""
         clean_name = data.role_name.strip()
 
-        # Prevent tenants from creating platform-level or reserved roles
+        # Prevent tenants from creating platform-level or reserved system admin roles
         reserved_names = {
             "platform_admin", "superadmin", "super_admin",
             "platform admin", "super admin", "platform_administrator"
         }
-        if clean_name.lower() in reserved_names:
+        if clean_name.lower() in reserved_names or RoleService._is_system_admin_role_name(clean_name):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"'{clean_name}' is a global platform role and cannot be created within a tenant workspace.",
+                detail=f"'{clean_name}' is a reserved system role name and cannot be created as a custom role.",
             )
 
         existing = (
@@ -235,7 +276,7 @@ class RoleService:
         if role.tenant_id != tenant_id:
             raise HTTPException(status_code=403, detail="Role belongs to another workspace")
 
-        if role.role_name.lower() in ("admin", "tenant_admin"):
+        if RoleService._is_system_admin_role_name(role.role_name):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="The Tenant Admin role is a fixed system role. Its permissions and feature entitlements are controlled exclusively by the subscription plan configured by the Super Administrator.",
@@ -243,6 +284,15 @@ class RoleService:
 
         if data.role_name is not None:
             clean_name = data.role_name.strip()
+            reserved_names = {
+                "platform_admin", "superadmin", "super_admin",
+                "platform admin", "super admin", "platform_administrator"
+            }
+            if clean_name.lower() in reserved_names or RoleService._is_system_admin_role_name(clean_name):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"'{clean_name}' is a reserved system role name.",
+                )
             existing = (
                 db.query(Role)
                 .filter(
@@ -306,16 +356,10 @@ class RoleService:
         if role.tenant_id != tenant_id:
             raise HTTPException(status_code=403, detail="Role belongs to another workspace")
 
-        if role.role_name.lower() in ("admin", "tenant_admin"):
+        if RoleService._is_system_admin_role_name(role.role_name):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="The Tenant Admin role is a fixed system role. Its permissions and feature entitlements are controlled exclusively by the subscription plan configured by the Super Administrator.",
-            )
-
-        if role.role_name.lower() in ("admin", "tenant_admin"):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="The primary workspace Admin role cannot be deleted.",
             )
 
         assigned_users_count = (
@@ -352,6 +396,16 @@ class RoleService:
         )
         if not role:
             raise HTTPException(status_code=404, detail="Role not found or is inactive")
+
+        from api.v1.endpoints.users import _ensure_admin_quota, _is_admin_role
+
+        if (
+            role.id != user.role_id
+            and user.is_active
+            and _is_admin_role(role)
+            and not _is_admin_role(user.role)
+        ):
+            _ensure_admin_quota(db, tenant_id)
 
         user.role_id = role.id
         db.commit()

@@ -11,7 +11,12 @@ from sqlalchemy.orm import Session
 from sqlalchemy import or_, func
 
 from core.database import get_db
-from core.dependencies import get_current_user, get_current_tenant_id, require_tenant_admin
+from core.dependencies import (
+    get_current_user,
+    get_current_tenant_id,
+    require_any_permission,
+    TENANT_ADMIN_ROLE_NAMES,
+)
 from core.security import hash_password
 from models.user import User
 from models.role import Role
@@ -42,7 +47,7 @@ def _is_admin_role(role: Optional[Role]) -> bool:
         return False
     role_name = (role.role_name or "").strip().lower()
     perms = role.permissions or {}
-    return "admin" in role_name or perms.get("admin") is True or perms.get("*") is True
+    return role_name in TENANT_ADMIN_ROLE_NAMES or perms.get("admin") is True or perms.get("*") is True
 
 
 def _count_active_admins(db: Session, tenant_id: UUID) -> int:
@@ -85,7 +90,7 @@ def _ensure_admin_quota(
 def get_tenant_usage(
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission("admin", "user:read", "user:create", "user:manage")),
 ):
     """Return usage counters: how many users / admins this tenant has vs the limits."""
     tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
@@ -110,13 +115,28 @@ def get_tenant_usage(
 @router.get("/users")
 def list_users(
     page: int = Query(1, ge=1),
-    limit: int = Query(20, ge=1, le=100),
+    limit: int = Query(20, ge=1, le=500),
     search: Optional[str] = Query(None),
     role: Optional[str] = Query(None),
     status_filter: Optional[str] = Query(None, alias="status"),
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(
+        require_any_permission(
+            "admin",
+            "user:read",
+            "user:create",
+            "user:manage",
+            "team:create",
+            "team:update",
+            "team:manage",
+            "timesheet:approve",
+            "timesheet:manage",
+            "test_runs:create",
+            "test_runs:update",
+            "test_runs:execute",
+        )
+    ),
 ):
     q = db.query(User).filter(User.tenant_id == tenant_id)
 
@@ -156,7 +176,7 @@ def create_user(
     body: dict,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_tenant_admin),
+    current_user: User = Depends(require_any_permission("admin", "user:create", "user:manage")),
 ):
     """Create a new tenant user. Looks up or creates a matching role for this tenant."""
     email = (body.get("email") or "").strip().lower()
@@ -198,7 +218,7 @@ def create_user(
         func.lower(Role.role_name) == role_name.lower(),
     ).first()
 
-    target_is_admin = _is_admin_role(role) if role else ("admin" in role_name.lower())
+    target_is_admin = _is_admin_role(role) if role else (role_name.strip().lower() in TENANT_ADMIN_ROLE_NAMES)
     if target_is_admin:
         _ensure_admin_quota(db, tenant_id, tenant=tenant, allow_non_admin_hint=True)
 
@@ -239,7 +259,7 @@ def update_user(
     body: dict,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_tenant_admin),
+    current_user: User = Depends(require_any_permission("admin", "user:manage")),
 ):
     """Edit user profile: first_name, last_name, phone, role."""
     user = db.query(User).filter(User.id == user_id, User.tenant_id == tenant_id).first()
@@ -275,7 +295,7 @@ def reset_user_password(
     body: dict,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_tenant_admin),
+    current_user: User = Depends(require_any_permission("admin", "user:manage")),
 ):
     """Reset user password and require change on next login."""
     user = db.query(User).filter(User.id == user_id, User.tenant_id == tenant_id).first()
@@ -298,7 +318,7 @@ def update_user_status(
     body: dict,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_tenant_admin),
+    current_user: User = Depends(require_any_permission("admin", "user:manage")),
 ):
     user = db.query(User).filter(User.id == user_id, User.tenant_id == tenant_id).first()
     if not user:

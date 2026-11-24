@@ -24,7 +24,14 @@ interface Props {
 export default function CreateTeamModal({ open, onClose }: Props) {
   const toast = useToast();
   const mutation = useCreateTeam();
-  const { data: usersData } = useUsers({ page: 1, limit: 200, search: '', role: 'all', status: 'active' });
+  const {
+    data: usersData,
+    isLoading: loadingUsers,
+    isError: usersError,
+  } = useUsers(
+    { page: 1, limit: 100, search: '', role: 'all', status: 'active' },
+    { enabled: open },
+  );
   const allUsers = usersData?.items ?? [];
 
   const [name, setName] = useState('');
@@ -55,6 +62,7 @@ export default function CreateTeamModal({ open, onClose }: Props) {
     <Modal open={open} onClose={handleClose} title="Create Team" width={600}>
       <Box component="form" noValidate onSubmit={handleSubmit} sx={{ display: 'grid', gap: 2.5, pt: 1 }}>
         {(error || mutation.isError) && <Alert severity="error">{error || getErrorMessage(mutation.error)}</Alert>}
+        {usersError && <Alert severity="warning">Could not load users list. Please refresh and try again.</Alert>}
 
         <TextField label="Team Name *" fullWidth size="small" placeholder="e.g. Backend QA Squad" value={name} onChange={(e) => setName(e.target.value)} />
         <TextField label="Description" fullWidth size="small" multiline rows={2} placeholder="What does this team work on?" value={description} onChange={(e) => setDescription(e.target.value)} />
@@ -62,8 +70,12 @@ export default function CreateTeamModal({ open, onClose }: Props) {
         <Box>
           <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>Members</Typography>
           <Autocomplete<TenantUser, true>
-            multiple size="small"
+            multiple
+            disableCloseOnSelect
+            size="small"
+            loading={loadingUsers}
             options={allUsers}
+            isOptionEqualToValue={(opt, val) => opt.id === val.id}
             getOptionLabel={(u) => `${u.name} (${u.email})`}
             value={selectedMembers}
             onChange={(_, vals) => { setSelectedMembers(vals); if (leadId && !vals.find((v) => v.id === leadId)) setLeadId(null); }}

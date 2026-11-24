@@ -25,6 +25,8 @@ import ModalActions from '@/components/ui/Modal/ModalActions';
 import EmptyState from '@/components/data-display/EmptyState/EmptyState';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
+import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
+import { PERMISSIONS } from '@/lib/permissions';
 import { useFieldDefs, useCreateFieldDef } from '../hooks/useSettingsData';
 import type { FieldDefinition } from '../types/settings.types';
 
@@ -33,6 +35,9 @@ const FIELD_TYPES = ['TEXT', 'NUMBER', 'DATE', 'SELECT', 'BOOLEAN'];
 
 export default function FieldDefinitionsTab() {
   const toast = useToast();
+  const { canAny } = useTenantPermissions();
+  const canManage = canAny(PERMISSIONS.masterDataManage);
+
   const [addOpen, setAddOpen] = useState(false);
   const [form, setForm] = useState({
     entity_type: 'ISSUE',
@@ -85,9 +90,11 @@ export default function FieldDefinitionsTab() {
             Extend issues, bugs, and test specifications with dynamic tenant-level attributes
           </Box>
         </Box>
-        <Button startIcon={<AddIcon />} size="small" onClick={() => setAddOpen(true)}>
-          Add Field
-        </Button>
+        {canManage && (
+          <Button startIcon={<AddIcon />} size="small" onClick={() => setAddOpen(true)}>
+            Add Field
+          </Button>
+        )}
       </Box>
 
       <Card sx={{ position: 'relative', overflow: 'hidden' }}>
@@ -144,82 +151,84 @@ export default function FieldDefinitionsTab() {
         </TableContainer>
       </Card>
 
-      <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add Custom Field" width={480}>
-        <Box component="form" noValidate onSubmit={handleSave} sx={{ display: 'grid', gap: 2.5 }}>
-          <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2 }}>
-            <FormControl size="small" fullWidth>
-              <InputLabel>Entity Type</InputLabel>
-              <Select
-                label="Entity Type"
-                value={form.entity_type}
-                onChange={(e) => setForm((f) => ({ ...f, entity_type: e.target.value }))}
-              >
-                {ENTITY_TYPES.map((t) => (
-                  <MenuItem key={t} value={t}>
-                    {t}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
+      {canManage && (
+        <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add Custom Field" width={480}>
+          <Box component="form" noValidate onSubmit={handleSave} sx={{ display: 'grid', gap: 2.5 }}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2 }}>
+              <FormControl size="small" fullWidth>
+                <InputLabel>Entity Type</InputLabel>
+                <Select
+                  label="Entity Type"
+                  value={form.entity_type}
+                  onChange={(e) => setForm((f) => ({ ...f, entity_type: e.target.value }))}
+                >
+                  {ENTITY_TYPES.map((t) => (
+                    <MenuItem key={t} value={t}>
+                      {t}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
 
-            <FormControl size="small" fullWidth>
-              <InputLabel>Field Type</InputLabel>
-              <Select
-                label="Field Type"
-                value={form.field_type}
-                onChange={(e) => setForm((f) => ({ ...f, field_type: e.target.value as FieldDefinition['field_type'] }))}
-              >
-                {FIELD_TYPES.map((t) => (
-                  <MenuItem key={t} value={t}>
-                    {t}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-          </Box>
+              <FormControl size="small" fullWidth>
+                <InputLabel>Field Type</InputLabel>
+                <Select
+                  label="Field Type"
+                  value={form.field_type}
+                  onChange={(e) => setForm((f) => ({ ...f, field_type: e.target.value as FieldDefinition['field_type'] }))}
+                >
+                  {FIELD_TYPES.map((t) => (
+                    <MenuItem key={t} value={t}>
+                      {t}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            </Box>
 
-          <TextField
-            label="Field Label *"
-            size="small"
-            fullWidth
-            placeholder="e.g. Browser Version"
-            value={form.label}
-            onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))}
-          />
-
-          <TextField
-            label="Field Name (slug)"
-            size="small"
-            fullWidth
-            placeholder="e.g. browser_version (auto-generated if empty)"
-            value={form.name}
-            onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-          />
-
-          {form.field_type === 'SELECT' && (
             <TextField
-              label="Options (comma-separated)"
+              label="Field Label *"
               size="small"
               fullWidth
-              placeholder="e.g. Chrome, Firefox, Safari, Edge"
-              value={form.options}
-              onChange={(e) => setForm((f) => ({ ...f, options: e.target.value }))}
+              placeholder="e.g. Browser Version"
+              value={form.label}
+              onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))}
             />
-          )}
 
-          <FormControlLabel
-            control={
-              <Switch
-                checked={form.is_required}
-                onChange={(e) => setForm((f) => ({ ...f, is_required: e.target.checked }))}
+            <TextField
+              label="Field Name (slug)"
+              size="small"
+              fullWidth
+              placeholder="e.g. browser_version (auto-generated if empty)"
+              value={form.name}
+              onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+            />
+
+            {form.field_type === 'SELECT' && (
+              <TextField
+                label="Options (comma-separated)"
+                size="small"
+                fullWidth
+                placeholder="e.g. Chrome, Firefox, Safari, Edge"
+                value={form.options}
+                onChange={(e) => setForm((f) => ({ ...f, options: e.target.value }))}
               />
-            }
-            label="Is Required Field"
-          />
+            )}
 
-          <ModalActions onCancel={() => setAddOpen(false)} submitLabel="Create Field" loading={createMutation.isPending} />
-        </Box>
-      </Modal>
+            <FormControlLabel
+              control={
+                <Switch
+                  checked={form.is_required}
+                  onChange={(e) => setForm((f) => ({ ...f, is_required: e.target.checked }))}
+                />
+              }
+              label="Is Required Field"
+            />
+
+            <ModalActions onCancel={() => setAddOpen(false)} submitLabel="Create Field" loading={createMutation.isPending} />
+          </Box>
+        </Modal>
+      )}
     </Box>
   );
 }

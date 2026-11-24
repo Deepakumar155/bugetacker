@@ -12,7 +12,7 @@ export async function createTestSuite(body: Record<string, unknown>) {
 }
 
 export async function updateTestSuite(id: string, body: Record<string, unknown>) {
-  return api.patch(ENDPOINTS.testSuites.detail(id), body);
+  return api.put(ENDPOINTS.testSuites.detail(id), body);
 }
 
 export async function deleteTestSuite(id: string) {
@@ -34,7 +34,7 @@ export async function createTestCase(body: Record<string, unknown>) {
 }
 
 export async function updateTestCase(id: string, body: Record<string, unknown>) {
-  return api.patch(ENDPOINTS.testCases.detail(id), body);
+  return api.put(ENDPOINTS.testCases.detail(id), body);
 }
 
 export async function deleteTestCase(id: string) {
@@ -56,7 +56,7 @@ export async function updateTestStep(
   stepId: string,
   body: Record<string, unknown>,
 ) {
-  return api.patch(`${ENDPOINTS.testCases.steps(testCaseId)}/${stepId}`, body);
+  return api.put(`${ENDPOINTS.testCases.steps(testCaseId)}/${stepId}`, body);
 }
 
 export async function deleteTestStep(testCaseId: string, stepId: string) {

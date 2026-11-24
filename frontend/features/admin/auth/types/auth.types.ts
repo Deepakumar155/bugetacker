@@ -3,6 +3,7 @@ export interface TenantAdminUser {
   name: string;
   email: string;
   role: string;
+  permissions?: Record<string, boolean>;
   tenantId: string;
   tenantName: string;
   tenantSlug: string;

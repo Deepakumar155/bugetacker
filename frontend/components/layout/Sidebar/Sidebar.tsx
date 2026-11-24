@@ -33,37 +33,49 @@ import {
 } from '@/config/navigation';
 import { getInitials } from '@/lib/utils';
 
+const FAVORITES_STORAGE_PREFIX = 'inai_sidebar_favorites:';
+
 interface SidebarProps {
   items: NavItem[];
   badge: string; // "PLATFORM ADMIN" / "TENANT ADMIN"
+  showAdminHub?: boolean;
   collapsed: boolean;
   onToggleCollapse: () => void;
   mobileOpen: boolean;
   onMobileClose: () => void;
   userName?: string;
   userEmail?: string;
+  favoritesKey?: string;
   onLogout?: () => void;
 }
 
 interface BodyProps {
   items: NavItem[];
   badge: string;
+  showAdminHub?: boolean;
   collapsed: boolean;
   onToggle?: () => void;
   onNavigate?: () => void;
   userName?: string;
   userEmail?: string;
+  favorites: string[];
+  favoritesReady: boolean;
+  onToggleFavorite: (id: string, e: React.MouseEvent) => void;
   onLogout?: () => void;
 }
 
 function SidebarBody({
   items,
   badge,
+  showAdminHub = true,
   collapsed,
   onToggle,
   onNavigate,
-  userName = 'DEEPAKUMAR D',
-  userEmail = 'deepak1552006@gmail.com',
+  userName = '',
+  userEmail = '',
+  favorites,
+  favoritesReady,
+  onToggleFavorite,
   onLogout,
 }: BodyProps) {
   const pathname = usePathname();
@@ -73,14 +85,12 @@ function SidebarBody({
   const [activeHub, setActiveHub] = useState<HubType>('all');
   const [filterText, setFilterText] = useState('');
   const [isEditingFavorites, setIsEditingFavorites] = useState(false);
-  const [favorites, setFavorites] = useState<string[]>(() => {
-    // Default favorites
-    const defaults = items.filter((i) => i.defaultFavorite).map((i) => i.id);
-    return defaults.length > 0 ? defaults : ['dashboard'];
-  });
 
   const [userMenuAnchor, setUserMenuAnchor] = useState<HTMLElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const availableHubs: HubType[] = showAdminHub ? ['all', 'my_hub', 'admin'] : ['all', 'my_hub'];
+  const effectiveHub: HubType = !showAdminHub && activeHub === 'admin' ? 'all' : activeHub;
 
   // Keyboard shortcut '/' to focus search
   useEffect(() => {
@@ -94,21 +104,13 @@ function SidebarBody({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const toggleFavorite = (id: string, e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setFavorites((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
-  };
-
   // Filter items by active hub and filter query
   const filteredItems = useMemo(() => {
     let result = items;
 
     // Filter by hub
-    if (activeHub !== 'all') {
-      result = result.filter((item) => item.hubs?.includes(activeHub));
+    if (effectiveHub !== 'all') {
+      result = result.filter((item) => item.hubs?.includes(effectiveHub));
     }
 
     // Filter by search text
@@ -122,7 +124,7 @@ function SidebarBody({
     }
 
     return result;
-  }, [items, activeHub, filterText]);
+  }, [items, effectiveHub, filterText]);
 
   // Group items by category
   const groupedCategories = useMemo(() => {
@@ -242,7 +244,7 @@ function SidebarBody({
           <Box
             sx={{
               display: 'grid',
-              gridTemplateColumns: '1fr 1.2fr 1fr',
+              gridTemplateColumns: showAdminHub ? '1fr 1.2fr 1fr' : '1fr 1fr',
               p: 0.5,
               borderRadius: '10px',
               bgcolor: isDark ? 'rgba(255, 255, 255, 0.05)' : '#F1F5F9',
@@ -250,8 +252,8 @@ function SidebarBody({
               borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)',
             }}
           >
-            {(['all', 'my_hub', 'admin'] as HubType[]).map((hub) => {
-              const active = activeHub === hub;
+            {availableHubs.map((hub) => {
+              const active = effectiveHub === hub;
               const label = hub === 'all' ? 'All' : hub === 'my_hub' ? 'My Hub' : 'Admin';
               return (
                 <ButtonBase
@@ -366,7 +368,7 @@ function SidebarBody({
         }}
       >
         {/* FAVORITES SECTION */}
-        {!collapsed && favoriteItems.length > 0 && !filterText && (
+        {!collapsed && !filterText && favoritesReady && (
           <Box>
             <Box
               sx={{
@@ -405,69 +407,91 @@ function SidebarBody({
               </Typography>
             </Box>
 
-            <Box sx={{ display: 'grid', gap: 0.5 }}>
-              {favoriteItems.map((item) => {
-                const Icon = item.icon;
-                const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
-                return (
-                  <Box
-                    key={`fav-${item.id}`}
-                    component={Link}
-                    href={item.href}
-                    onClick={onNavigate}
-                    sx={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      height: 38,
-                      px: 1.25,
-                      borderRadius: '8px',
-                      textDecoration: 'none',
-                      bgcolor: active
-                        ? isDark
-                          ? 'rgba(14, 165, 233, 0.18)'
-                          : '#E0F2FE'
-                        : 'transparent',
-                      color: active
-                        ? isDark
-                          ? '#38BDF8'
-                          : '#0284C7'
-                        : 'text.primary',
-                      border: '1px solid',
-                      borderColor: active
-                        ? isDark
-                          ? 'rgba(56, 189, 248, 0.35)'
-                          : 'rgba(2, 132, 199, 0.25)'
-                        : 'transparent',
-                      '&:hover': {
+            {favoriteItems.length > 0 ? (
+              <Box sx={{ display: 'grid', gap: 0.5 }}>
+                {favoriteItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+                  return (
+                    <Box
+                      key={`fav-${item.id}`}
+                      component={Link}
+                      href={item.href}
+                      onClick={onNavigate}
+                      sx={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        height: 38,
+                        px: 1.25,
+                        borderRadius: '8px',
+                        textDecoration: 'none',
                         bgcolor: active
                           ? isDark
-                            ? 'rgba(14, 165, 233, 0.22)'
-                            : '#BAE6FD'
-                          : 'action.hover',
-                      },
-                    }}
-                  >
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
-                      <Icon sx={{ fontSize: 17, color: active ? 'inherit' : 'text.secondary' }} />
-                      <Typography sx={{ fontSize: 13, fontWeight: active ? 600 : 500, color: 'inherit' }}>
-                        {item.label}
-                      </Typography>
-                    </Box>
-                    <StarIcon
-                      onClick={(e) => toggleFavorite(item.id, e)}
-                      sx={{
-                        fontSize: 15,
-                        color: '#F59E0B',
-                        cursor: 'pointer',
-                        opacity: isEditingFavorites ? 1 : 0.85,
-                        '&:hover': { opacity: 1, transform: 'scale(1.15)' },
+                            ? 'rgba(14, 165, 233, 0.18)'
+                            : '#E0F2FE'
+                          : 'transparent',
+                        color: active
+                          ? isDark
+                            ? '#38BDF8'
+                            : '#0284C7'
+                          : 'text.primary',
+                        border: '1px solid',
+                        borderColor: active
+                          ? isDark
+                            ? 'rgba(56, 189, 248, 0.35)'
+                            : 'rgba(2, 132, 199, 0.25)'
+                          : 'transparent',
+                        '&:hover': {
+                          bgcolor: active
+                            ? isDark
+                              ? 'rgba(14, 165, 233, 0.22)'
+                              : '#BAE6FD'
+                            : 'action.hover',
+                        },
                       }}
-                    />
-                  </Box>
-                );
-              })}
-            </Box>
+                    >
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+                        <Icon sx={{ fontSize: 17, color: active ? 'inherit' : 'text.secondary' }} />
+                        <Typography sx={{ fontSize: 13, fontWeight: active ? 600 : 500, color: 'inherit' }}>
+                          {item.label}
+                        </Typography>
+                      </Box>
+                      <Box
+                        component="span"
+                        aria-label="Remove from favorites"
+                        title="Remove from favorites"
+                        onClick={(e) => onToggleFavorite(item.id, e)}
+                        sx={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          color: '#F59E0B',
+                          cursor: 'pointer',
+                          opacity: isEditingFavorites ? 1 : 0.85,
+                          transition: 'opacity 0.15s ease, transform 0.15s ease',
+                          '&:hover': { opacity: 1, transform: 'scale(1.15)' },
+                        }}
+                      >
+                        <StarIcon sx={{ fontSize: 15 }} />
+                      </Box>
+                    </Box>
+                  );
+                })}
+              </Box>
+            ) : (
+              <Typography
+                sx={{
+                  px: 1.25,
+                  py: 0.5,
+                  fontSize: 11.5,
+                  color: 'text.disabled',
+                }}
+              >
+                {isEditingFavorites
+                  ? 'Click the star on any menu item below to pin it.'
+                  : 'No favorites pinned. Click Edit to add.'}
+              </Typography>
+            )}
           </Box>
         )}
 
@@ -533,6 +557,12 @@ function SidebarBody({
                               ? 'rgba(14, 165, 233, 0.22)'
                               : '#BAE6FD'
                             : 'action.hover',
+                          '& .sidebar-fav-add-star': {
+                            opacity: isEditingFavorites ? 0.85 : 0.75,
+                          },
+                          '& .sidebar-fav-add-star:hover': {
+                            opacity: 1,
+                          },
                         },
                       }}
                     >
@@ -548,27 +578,41 @@ function SidebarBody({
                       {!collapsed && (
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                           {isFav ? (
-                            <StarIcon
-                              onClick={(e) => toggleFavorite(item.id, e)}
+                            <Box
+                              component="span"
+                              aria-label="Remove from favorites"
+                              title="Remove from favorites"
+                              onClick={(e) => onToggleFavorite(item.id, e)}
                               sx={{
-                                fontSize: 14,
+                                display: 'inline-flex',
+                                alignItems: 'center',
                                 color: '#F59E0B',
                                 cursor: 'pointer',
+                                transition: 'transform 0.15s ease',
                                 '&:hover': { transform: 'scale(1.2)' },
                               }}
-                            />
+                            >
+                              <StarIcon sx={{ fontSize: 14 }} />
+                            </Box>
                           ) : (
-                            isEditingFavorites && (
-                              <StarBorderIcon
-                                onClick={(e) => toggleFavorite(item.id, e)}
-                                sx={{
-                                  fontSize: 14,
-                                  color: 'text.disabled',
-                                  cursor: 'pointer',
-                                  '&:hover': { color: '#F59E0B', transform: 'scale(1.2)' },
-                                }}
-                              />
-                            )
+                            <Box
+                              component="span"
+                              className="sidebar-fav-add-star"
+                              aria-label="Add to favorites"
+                              title="Add to favorites"
+                              onClick={(e) => onToggleFavorite(item.id, e)}
+                              sx={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                color: 'text.disabled',
+                                cursor: 'pointer',
+                                opacity: isEditingFavorites ? 0.85 : 0,
+                                transition: 'opacity 0.15s ease, transform 0.15s ease, color 0.15s ease',
+                                '&:hover': { color: '#F59E0B', opacity: 1, transform: 'scale(1.2)' },
+                              }}
+                            >
+                              <StarBorderIcon sx={{ fontSize: 14 }} />
+                            </Box>
                           )}
                           <ChevronRightIcon
                             sx={{
@@ -714,14 +758,90 @@ function SidebarBody({
 export default function Sidebar({
   items,
   badge,
+  showAdminHub = true,
   collapsed,
   onToggleCollapse,
   mobileOpen,
   onMobileClose,
   userName,
   userEmail,
+  favoritesKey,
   onLogout,
 }: SidebarProps) {
+  const normalizedEmail = userEmail?.trim().toLowerCase();
+  const storageKey = favoritesKey
+    ? `${FAVORITES_STORAGE_PREFIX}${favoritesKey}`
+    : normalizedEmail
+      ? `${FAVORITES_STORAGE_PREFIX}${badge.toLowerCase()}:${normalizedEmail}`
+      : null;
+
+  const defaultFavoriteIds = useMemo(
+    () => items.filter((i) => i.defaultFavorite).map((i) => i.id),
+    [items]
+  );
+  const defaultFavoritesSignature = useMemo(
+    () => JSON.stringify(defaultFavoriteIds),
+    [defaultFavoriteIds]
+  );
+  const hasItems = items.length > 0;
+
+  const [favorites, setFavorites] = useState<string[] | null>(null);
+
+  useEffect(() => {
+    if (!storageKey || !hasItems) return;
+
+    const loadFavorites = () => {
+      const defaults: string[] = JSON.parse(defaultFavoritesSignature);
+      try {
+        const raw = window.localStorage.getItem(storageKey);
+        if (raw !== null) {
+          const parsed = JSON.parse(raw);
+          if (
+            Array.isArray(parsed) &&
+            parsed.every((id): id is string => typeof id === 'string')
+          ) {
+            setFavorites(parsed);
+            return;
+          }
+        }
+      } catch {
+        // Ignore storage/parse failures and fall back to defaults
+      }
+      setFavorites(defaults);
+    };
+
+    loadFavorites();
+
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === storageKey) {
+        loadFavorites();
+      }
+    };
+
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, [storageKey, defaultFavoritesSignature, hasItems]);
+
+  const handleToggleFavorite = (id: string, e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const base = favorites ?? defaultFavoriteIds;
+    const next = base.includes(id)
+      ? base.filter((item) => item !== id)
+      : [...base, id];
+
+    setFavorites(next);
+
+    if (storageKey && typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota/access errors
+      }
+    }
+  };
+
   return (
     <>
       <Box
@@ -744,10 +864,14 @@ export default function Sidebar({
         <SidebarBody
           items={items}
           badge={badge}
+          showAdminHub={showAdminHub}
           collapsed={collapsed}
           onToggle={onToggleCollapse}
           userName={userName}
           userEmail={userEmail}
+          favorites={favorites ?? []}
+          favoritesReady={favorites !== null}
+          onToggleFavorite={handleToggleFavorite}
           onLogout={onLogout}
         />
       </Box>
@@ -769,10 +893,14 @@ export default function Sidebar({
         <SidebarBody
           items={items}
           badge={badge}
+          showAdminHub={showAdminHub}
           collapsed={false}
           onNavigate={onMobileClose}
           userName={userName}
           userEmail={userEmail}
+          favorites={favorites ?? []}
+          favoritesReady={favorites !== null}
+          onToggleFavorite={handleToggleFavorite}
           onLogout={onLogout}
         />
       </Drawer>

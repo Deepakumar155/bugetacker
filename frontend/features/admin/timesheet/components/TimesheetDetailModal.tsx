@@ -21,6 +21,8 @@ import SendIcon from '@mui/icons-material/Send';
 import Modal from '@/components/ui/Modal/Modal';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
+import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
+import { PERMISSIONS } from '@/lib/permissions';
 import {
   useTimesheetDetail,
   useSubmitTimesheet,
@@ -44,6 +46,10 @@ const STATUS_COLOR_MAP: Record<string, 'default' | 'primary' | 'warning' | 'succ
 
 export default function TimesheetDetailModal({ open, onClose, timesheetId, onRefresh }: Props) {
   const toast = useToast();
+  const { user, isAdmin, canAny } = useTenantPermissions();
+  const canWriteTimesheets = canAny(PERMISSIONS.timesheetsWrite);
+  const canApproveTimesheets = canAny(PERMISSIONS.timesheetsApprove);
+  const canManageTimesheets = canAny(PERMISSIONS.timesheetsManage);
   const { data: timesheet, isLoading, refetch } = useTimesheetDetail(timesheetId);
   const submitMutation = useSubmitTimesheet();
   const approveMutation = useApproveTimesheet();
@@ -234,53 +240,59 @@ export default function TimesheetDetailModal({ open, onClose, timesheetId, onRef
                 Close
               </Button>
 
-              {(timesheet.status === 'DRAFT' || timesheet.status === 'REJECTED') && (
-                <Button
-                  variant="contained"
-                  color="primary"
-                  startIcon={<SendIcon />}
-                  onClick={handleSubmit}
-                  disabled={submitMutation.isPending}
-                >
-                  {submitMutation.isPending ? 'Submitting...' : 'Submit for Approval'}
-                </Button>
-              )}
-
-              {timesheet.status === 'SUBMITTED' && (
-                <>
-                  <Button
-                    variant="outlined"
-                    color="error"
-                    startIcon={<HighlightOffIcon />}
-                    onClick={() => setRejectOpen(true)}
-                  >
-                    Reject
-                  </Button>
+              {(timesheet.status === 'DRAFT' || timesheet.status === 'REJECTED') &&
+                canWriteTimesheets &&
+                (isAdmin || canManageTimesheets || timesheet.user_id === user?.id) && (
                   <Button
                     variant="contained"
-                    color="success"
-                    startIcon={<CheckCircleIcon />}
-                    onClick={handleApprove}
-                    disabled={approveMutation.isPending}
+                    color="primary"
+                    startIcon={<SendIcon />}
+                    onClick={handleSubmit}
+                    disabled={submitMutation.isPending}
                   >
-                    {approveMutation.isPending ? 'Approving...' : 'Approve Timesheet'}
+                    {submitMutation.isPending ? 'Submitting...' : 'Submit for Approval'}
                   </Button>
-                </>
-              )}
+                )}
+
+              {timesheet.status === 'SUBMITTED' &&
+                canApproveTimesheets &&
+                (isAdmin || timesheet.user_id !== user?.id) && (
+                  <>
+                    <Button
+                      variant="outlined"
+                      color="error"
+                      startIcon={<HighlightOffIcon />}
+                      onClick={() => setRejectOpen(true)}
+                    >
+                      Reject
+                    </Button>
+                    <Button
+                      variant="contained"
+                      color="success"
+                      startIcon={<CheckCircleIcon />}
+                      onClick={handleApprove}
+                      disabled={approveMutation.isPending}
+                    >
+                      {approveMutation.isPending ? 'Approving...' : 'Approve Timesheet'}
+                    </Button>
+                  </>
+                )}
             </Box>
           </Box>
         )}
       </Modal>
 
-      <RejectTimesheetModal
-        open={rejectOpen}
-        onClose={() => setRejectOpen(false)}
-        timesheetId={timesheetId}
-        onSuccess={() => {
-          refetch();
-          onRefresh?.();
-        }}
-      />
+      {canApproveTimesheets && (
+        <RejectTimesheetModal
+          open={rejectOpen}
+          onClose={() => setRejectOpen(false)}
+          timesheetId={timesheetId}
+          onSuccess={() => {
+            refetch();
+            onRefresh?.();
+          }}
+        />
+      )}
     </>
   );
 }

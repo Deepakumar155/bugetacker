@@ -33,16 +33,30 @@ import PageContainer from '@/components/layout/PageContainer/PageContainer';
 import PageHeader from '@/components/layout/PageHeader/PageHeader';
 import { useAnalyticsOverview } from '../hooks/useAnalytics';
 import { useProjects } from '@/features/admin/projects/hooks/useProjects';
+import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
+import { PERMISSIONS } from '@/lib/permissions';
 
 function getInitials(name: string) {
   return name.split(' ').map((w) => w[0]).join('').toUpperCase().slice(0, 2);
 }
 
 export default function AnalyticsView() {
+  const { canAny } = useTenantPermissions();
+  const canReadProjects = canAny([
+    ...PERMISSIONS.analyticsView,
+    ...PERMISSIONS.projectsView,
+    ...PERMISSIONS.issuesView,
+    ...PERMISSIONS.testCasesView,
+    ...PERMISSIONS.testRunsView,
+  ]);
+
   const [days, setDays] = useState<number>(30);
   const [selectedProject, setSelectedProject] = useState<string>('all');
 
-  const { data: projectsData } = useProjects({ page: 1, limit: 100, search: '', status: 'all' });
+  const { data: projectsData } = useProjects(
+    { page: 1, limit: 100, search: '', status: 'all' },
+    { enabled: canReadProjects },
+  );
   const allProjects = projectsData?.items ?? [];
 
   const filterParams = useMemo(() => ({

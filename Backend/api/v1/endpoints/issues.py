@@ -78,7 +78,20 @@ def list_issues(
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(
+        require_any_permission(
+            "admin",
+            "issue:read",
+            "issue:create",
+            "issue:update",
+            "issue:delete",
+            "issue:transition",
+            "issue:comment",
+            "issue:manage",
+            "timesheet:write",
+            "timesheet:manage",
+        )
+    ),
     db: Session = Depends(get_db),
 ):
     items, total = IssueService.list_issues(
@@ -113,7 +126,18 @@ def list_issues(
 def get_issue(
     issue_id: UUID,
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(
+        require_any_permission(
+            "admin",
+            "issue:read",
+            "issue:create",
+            "issue:update",
+            "issue:delete",
+            "issue:transition",
+            "issue:comment",
+            "issue:manage",
+        )
+    ),
     db: Session = Depends(get_db),
 ):
     issue = IssueService.get_issue_by_id(db=db, issue_id=issue_id, tenant_id=tenant_id)
@@ -150,7 +174,7 @@ def transition_issue(
     issue_id: UUID,
     data: IssueTransitionRequest,
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission("admin", "issue:transition", "issue:manage")),
     db: Session = Depends(get_db),
 ):
     return IssueService.transition_issue(
@@ -196,7 +220,7 @@ def create_comment(
     issue_id: UUID,
     data: IssueCommentCreate,
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission("admin", "issue:comment", "comment:create", "issue:manage")),
     db: Session = Depends(get_db),
 ):
     return IssueCommentService.create_comment(
@@ -219,7 +243,18 @@ def list_comments(
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(
+        require_any_permission(
+            "admin",
+            "issue:read",
+            "issue:create",
+            "issue:update",
+            "issue:delete",
+            "issue:transition",
+            "issue:comment",
+            "issue:manage",
+        )
+    ),
     db: Session = Depends(get_db),
 ):
     return IssueCommentService.list_comments(
@@ -241,7 +276,7 @@ def update_comment(
     comment_id: UUID,
     data: IssueCommentUpdate,
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission("admin", "issue:comment", "comment:create", "issue:manage")),
     db: Session = Depends(get_db),
 ):
     return IssueCommentService.update_comment(
@@ -261,7 +296,7 @@ def update_comment(
 def delete_comment(
     comment_id: UUID,
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission("admin", "issue:comment", "comment:create", "issue:manage")),
     db: Session = Depends(get_db),
 ):
     IssueCommentService.delete_comment(
@@ -285,7 +320,18 @@ def delete_comment(
 def list_history(
     issue_id: UUID,
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(
+        require_any_permission(
+            "admin",
+            "issue:read",
+            "issue:create",
+            "issue:update",
+            "issue:delete",
+            "issue:transition",
+            "issue:comment",
+            "issue:manage",
+        )
+    ),
     db: Session = Depends(get_db),
 ):
     return IssueHistoryService.list_history(
@@ -303,7 +349,22 @@ def list_history(
 def list_issue_time_logs(
     issue_id: UUID,
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(
+        require_any_permission(
+            "admin",
+            "issue:read",
+            "issue:create",
+            "issue:update",
+            "issue:delete",
+            "issue:transition",
+            "issue:comment",
+            "issue:manage",
+            "timesheet:read",
+            "timesheet:write",
+            "timesheet:approve",
+            "timesheet:manage",
+        )
+    ),
     db: Session = Depends(get_db),
 ):
     return TimeLogService.list_time_logs(

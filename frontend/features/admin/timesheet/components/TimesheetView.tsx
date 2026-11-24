@@ -55,6 +55,8 @@ import {
 } from '../hooks/useTimeLogs';
 import { useUsers } from '@/features/admin/users/hooks/useUsers';
 import { useProjects } from '@/features/admin/projects/hooks/useProjects';
+import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
+import { PERMISSIONS } from '@/lib/permissions';
 import LogTimeModal from './LogTimeModal';
 import GenerateTimesheetModal from './GenerateTimesheetModal';
 import TimesheetDetailModal from './TimesheetDetailModal';
@@ -84,6 +86,25 @@ const STATUS_COLOR_MAP: Record<TimesheetStatus, 'default' | 'primary' | 'warning
 
 export default function TimesheetView() {
   const toast = useToast();
+  const { user, isAdmin, canAny } = useTenantPermissions();
+  const canWriteTimesheets = canAny(PERMISSIONS.timesheetsWrite);
+  const canApproveTimesheets = canAny(PERMISSIONS.timesheetsApprove);
+  const canManageTimesheets = canAny(PERMISSIONS.timesheetsManage);
+  const canViewUsers =
+    isAdmin ||
+    canAny([
+      ...PERMISSIONS.usersView,
+      ...PERMISSIONS.timesheetsApprove,
+      ...PERMISSIONS.timesheetsManage,
+    ]);
+  const canReadProjects = canAny([
+    ...PERMISSIONS.projectsView,
+    ...PERMISSIONS.issuesView,
+    ...PERMISSIONS.testCasesView,
+    ...PERMISSIONS.testRunsView,
+    ...PERMISSIONS.timesheetsView,
+  ]);
+
   const [currentTab, setCurrentTab] = useState<number>(0);
 
   // Modals state
@@ -127,10 +148,16 @@ export default function TimesheetView() {
   }, [dateRangePreset]);
 
   // Master users and projects
-  const { data: usersData } = useUsers({ page: 1, limit: 100, search: '', role: 'all', status: 'all' });
+  const { data: usersData } = useUsers(
+    { page: 1, limit: 100, search: '', role: 'all', status: 'all' },
+    { enabled: canViewUsers },
+  );
   const allUsers = usersData?.items ?? [];
 
-  const { data: projectsData } = useProjects({ page: 1, limit: 100, search: '', status: 'all' });
+  const { data: projectsData } = useProjects(
+    { page: 1, limit: 100, search: '', status: 'all' },
+    { enabled: canReadProjects },
+  );
   const allProjects = projectsData?.items ?? [];
 
   // Time Logs query
@@ -162,7 +189,7 @@ export default function TimesheetView() {
     data: pendingApprovals = [],
     isLoading: loadingApprovals,
     refetch: refetchApprovals,
-  } = usePendingTimesheetApprovals();
+  } = usePendingTimesheetApprovals({ enabled: canApproveTimesheets });
 
   // Mutations
   const submitMutation = useSubmitTimesheet();
@@ -217,28 +244,30 @@ export default function TimesheetView() {
         title="Timesheets & Work Logs"
         subtitle="Log atomic work hours on bugs & tasks, generate periodic timesheets, and run approval workflows"
         action={
-          <Box sx={{ display: 'flex', gap: 1.5 }}>
-            {currentTab === 0 && (
-              <Button
-                variant="contained"
-                startIcon={<AddIcon />}
-                onClick={() => setLogOpen(true)}
-                sx={{ py: 1, px: 2.5, fontSize: 14 }}
-              >
-                Log Time
-              </Button>
-            )}
-            {currentTab === 1 && (
-              <Button
-                variant="contained"
-                startIcon={<DateRangeIcon />}
-                onClick={() => setGenerateOpen(true)}
-                sx={{ py: 1, px: 2.5, fontSize: 14 }}
-              >
-                Generate Timesheet
-              </Button>
-            )}
-          </Box>
+          canWriteTimesheets ? (
+            <Box sx={{ display: 'flex', gap: 1.5 }}>
+              {currentTab === 0 && (
+                <Button
+                  variant="contained"
+                  startIcon={<AddIcon />}
+                  onClick={() => setLogOpen(true)}
+                  sx={{ py: 1, px: 2.5, fontSize: 14 }}
+                >
+                  Log Time
+                </Button>
+              )}
+              {currentTab === 1 && (
+                <Button
+                  variant="contained"
+                  startIcon={<DateRangeIcon />}
+                  onClick={() => setGenerateOpen(true)}
+                  sx={{ py: 1, px: 2.5, fontSize: 14 }}
+                >
+                  Generate Timesheet
+                </Button>
+              )}
+            </Box>
+          ) : undefined
         }
       />
 
@@ -261,20 +290,22 @@ export default function TimesheetView() {
             label="Periodic Timesheets"
             sx={{ fontWeight: 600, textTransform: 'none', fontSize: 15 }}
           />
-          <Tab
-            icon={
-              <Badge
-                badgeContent={pendingApprovals.length}
-                color="error"
-                sx={{ '& .MuiBadge-badge': { fontSize: 11, height: 18, minWidth: 18 } }}
-              >
-                <AssignmentTurnedInOutlinedIcon />
-              </Badge>
-            }
-            iconPosition="start"
-            label="Approvals"
-            sx={{ fontWeight: 600, textTransform: 'none', fontSize: 15 }}
-          />
+          {canApproveTimesheets && (
+            <Tab
+              icon={
+                <Badge
+                  badgeContent={pendingApprovals.length}
+                  color="error"
+                  sx={{ '& .MuiBadge-badge': { fontSize: 11, height: 18, minWidth: 18 } }}
+                >
+                  <AssignmentTurnedInOutlinedIcon />
+                </Badge>
+              }
+              iconPosition="start"
+              label="Approvals"
+              sx={{ fontWeight: 600, textTransform: 'none', fontSize: 15 }}
+            />
+          )}
         </Tabs>
       </Box>
 
@@ -379,37 +410,41 @@ export default function TimesheetView() {
                   </Select>
                 </FormControl>
 
-                <FormControl size="small" sx={{ minWidth: 170 }}>
-                  <InputLabel>Team Member</InputLabel>
-                  <Select
-                    value={selectedUser}
-                    label="Team Member"
-                    onChange={(e) => setSelectedUser(e.target.value)}
-                  >
-                    <MenuItem value="all">All Members</MenuItem>
-                    {allUsers.map((u) => (
-                      <MenuItem key={u.id} value={u.id}>
-                        {u.name}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
+                {canApproveTimesheets && canViewUsers && (
+                  <FormControl size="small" sx={{ minWidth: 170 }}>
+                    <InputLabel>Team Member</InputLabel>
+                    <Select
+                      value={selectedUser}
+                      label="Team Member"
+                      onChange={(e) => setSelectedUser(e.target.value)}
+                    >
+                      <MenuItem value="all">All Members</MenuItem>
+                      {allUsers.map((u) => (
+                        <MenuItem key={u.id} value={u.id}>
+                          {u.name}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+                )}
 
-                <FormControl size="small" sx={{ minWidth: 170 }}>
-                  <InputLabel>Project</InputLabel>
-                  <Select
-                    value={selectedProject}
-                    label="Project"
-                    onChange={(e) => setSelectedProject(e.target.value)}
-                  >
-                    <MenuItem value="all">All Projects</MenuItem>
-                    {allProjects.map((p) => (
-                      <MenuItem key={p.id} value={p.id}>
-                        {p.name}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
+                {canReadProjects && (
+                  <FormControl size="small" sx={{ minWidth: 170 }}>
+                    <InputLabel>Project</InputLabel>
+                    <Select
+                      value={selectedProject}
+                      label="Project"
+                      onChange={(e) => setSelectedProject(e.target.value)}
+                    >
+                      <MenuItem value="all">All Projects</MenuItem>
+                      {allProjects.map((p) => (
+                        <MenuItem key={p.id} value={p.id}>
+                          {p.name}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+                )}
               </Box>
 
               <ToggleButtonGroup
@@ -554,15 +589,17 @@ export default function TimesheetView() {
                               {log.description || '—'}
                             </TableCell>
                             <TableCell align="right">
-                              <IconButton
-                                size="small"
-                                color="error"
-                                onClick={() => handleDeleteLog(log)}
-                                disabled={isApproved}
-                                title={isApproved ? 'Cannot delete: timesheet is approved' : 'Delete log'}
-                              >
-                                <DeleteOutlinedIcon fontSize="small" />
-                              </IconButton>
+                              {canWriteTimesheets && (isAdmin || canManageTimesheets || log.user_id === user?.id) ? (
+                                <IconButton
+                                  size="small"
+                                  color="error"
+                                  onClick={() => handleDeleteLog(log)}
+                                  disabled={isApproved}
+                                  title={isApproved ? 'Cannot delete: timesheet is approved' : 'Delete log'}
+                                >
+                                  <DeleteOutlinedIcon fontSize="small" />
+                                </IconButton>
+                              ) : null}
                             </TableCell>
                           </TableRow>
                         );
@@ -655,21 +692,23 @@ export default function TimesheetView() {
                 </Select>
               </FormControl>
 
-              <FormControl size="small" sx={{ minWidth: 180 }}>
-                <InputLabel>Team Member</InputLabel>
-                <Select
-                  value={timesheetUserFilter}
-                  label="Team Member"
-                  onChange={(e) => setTimesheetUserFilter(e.target.value)}
-                >
-                  <MenuItem value="all">All Members</MenuItem>
-                  {allUsers.map((u) => (
-                    <MenuItem key={u.id} value={u.id}>
-                      {u.name}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
+              {canApproveTimesheets && canViewUsers && (
+                <FormControl size="small" sx={{ minWidth: 180 }}>
+                  <InputLabel>Team Member</InputLabel>
+                  <Select
+                    value={timesheetUserFilter}
+                    label="Team Member"
+                    onChange={(e) => setTimesheetUserFilter(e.target.value)}
+                  >
+                    <MenuItem value="all">All Members</MenuItem>
+                    {allUsers.map((u) => (
+                      <MenuItem key={u.id} value={u.id}>
+                        {u.name}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              )}
             </Box>
           </Card>
 
@@ -712,15 +751,17 @@ export default function TimesheetView() {
                         <Typography sx={{ color: 'text.secondary', fontSize: 14 }}>
                           No periodic timesheets found.
                         </Typography>
-                        <Button
-                          variant="outlined"
-                          size="small"
-                          startIcon={<AddIcon />}
-                          onClick={() => setGenerateOpen(true)}
-                          sx={{ mt: 2 }}
-                        >
-                          Generate Your First Timesheet
-                        </Button>
+                        {canWriteTimesheets && (
+                          <Button
+                            variant="outlined"
+                            size="small"
+                            startIcon={<AddIcon />}
+                            onClick={() => setGenerateOpen(true)}
+                            sx={{ mt: 2 }}
+                          >
+                            Generate Your First Timesheet
+                          </Button>
+                        )}
                       </TableCell>
                     </TableRow>
                   ) : (
@@ -769,18 +810,20 @@ export default function TimesheetView() {
                         </TableCell>
                         <TableCell align="right">
                           <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end', alignItems: 'center' }}>
-                            {(ts.status === 'DRAFT' || ts.status === 'REJECTED') && (
-                              <Button
-                                size="small"
-                                variant="contained"
-                                color="primary"
-                                startIcon={<SendIcon sx={{ fontSize: 14 }} />}
-                                onClick={() => handleQuickSubmit(ts)}
-                                sx={{ fontSize: 12, py: 0.5, px: 1.5 }}
-                              >
-                                Submit
-                              </Button>
-                            )}
+                            {(ts.status === 'DRAFT' || ts.status === 'REJECTED') &&
+                              canWriteTimesheets &&
+                              (isAdmin || canManageTimesheets || ts.user_id === user?.id) && (
+                                <Button
+                                  size="small"
+                                  variant="contained"
+                                  color="primary"
+                                  startIcon={<SendIcon sx={{ fontSize: 14 }} />}
+                                  onClick={() => handleQuickSubmit(ts)}
+                                  sx={{ fontSize: 12, py: 0.5, px: 1.5 }}
+                                >
+                                  Submit
+                                </Button>
+                              )}
                             <Button
                               size="small"
                               variant="outlined"
@@ -803,7 +846,7 @@ export default function TimesheetView() {
       )}
 
       {/* TAB 2: APPROVALS */}
-      {currentTab === 2 && (
+      {canApproveTimesheets && currentTab === 2 && (
         <Box sx={{ display: 'grid', gap: 3 }}>
           <Alert severity="info" sx={{ mb: 1 }}>
             The following timesheets have been submitted and are routed to you or your role for formal approval.
@@ -929,21 +972,25 @@ export default function TimesheetView() {
       )}
 
       {/* Modals */}
-      <LogTimeModal
-        open={logOpen}
-        onClose={() => {
-          setLogOpen(false);
-          refetchLogs();
-        }}
-      />
+      {canWriteTimesheets && (
+        <LogTimeModal
+          open={logOpen}
+          onClose={() => {
+            setLogOpen(false);
+            refetchLogs();
+          }}
+        />
+      )}
 
-      <GenerateTimesheetModal
-        open={generateOpen}
-        onClose={() => {
-          setGenerateOpen(false);
-          refetchTimesheets();
-        }}
-      />
+      {canWriteTimesheets && (
+        <GenerateTimesheetModal
+          open={generateOpen}
+          onClose={() => {
+            setGenerateOpen(false);
+            refetchTimesheets();
+          }}
+        />
+      )}
 
       <TimesheetDetailModal
         open={Boolean(detailTimesheetId)}
@@ -951,20 +998,22 @@ export default function TimesheetView() {
         timesheetId={detailTimesheetId}
         onRefresh={() => {
           refetchTimesheets();
-          refetchApprovals();
+          if (canApproveTimesheets) refetchApprovals();
           refetchLogs();
         }}
       />
 
-      <RejectTimesheetModal
-        open={Boolean(rejectTimesheetId)}
-        onClose={() => setRejectTimesheetId(null)}
-        timesheetId={rejectTimesheetId}
-        onSuccess={() => {
-          refetchTimesheets();
-          refetchApprovals();
-        }}
-      />
+      {canApproveTimesheets && (
+        <RejectTimesheetModal
+          open={Boolean(rejectTimesheetId)}
+          onClose={() => setRejectTimesheetId(null)}
+          timesheetId={rejectTimesheetId}
+          onSuccess={() => {
+            refetchTimesheets();
+            refetchApprovals();
+          }}
+        />
+      )}
     </PageContainer>
   );
 }

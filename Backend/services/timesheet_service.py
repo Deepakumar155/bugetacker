@@ -10,6 +10,7 @@ from models.time_log import TimeLog, Timesheet
 from models.user import User
 from models.role import Role
 from models.approval_config import ApprovalConfig
+from core.dependencies import has_permission
 from schemas.time_log import (
     TimesheetGenerateRequest,
     TimesheetSubmitRequest,
@@ -23,16 +24,7 @@ class TimesheetService:
 
     @staticmethod
     def _is_tenant_admin(user: User) -> bool:
-        if user.is_platform_admin:
-            return True
-        if user.role and user.role.is_active:
-            role_name = (user.role.role_name or "").strip().lower()
-            if role_name in ("admin", "tenant_admin"):
-                return True
-            perms = user.role.permissions or {}
-            if perms.get("admin") is True or perms.get("*") is True:
-                return True
-        return False
+        return has_permission(user, "admin")
 
     @staticmethod
     def _to_response_dict(ts: Timesheet, db: Session, include_logs: bool = False) -> dict:
@@ -92,8 +84,8 @@ class TimesheetService:
     ) -> dict:
         target_user_id = data.user_id or current_user.id
 
-        # Only admins can generate timesheets on behalf of another user
-        if target_user_id != current_user.id and not TimesheetService._is_tenant_admin(current_user):
+        # Only admins or timesheet managers can generate timesheets on behalf of another user
+        if target_user_id != current_user.id and not has_permission(current_user, "timesheet:manage"):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Not authorized to generate timesheets for other team members"
@@ -179,8 +171,8 @@ class TimesheetService:
             raise HTTPException(status_code=404, detail="Timesheet not found")
 
         is_owner = ts.user_id == current_user.id
-        is_admin = TimesheetService._is_tenant_admin(current_user)
-        if not (is_owner or is_admin):
+        can_manage = has_permission(current_user, "timesheet:manage")
+        if not (is_owner or can_manage):
             raise HTTPException(status_code=403, detail="Not authorized to submit this timesheet")
 
         if ts.status == "APPROVED":
@@ -213,8 +205,8 @@ class TimesheetService:
 
     @staticmethod
     def _can_approve_timesheet(ts: Timesheet, current_user: User, db: Session) -> bool:
-        # Tenant Admin can always approve
-        if TimesheetService._is_tenant_admin(current_user):
+        # Tenant Admin or explicit timesheet approval/management permissions can approve
+        if has_permission(current_user, "timesheet:manage") or has_permission(current_user, "timesheet:approve"):
             return True
 
         # Check if direct designated approver
@@ -301,6 +293,12 @@ class TimesheetService:
                 detail=f"Cannot reject timesheet in '{ts.status}' status (must be SUBMITTED)"
             )
 
+        if ts.user_id == current_user.id and not TimesheetService._is_tenant_admin(current_user):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Self-rejection is not allowed. Timesheet must be reviewed by another designated approver."
+            )
+
         if not TimesheetService._can_approve_timesheet(ts, current_user, db):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -313,6 +311,35 @@ class TimesheetService:
         db.commit()
         db.refresh(ts)
         return TimesheetService._to_response_dict(ts, db, include_logs=True)
+
+    @staticmethod
+    def _is_timesheet_approver(current_user: User, tenant_id: uuid.UUID, db: Session) -> bool:
+        if has_permission(current_user, "timesheet:manage") or has_permission(current_user, "timesheet:approve"):
+            return True
+
+        is_designated = (
+            db.query(Timesheet.id)
+            .filter(
+                Timesheet.tenant_id == tenant_id,
+                Timesheet.approver_user_id == current_user.id,
+            )
+            .first()
+            is not None
+        )
+        if is_designated:
+            return True
+
+        approval_config = db.query(ApprovalConfig).filter(
+            ApprovalConfig.tenant_id == tenant_id,
+            ApprovalConfig.entity_type == "TIMESHEET",
+            ApprovalConfig.is_active == True,
+        ).first()
+        if approval_config and approval_config.approver_role_ids and current_user.role_id:
+            user_role_str = str(current_user.role_id)
+            if any(str(rid) == user_role_str for rid in approval_config.approver_role_ids):
+                return True
+
+        return False
 
     @staticmethod
     def list_timesheets(
@@ -328,9 +355,13 @@ class TimesheetService:
     ) -> List[dict]:
         q = db.query(Timesheet).filter(Timesheet.tenant_id == tenant_id)
 
-        # Standard users see only their own timesheets unless admin or approver
-        is_admin = TimesheetService._is_tenant_admin(current_user)
-        if not is_admin and not user_id:
+        is_privileged = TimesheetService._is_timesheet_approver(current_user, tenant_id, db)
+        if user_id and user_id != current_user.id and not is_privileged:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to view other team members' timesheets",
+            )
+        if not is_privileged:
             q = q.filter(Timesheet.user_id == current_user.id)
         elif user_id:
             q = q.filter(Timesheet.user_id == user_id)
@@ -350,6 +381,7 @@ class TimesheetService:
     def get_timesheet_detail(
         timesheet_id: uuid.UUID,
         tenant_id: uuid.UUID,
+        current_user: User,
         db: Session
     ) -> dict:
         ts = db.query(Timesheet).filter(
@@ -359,6 +391,12 @@ class TimesheetService:
 
         if not ts:
             raise HTTPException(status_code=404, detail="Timesheet not found")
+
+        if ts.user_id != current_user.id and not TimesheetService._can_approve_timesheet(ts, current_user, db):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to view this timesheet",
+            )
 
         return TimesheetService._to_response_dict(ts, db, include_logs=True)
 
@@ -376,8 +414,8 @@ class TimesheetService:
             Timesheet.status == "SUBMITTED"
         )
 
-        # If admin, can see all submitted timesheets
-        if TimesheetService._is_tenant_admin(current_user):
+        # Admins and full timesheet managers can see all submitted timesheets
+        if TimesheetService._is_tenant_admin(current_user) or has_permission(current_user, "timesheet:manage"):
             timesheets = q.order_by(Timesheet.submitted_at.desc()).all()
             return [TimesheetService._to_response_dict(ts, db, include_logs=True) for ts in timesheets]
 

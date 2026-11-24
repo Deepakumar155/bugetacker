@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from models.user import User
 from models.issue import Issue, IssueComment, IssueHistory, IssueAssignee, IssueTeam
-from models.project import Project
+from models.project import Project, ProjectModule
 from models.tenant import Tenant
 from models.workflow import WorkflowTransition, WorkflowApproval
 from schemas.issue import (
@@ -102,6 +102,28 @@ class IssueService:
                 project_id=data.project_id,
                 values=data.custom_field_values,
             )
+
+        # 5.5 Validate Module / Sprint / Milestone consistency
+        if data.project_module_id:
+            mod = db.query(ProjectModule).filter(
+                ProjectModule.id == data.project_module_id,
+                ProjectModule.project_id == data.project_id,
+            ).first()
+            if not mod:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Selected module does not belong to this project",
+                )
+            if mod.sprint_id and data.sprint_id and mod.sprint_id != data.sprint_id:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Selected module does not belong to the selected sprint",
+                )
+            if mod.milestone_id and data.milestone_id and mod.milestone_id != data.milestone_id:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Selected module does not belong to the selected milestone",
+                )
 
         # 6. Workflow & State Resolution
         if data.workflow_id:

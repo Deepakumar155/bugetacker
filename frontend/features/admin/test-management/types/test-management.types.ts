@@ -11,8 +11,18 @@ export interface TestSuite {
 
 export interface TestCase {
   id: string;
+  project_id?: string;
+  project_name?: string | null;
+  project_key?: string | null;
   suite_id?: string;
   test_suite_id?: string;
+  suite_name?: string | null;
+  sprint_id?: string | null;
+  sprint_name?: string | null;
+  milestone_id?: string | null;
+  milestone_name?: string | null;
+  project_module_id?: string | null;
+  module_name?: string | null;
   case_key?: string;
   case_number?: number;
   title: string;
@@ -21,8 +31,10 @@ export interface TestCase {
   expected_results?: string;
   priority?: string;
   priority_id?: string;
+  priority_name?: string | null;
   test_type?: string;
   execution_type_id?: string;
+  execution_type_name?: string | null;
   status?: string;
   is_active?: boolean;
   estimated_duration_sec?: number;

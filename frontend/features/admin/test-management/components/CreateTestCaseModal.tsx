@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import TextField from '@mui/material/TextField';
@@ -12,17 +12,17 @@ import Typography from '@mui/material/Typography';
 import Button from '@mui/material/Button';
 import IconButton from '@mui/material/IconButton';
 import Chip from '@mui/material/Chip';
-import Divider from '@mui/material/Divider';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import Modal from '@/components/ui/Modal/Modal';
 import ModalActions from '@/components/ui/Modal/ModalActions';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
+import { useProjects } from '@/features/admin/projects/hooks/useProjects';
 import { useCreateTestCase } from '../hooks/useTestMutations';
 import { useTestSuites } from '../hooks/useTestSuites';
+import { useProjectHierarchy, isWaterfallMethodology } from '../hooks/useProjectHierarchy';
 import type { TestSuite } from '../types/test-management.types';
-import { addTestStep } from '@/api/test-management.api';
 
 const PRIORITIES = ['critical', 'high', 'medium', 'low'];
 const TYPES = ['MANUAL', 'AUTOMATED'];
@@ -36,25 +36,96 @@ interface StepInput {
 interface Props {
   suiteId?: string | null;
   projectId?: string;
+  defaultProjectId?: string;
+  defaultSprintId?: string;
+  defaultMilestoneId?: string;
+  defaultModuleId?: string;
   open: boolean;
   onClose: () => void;
 }
 
-export default function CreateTestCaseModal({ suiteId, projectId, open, onClose }: Props) {
+export default function CreateTestCaseModal({
+  suiteId,
+  projectId,
+  defaultProjectId,
+  defaultSprintId,
+  defaultMilestoneId,
+  defaultModuleId,
+  open,
+  onClose,
+}: Props) {
   const toast = useToast();
   const mutation = useCreateTestCase();
-  const { data: suitesData } = useTestSuites(projectId ? { project_id: projectId } : undefined);
-  const suites = ((suitesData as any)?.items ?? []) as TestSuite[];
 
-  const [targetSuiteId, setTargetSuiteId] = useState<string>(suiteId || '');
+  const { data: projectsData } = useProjects(
+    { page: 1, limit: 100, search: '', status: 'all' },
+    { enabled: open },
+  );
+  const projects = projectsData?.items ?? [];
+
+  const [targetProjectId, setTargetProjectId] = useState<string>('');
+  const [targetSprintId, setTargetSprintId] = useState<string>('');
+  const [targetMilestoneId, setTargetMilestoneId] = useState<string>('');
+  const [targetModuleId, setTargetModuleId] = useState<string>('');
+  const [targetSuiteId, setTargetSuiteId] = useState<string>('');
+
+  const { data: suitesData } = useTestSuites(
+    targetProjectId ? { project_id: targetProjectId } : undefined,
+    { enabled: open && Boolean(targetProjectId) },
+  );
+  const suites = ((suitesData as Record<string, unknown>)?.items ?? []) as TestSuite[];
+
+  const hierarchy = useProjectHierarchy(targetProjectId || undefined, {
+    enabled: open && Boolean(targetProjectId),
+  });
+
+  const selectedProject = projects.find((p) => p.id === targetProjectId);
+  const isWaterfall = isWaterfallMethodology(selectedProject?.methodology_name);
+
+  const scopedModules = useMemo(() => {
+    if (isWaterfall) {
+      return targetMilestoneId
+        ? hierarchy.modules.filter((m) => m.milestone_id === targetMilestoneId)
+        : [];
+    }
+    return targetSprintId
+      ? hierarchy.modules.filter((m) => m.sprint_id === targetSprintId)
+      : [];
+  }, [isWaterfall, targetMilestoneId, targetSprintId, hierarchy.modules]);
 
   useEffect(() => {
-    if (suiteId) {
-      setTargetSuiteId(suiteId);
-    } else if (suites.length > 0 && !targetSuiteId) {
-      setTargetSuiteId(suites[0].id);
+    if (!open) return;
+    const initialProj = defaultProjectId || projectId || projects[0]?.id || '';
+    setTargetProjectId(initialProj);
+    setTargetSprintId(defaultSprintId || '');
+    setTargetMilestoneId(defaultMilestoneId || '');
+    setTargetModuleId(defaultModuleId || '');
+    setTargetSuiteId(suiteId || '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    open,
+    defaultProjectId,
+    projectId,
+    defaultSprintId,
+    defaultMilestoneId,
+    defaultModuleId,
+    suiteId,
+  ]);
+
+  useEffect(() => {
+    if (open && !targetProjectId && projects[0]?.id) {
+      setTargetProjectId(projects[0].id);
     }
-  }, [suiteId, suites, targetSuiteId]);
+  }, [open, targetProjectId, projects]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (suites.length > 0 && !suites.some((s) => s.id === targetSuiteId)) {
+      setTargetSuiteId(suites[0].id);
+    } else if (suites.length === 0 && targetSuiteId) {
+      setTargetSuiteId('');
+    }
+  }, [open, suites, targetSuiteId]);
 
   const [form, setForm] = useState({
     title: '',
@@ -71,6 +142,14 @@ export default function CreateTestCaseModal({ suiteId, projectId, open, onClose 
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const handleProjectChange = (nextProjectId: string) => {
+    setTargetProjectId(nextProjectId);
+    setTargetSprintId('');
+    setTargetMilestoneId('');
+    setTargetModuleId('');
+    setTargetSuiteId('');
+  };
+
   const handleAddStep = () => {
     setSteps((prev) => [...prev, { action: '', expected_result: '', test_data: '' }]);
   };
@@ -85,7 +164,7 @@ export default function CreateTestCaseModal({ suiteId, projectId, open, onClose 
 
   const handleStepChange = (index: number, field: keyof StepInput, value: string) => {
     setSteps((prev) =>
-      prev.map((s, i) => (i === index ? { ...s, [field]: value } : s))
+      prev.map((s, i) => (i === index ? { ...s, [field]: value } : s)),
     );
   };
 
@@ -98,6 +177,11 @@ export default function CreateTestCaseModal({ suiteId, projectId, open, onClose 
       test_type: 'MANUAL',
     });
     setSteps([{ action: '', expected_result: '', test_data: '' }]);
+    setTargetProjectId('');
+    setTargetSprintId('');
+    setTargetMilestoneId('');
+    setTargetModuleId('');
+    setTargetSuiteId('');
     setError('');
     mutation.reset();
     onClose();
@@ -105,6 +189,22 @@ export default function CreateTestCaseModal({ suiteId, projectId, open, onClose 
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!targetProjectId) {
+      setError('Project is required');
+      return;
+    }
+    if (isWaterfall && !targetMilestoneId) {
+      setError('Milestone is required');
+      return;
+    }
+    if (!isWaterfall && !targetSprintId) {
+      setError('Sprint is required');
+      return;
+    }
+    if (!targetModuleId) {
+      setError('Module is required');
+      return;
+    }
     if (!form.title.trim()) {
       setError('Title is required');
       return;
@@ -119,16 +219,22 @@ export default function CreateTestCaseModal({ suiteId, projectId, open, onClose 
         test_data: s.test_data.trim() || undefined,
       }));
 
+    const finalSuiteId = suites.some((s) => s.id === targetSuiteId)
+      ? targetSuiteId
+      : suites[0]?.id || undefined;
+
     setError('');
     setSubmitting(true);
 
     try {
-      const finalSuiteId = targetSuiteId || suiteId || (suites.length > 0 ? suites[0].id : undefined);
       await mutation.mutateAsync({
         title: form.title.trim(),
+        project_id: targetProjectId,
+        sprint_id: isWaterfall ? undefined : targetSprintId,
+        milestone_id: isWaterfall ? targetMilestoneId : undefined,
+        project_module_id: targetModuleId,
         suite_id: finalSuiteId,
         test_suite_id: finalSuiteId,
-        project_id: projectId || undefined,
         description: form.description || undefined,
         expected_results: form.expected_results || undefined,
         priority: form.priority,
@@ -145,11 +251,97 @@ export default function CreateTestCaseModal({ suiteId, projectId, open, onClose 
     }
   };
 
+  const containers = isWaterfall ? hierarchy.milestones : hierarchy.sprints;
+  const activeContainerId = isWaterfall ? targetMilestoneId : targetSprintId;
+
   return (
-    <Modal open={open} onClose={handleClose} title="Create Test Case" width={680}>
-      <Box component="form" noValidate onSubmit={handleSubmit} sx={{ display: 'grid', gap: 2.5 }}>
+    <Modal open={open} onClose={handleClose} title="Create Test Case" width={700}>
+      <Box component="form" noValidate onSubmit={handleSubmit} sx={{ display: 'grid', gap: 2.25 }}>
         {(error || mutation.isError) && (
           <Alert severity="error">{error || getErrorMessage(mutation.error)}</Alert>
+        )}
+
+        {/* Cascading Hierarchy: Project -> Sprint/Milestone -> Module */}
+        <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr 1fr' } }}>
+          <FormControl size="small" fullWidth required>
+            <InputLabel>Project *</InputLabel>
+            <Select
+              label="Project *"
+              value={targetProjectId}
+              onChange={(e) => handleProjectChange(e.target.value as string)}
+            >
+              {projects.map((p) => (
+                <MenuItem key={p.id} value={p.id}>
+                  {p.name} {p.key ? `(${p.key})` : ''}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+
+          <FormControl size="small" fullWidth required disabled={!targetProjectId}>
+            <InputLabel>{isWaterfall ? 'Milestone *' : 'Sprint *'}</InputLabel>
+            <Select
+              label={isWaterfall ? 'Milestone *' : 'Sprint *'}
+              value={activeContainerId}
+              onChange={(e) => {
+                const val = e.target.value as string;
+                if (isWaterfall) {
+                  setTargetMilestoneId(val);
+                  setTargetSprintId('');
+                } else {
+                  setTargetSprintId(val);
+                  setTargetMilestoneId('');
+                }
+                setTargetModuleId('');
+              }}
+            >
+              {containers.map((c) => (
+                <MenuItem key={c.id} value={c.id}>
+                  {isWaterfall
+                    ? (c as typeof hierarchy.milestones[number]).milestone_name
+                    : (c as typeof hierarchy.sprints[number]).sprint_name}
+                </MenuItem>
+              ))}
+              {containers.length === 0 && (
+                <MenuItem value="" disabled>
+                  No {isWaterfall ? 'milestones' : 'sprints'} available
+                </MenuItem>
+              )}
+            </Select>
+          </FormControl>
+
+          <FormControl size="small" fullWidth required disabled={!activeContainerId}>
+            <InputLabel>Module *</InputLabel>
+            <Select
+              label="Module *"
+              value={targetModuleId}
+              onChange={(e) => setTargetModuleId(e.target.value as string)}
+            >
+              {scopedModules.map((m) => (
+                <MenuItem key={m.id} value={m.id}>
+                  {m.module_name}
+                </MenuItem>
+              ))}
+              {scopedModules.length === 0 && (
+                <MenuItem value="" disabled>
+                  No modules in selected {isWaterfall ? 'milestone' : 'sprint'}
+                </MenuItem>
+              )}
+            </Select>
+          </FormControl>
+        </Box>
+
+        {Boolean(targetProjectId) && !hierarchy.isLoading && containers.length === 0 && (
+          <Alert severity="warning">
+            No {isWaterfall ? 'milestones' : 'sprints'} exist in this project. Create a{' '}
+            {isWaterfall ? 'milestone' : 'sprint'} and module under Projects first.
+          </Alert>
+        )}
+
+        {Boolean(activeContainerId) && !hierarchy.isLoading && scopedModules.length === 0 && (
+          <Alert severity="warning">
+            No modules exist in the selected {isWaterfall ? 'milestone' : 'sprint'}. Add a module under Projects first.
+          </Alert>
         )}
 
         <TextField
@@ -223,7 +415,7 @@ export default function CreateTestCaseModal({ suiteId, projectId, open, onClose 
           />
         </Box>
 
-        {/* TEST STEPS SECTION (Replaces Preconditions) */}
+        {/* TEST STEPS SECTION */}
         <Box
           sx={{
             border: '1px solid',

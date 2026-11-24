@@ -14,6 +14,8 @@ import ListToolbar from '@/components/data-display/ListToolbar/ListToolbar';
 import Button from '@/components/ui/Button/Button';
 import Card from '@/components/ui/Card/Card';
 import { usePagedList } from '@/hooks/usePagedList';
+import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
+import { PERMISSIONS } from '@/lib/permissions';
 import { useIssues } from '../hooks/useIssues';
 import { useProjects } from '@/features/admin/projects/hooks/useProjects';
 import IssueStatusBadge from './IssueStatusBadge';
@@ -52,11 +54,18 @@ const PRIORITY_OPTIONS = [
 const COLUMNS = ['Issue / Defect', 'Status', 'Priority', 'Reported By (Created)', 'Assignee / Fixed By', 'Created Date'];
 
 export default function IssuesView() {
+  const { canAny } = useTenantPermissions();
+  const canCreateIssue = canAny(PERMISSIONS.issuesCreate);
+  const canReadProjects = canAny([...PERMISSIONS.projectsView, ...PERMISSIONS.issuesView]);
+
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedIssue, setSelectedIssue] = useState<Issue | null>(null);
   const list = usePagedList({ project: 'all', category: 'all', priority: 'all' });
 
-  const { data: projectsData } = useProjects({ page: 1, limit: 100, search: '', status: 'all' });
+  const { data: projectsData } = useProjects(
+    { page: 1, limit: 100, search: '', status: 'all' },
+    { enabled: canReadProjects },
+  );
   const projects = projectsData?.items ?? [];
   const projectFilterOptions = [
     { value: 'all', label: 'All Projects' },
@@ -80,9 +89,11 @@ export default function IssuesView() {
         title="Issues & Bugs"
         subtitle="Track and manage all issues, bugs, and tasks"
         action={
-          <Button startIcon={<AddIcon />} onClick={() => setCreateOpen(true)} sx={{ py: 1, px: 2.5, fontSize: 14 }}>
-            New Issue
-          </Button>
+          canCreateIssue ? (
+            <Button startIcon={<AddIcon />} onClick={() => setCreateOpen(true)} sx={{ py: 1, px: 2.5, fontSize: 14 }}>
+              New Issue
+            </Button>
+          ) : undefined
         }
       />
 
@@ -286,11 +297,13 @@ export default function IssuesView() {
         />
       </Box>
 
-      <CreateIssueModal
-        open={createOpen}
-        onClose={() => setCreateOpen(false)}
-        defaultProjectId={list.filters.project !== 'all' ? list.filters.project : undefined}
-      />
+      {canCreateIssue && (
+        <CreateIssueModal
+          open={createOpen}
+          onClose={() => setCreateOpen(false)}
+          defaultProjectId={list.filters.project !== 'all' ? list.filters.project : undefined}
+        />
+      )}
       <IssueDetailDrawer issue={selectedIssue} open={!!selectedIssue} onClose={() => setSelectedIssue(null)} />
     </PageContainer>
   );

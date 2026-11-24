@@ -9,6 +9,7 @@ from sqlalchemy import func, text
 from models.time_log import TimeLog
 from models.issue import Issue
 from models.user import User
+from core.dependencies import has_permission
 from schemas.time_log import TimeLogCreate, TimeLogUpdate, TimeLogResponse, TimesheetSummaryResponse
 
 
@@ -126,13 +127,10 @@ class TimeLogService:
                 detail="Cannot modify a time log linked to an approved timesheet"
             )
 
-        # Check permissions: only owner or admin can edit
+        # Check permissions: only owner or timesheet manager/admin can edit
         is_owner = time_log.user_id == current_user.id
-        is_admin = bool(
-            current_user.is_platform_admin or
-            (current_user.role and ((current_user.role.role_name or "").lower() in ("admin", "tenant_admin") or current_user.role.permissions.get("admin")))
-        )
-        if not (is_owner or is_admin):
+        can_manage = has_permission(current_user, "timesheet:manage")
+        if not (is_owner or can_manage):
             raise HTTPException(status_code=403, detail="Not authorized to edit this time log entry")
 
         if data.spent_date is not None:
@@ -173,11 +171,8 @@ class TimeLogService:
             )
 
         is_owner = time_log.user_id == current_user.id
-        is_admin = bool(
-            current_user.is_platform_admin or
-            (current_user.role and ((current_user.role.role_name or "").lower() in ("admin", "tenant_admin") or current_user.role.permissions.get("admin")))
-        )
-        if not (is_owner or is_admin):
+        can_manage = has_permission(current_user, "timesheet:manage")
+        if not (is_owner or can_manage):
             raise HTTPException(status_code=403, detail="Not authorized to delete this time log entry")
 
         issue_id = time_log.issue_id
@@ -185,6 +180,30 @@ class TimeLogService:
         db.commit()
 
         TimeLogService._recalculate_actual_hours(issue_id, db)
+
+    @staticmethod
+    def _apply_visibility_scope(
+        q,
+        tenant_id: uuid.UUID,
+        user_id: Optional[uuid.UUID],
+        current_user: Optional[User],
+        db: Session,
+    ):
+        """Restrict time-log visibility to the current user unless they can review/manage team time."""
+        if current_user is not None:
+            from services.timesheet_service import TimesheetService
+
+            is_privileged = TimesheetService._is_timesheet_approver(current_user, tenant_id, db)
+            if user_id and user_id != current_user.id and not is_privileged:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Not authorized to view other team members' time logs",
+                )
+            if not is_privileged:
+                return q.filter(TimeLog.user_id == current_user.id)
+        if user_id:
+            return q.filter(TimeLog.user_id == user_id)
+        return q
 
     @staticmethod
     def list_time_logs(
@@ -196,16 +215,16 @@ class TimeLogService:
         start_date: Optional[date] = None,
         end_date: Optional[date] = None,
         limit: int = 200,
-        offset: int = 0
+        offset: int = 0,
+        current_user: Optional[User] = None,
     ) -> List[dict]:
         q = db.query(TimeLog).filter(TimeLog.tenant_id == tenant_id)
+        q = TimeLogService._apply_visibility_scope(q, tenant_id, user_id, current_user, db)
 
         if issue_id:
             q = q.filter(TimeLog.issue_id == issue_id)
         if project_id:
             q = q.filter(TimeLog.project_id == project_id)
-        if user_id:
-            q = q.filter(TimeLog.user_id == user_id)
         if start_date:
             q = q.filter(TimeLog.spent_date >= start_date)
         if end_date:
@@ -221,14 +240,14 @@ class TimeLogService:
         start_date: Optional[date] = None,
         end_date: Optional[date] = None,
         project_id: Optional[uuid.UUID] = None,
-        user_id: Optional[uuid.UUID] = None
+        user_id: Optional[uuid.UUID] = None,
+        current_user: Optional[User] = None,
     ) -> dict:
         q = db.query(TimeLog).filter(TimeLog.tenant_id == tenant_id)
+        q = TimeLogService._apply_visibility_scope(q, tenant_id, user_id, current_user, db)
 
         if project_id:
             q = q.filter(TimeLog.project_id == project_id)
-        if user_id:
-            q = q.filter(TimeLog.user_id == user_id)
         if start_date:
             q = q.filter(TimeLog.spent_date >= start_date)
         if end_date:

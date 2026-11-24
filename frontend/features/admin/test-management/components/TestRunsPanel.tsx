@@ -18,6 +18,8 @@ import Button from '@/components/ui/Button/Button';
 import Card from '@/components/ui/Card/Card';
 import EmptyState from '@/components/data-display/EmptyState/EmptyState';
 import { getInitials } from '@/lib/utils';
+import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
+import { PERMISSIONS } from '@/lib/permissions';
 import { useTestRuns } from '../hooks/useTestRuns';
 import type { TestRun } from '../types/test-management.types';
 import CreateTestRunModal from './CreateTestRunModal';
@@ -28,6 +30,10 @@ interface Props {
 }
 
 export default function TestRunsPanel({ projectId }: Props) {
+  const { canAny } = useTenantPermissions();
+  const canCreateRun = canAny(PERMISSIONS.testRunsCreate);
+  const canExecuteRun = canAny(PERMISSIONS.testRunsExecute);
+
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedRun, setSelectedRun] = useState<TestRun | null>(null);
 
@@ -47,13 +53,15 @@ export default function TestRunsPanel({ projectId }: Props) {
             Execute test cycles, log results, and track pass/fail metrics
           </Typography>
         </Box>
-        <Button
-          startIcon={<AddIcon />}
-          onClick={() => setCreateOpen(true)}
-          sx={{ py: 0.75, px: 2, fontSize: 13 }}
-        >
-          New Run
-        </Button>
+        {canCreateRun && (
+          <Button
+            startIcon={<AddIcon />}
+            onClick={() => setCreateOpen(true)}
+            sx={{ py: 0.75, px: 2, fontSize: 13 }}
+          >
+            New Run
+          </Button>
+        )}
       </Box>
 
       <Card sx={{ position: 'relative', overflow: 'hidden' }}>
@@ -189,7 +197,7 @@ export default function TestRunsPanel({ projectId }: Props) {
                           }}
                           sx={{ py: 0.5, px: 1.5, fontSize: 12 }}
                         >
-                          Execute
+                          {canExecuteRun ? 'Execute' : 'View'}
                         </Button>
                       </TableCell>
                     </TableRow>
@@ -201,7 +209,9 @@ export default function TestRunsPanel({ projectId }: Props) {
         </TableContainer>
       </Card>
 
-      <CreateTestRunModal projectId={projectId} open={createOpen} onClose={() => setCreateOpen(false)} />
+      {canCreateRun && (
+        <CreateTestRunModal projectId={projectId} open={createOpen} onClose={() => setCreateOpen(false)} />
+      )}
     </Box>
   );
 }

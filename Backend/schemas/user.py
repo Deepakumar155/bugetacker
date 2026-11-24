@@ -7,6 +7,7 @@ from pydantic import (
     EmailStr,
     Field,
     StringConstraints,
+    field_validator,
 )
 
 
@@ -105,6 +106,10 @@ class UserResponse(BaseModel):
 
     role_id: uuid.UUID
 
+    role: str | None = None
+
+    permissions: dict[str, bool] = Field(default_factory=dict)
+
     is_active: bool
 
     is_platform_admin: bool
@@ -114,6 +119,13 @@ class UserResponse(BaseModel):
     must_change_password: bool = False
 
     must_reset_password: bool = False
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def _coerce_role_name(cls, v):
+        if v is not None and not isinstance(v, str) and hasattr(v, "role_name"):
+            return v.role_name
+        return v
 
 
 # =========================================
@@ -125,6 +137,13 @@ class UserLogin(BaseModel):
     email: EmailStr
 
     password: str
+
+
+class ChangePasswordRequest(BaseModel):
+
+    current_password: str = Field(..., min_length=1)
+
+    new_password: Password
 
 
 # =========================================

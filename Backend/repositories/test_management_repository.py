@@ -159,6 +159,9 @@ class TestCaseRepository:
         tenant_id: UUID,
         project_id: Optional[UUID] = None,
         test_suite_id: Optional[UUID] = None,
+        sprint_id: Optional[UUID] = None,
+        milestone_id: Optional[UUID] = None,
+        project_module_id: Optional[UUID] = None,
         priority_id: Optional[UUID] = None,
         execution_type_id: Optional[UUID] = None,
         current_state_id: Optional[UUID] = None,
@@ -175,6 +178,12 @@ class TestCaseRepository:
             query = query.filter(TestCase.project_id == project_id)
         if test_suite_id:
             query = query.filter(TestCase.test_suite_id == test_suite_id)
+        if sprint_id:
+            query = query.filter(TestCase.sprint_id == sprint_id)
+        if milestone_id:
+            query = query.filter(TestCase.milestone_id == milestone_id)
+        if project_module_id:
+            query = query.filter(TestCase.project_module_id == project_module_id)
         if priority_id:
             query = query.filter(TestCase.priority_id == priority_id)
         if execution_type_id:

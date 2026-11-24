@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
 from core.database import get_db
-from core.dependencies import get_current_user, get_current_tenant_id
+from core.dependencies import get_current_user, get_current_tenant_id, require_any_permission
 from models.user import User
 from schemas.time_log import (
     TimesheetGenerateRequest,
@@ -17,6 +17,24 @@ from services.timesheet_service import TimesheetService
 
 router = APIRouter()
 
+TIMESHEET_READ_PERMISSIONS = (
+    "admin",
+    "timesheet:read",
+    "timesheet:write",
+    "timesheet:approve",
+    "timesheet:manage",
+)
+TIMESHEET_WRITE_PERMISSIONS = (
+    "admin",
+    "timesheet:write",
+    "timesheet:manage",
+)
+TIMESHEET_APPROVE_PERMISSIONS = (
+    "admin",
+    "timesheet:approve",
+    "timesheet:manage",
+)
+
 
 @router.post(
     "/generate",
@@ -27,7 +45,7 @@ router = APIRouter()
 def generate_timesheet(
     data: TimesheetGenerateRequest,
     tenant_id: uuid.UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission(*TIMESHEET_WRITE_PERMISSIONS)),
     db: Session = Depends(get_db),
 ):
     return TimesheetService.generate_timesheet(tenant_id, current_user, data, db)
@@ -46,7 +64,7 @@ def list_timesheets(
     limit: int = Query(100, ge=1, le=200),
     offset: int = Query(0, ge=0),
     tenant_id: uuid.UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission(*TIMESHEET_READ_PERMISSIONS)),
     db: Session = Depends(get_db),
 ):
     return TimesheetService.list_timesheets(
@@ -74,7 +92,7 @@ def list_timesheets(
 )
 def list_pending_approvals(
     tenant_id: uuid.UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission(*TIMESHEET_APPROVE_PERMISSIONS)),
     db: Session = Depends(get_db),
 ):
     return TimesheetService.list_pending_approvals(tenant_id, current_user, db)
@@ -88,10 +106,10 @@ def list_pending_approvals(
 def get_timesheet_detail(
     timesheet_id: uuid.UUID,
     tenant_id: uuid.UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission(*TIMESHEET_READ_PERMISSIONS)),
     db: Session = Depends(get_db),
 ):
-    return TimesheetService.get_timesheet_detail(timesheet_id, tenant_id, db)
+    return TimesheetService.get_timesheet_detail(timesheet_id, tenant_id, current_user, db)
 
 
 @router.post(
@@ -103,7 +121,7 @@ def submit_timesheet(
     timesheet_id: uuid.UUID,
     data: Optional[TimesheetSubmitRequest] = None,
     tenant_id: uuid.UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission(*TIMESHEET_WRITE_PERMISSIONS)),
     db: Session = Depends(get_db),
 ):
     notes = data.notes if data else None
@@ -118,7 +136,7 @@ def submit_timesheet(
 def approve_timesheet(
     timesheet_id: uuid.UUID,
     tenant_id: uuid.UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission(*TIMESHEET_APPROVE_PERMISSIONS)),
     db: Session = Depends(get_db),
 ):
     return TimesheetService.approve_timesheet(timesheet_id, tenant_id, current_user, db)
@@ -133,7 +151,7 @@ def reject_timesheet(
     timesheet_id: uuid.UUID,
     data: TimesheetRejectRequest,
     tenant_id: uuid.UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission(*TIMESHEET_APPROVE_PERMISSIONS)),
     db: Session = Depends(get_db),
 ):
     return TimesheetService.reject_timesheet(timesheet_id, tenant_id, current_user, data.reason, db)

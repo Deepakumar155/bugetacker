@@ -26,6 +26,8 @@ import ModalActions from '@/components/ui/Modal/ModalActions';
 import EmptyState from '@/components/data-display/EmptyState/EmptyState';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
+import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
+import { PERMISSIONS } from '@/lib/permissions';
 import {
   useNotificationRulesList,
   useCreateNotificationRule,
@@ -45,6 +47,9 @@ const CHANNELS = ['EMAIL', 'IN_APP', 'SLACK', 'WEBHOOK'];
 
 export default function NotificationRulesTab() {
   const toast = useToast();
+  const { canAny } = useTenantPermissions();
+  const canManage = canAny(PERMISSIONS.notificationRulesManage);
+
   const [addOpen, setAddOpen] = useState(false);
   const [form, setForm] = useState({
     event_type: 'ISSUE_CREATED',
@@ -94,9 +99,11 @@ export default function NotificationRulesTab() {
             Configure event dispatch channels, role recipients, and alert preferences
           </Box>
         </Box>
-        <Button startIcon={<AddIcon />} size="small" onClick={() => setAddOpen(true)}>
-          Add Rule
-        </Button>
+        {canManage && (
+          <Button startIcon={<AddIcon />} size="small" onClick={() => setAddOpen(true)}>
+            Add Rule
+          </Button>
+        )}
       </Box>
 
       <Card sx={{ position: 'relative', overflow: 'hidden' }}>
@@ -117,15 +124,17 @@ export default function NotificationRulesTab() {
                 <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 100 }}>
                   Status
                 </TableCell>
-                <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 80 }}>
-                  Action
-                </TableCell>
+                {canManage && (
+                  <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 80 }}>
+                    Action
+                  </TableCell>
+                )}
               </TableRow>
             </TableHead>
             <TableBody>
               {rows.length === 0 && !isLoading ? (
                 <TableRow>
-                  <TableCell colSpan={5} sx={{ borderBottom: 0 }}>
+                  <TableCell colSpan={canManage ? 5 : 4} sx={{ borderBottom: 0 }}>
                     <EmptyState title="No notification rules" description="Configure alert rules for events" />
                   </TableCell>
                 </TableRow>
@@ -154,11 +163,13 @@ export default function NotificationRulesTab() {
                         sx={{ fontSize: 11, height: 22 }}
                       />
                     </TableCell>
-                    <TableCell sx={{ py: 1.5 }}>
-                      <IconButton size="small" color="error" onClick={() => handleDelete(row.id)}>
-                        <DeleteIcon fontSize="small" />
-                      </IconButton>
-                    </TableCell>
+                    {canManage && (
+                      <TableCell sx={{ py: 1.5 }}>
+                        <IconButton size="small" color="error" onClick={() => handleDelete(row.id)}>
+                          <DeleteIcon fontSize="small" />
+                        </IconButton>
+                      </TableCell>
+                    )}
                   </TableRow>
                 ))
               )}
@@ -167,50 +178,52 @@ export default function NotificationRulesTab() {
         </TableContainer>
       </Card>
 
-      <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Configure Notification Rule" width={460}>
-        <Box component="form" noValidate onSubmit={handleCreate} sx={{ display: 'grid', gap: 2.5 }}>
-          <FormControl size="small" fullWidth>
-            <InputLabel>Event Type</InputLabel>
-            <Select
-              label="Event Type"
-              value={form.event_type}
-              onChange={(e) => setForm((f) => ({ ...f, event_type: e.target.value }))}
-            >
-              {EVENT_TYPES.map((evt) => (
-                <MenuItem key={evt} value={evt}>
-                  {evt}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
+      {canManage && (
+        <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Configure Notification Rule" width={460}>
+          <Box component="form" noValidate onSubmit={handleCreate} sx={{ display: 'grid', gap: 2.5 }}>
+            <FormControl size="small" fullWidth>
+              <InputLabel>Event Type</InputLabel>
+              <Select
+                label="Event Type"
+                value={form.event_type}
+                onChange={(e) => setForm((f) => ({ ...f, event_type: e.target.value }))}
+              >
+                {EVENT_TYPES.map((evt) => (
+                  <MenuItem key={evt} value={evt}>
+                    {evt}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
 
-          <FormControl size="small" fullWidth>
-            <InputLabel>Channel</InputLabel>
-            <Select
-              label="Channel"
-              value={form.channel}
-              onChange={(e) => setForm((f) => ({ ...f, channel: e.target.value }))}
-            >
-              {CHANNELS.map((ch) => (
-                <MenuItem key={ch} value={ch}>
-                  {ch}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
+            <FormControl size="small" fullWidth>
+              <InputLabel>Channel</InputLabel>
+              <Select
+                label="Channel"
+                value={form.channel}
+                onChange={(e) => setForm((f) => ({ ...f, channel: e.target.value }))}
+              >
+                {CHANNELS.map((ch) => (
+                  <MenuItem key={ch} value={ch}>
+                    {ch}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
 
-          <TextField
-            label="Role Filter (optional)"
-            size="small"
-            fullWidth
-            placeholder="e.g. Developer, QA Lead (blank for all)"
-            value={form.role_filter}
-            onChange={(e) => setForm((f) => ({ ...f, role_filter: e.target.value }))}
-          />
+            <TextField
+              label="Role Filter (optional)"
+              size="small"
+              fullWidth
+              placeholder="e.g. Developer, QA Lead (blank for all)"
+              value={form.role_filter}
+              onChange={(e) => setForm((f) => ({ ...f, role_filter: e.target.value }))}
+            />
 
-          <ModalActions onCancel={() => setAddOpen(false)} submitLabel="Save Rule" loading={createMutation.isPending} />
-        </Box>
-      </Modal>
+            <ModalActions onCancel={() => setAddOpen(false)} submitLabel="Save Rule" loading={createMutation.isPending} />
+          </Box>
+        </Modal>
+      )}
     </Box>
   );
 }

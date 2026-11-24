@@ -30,10 +30,12 @@ const DEFAULTS: CreateUserValues = {
 
 const twoCol = { display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } };
 
+import { ADMIN_ROLE_NAMES } from '@/lib/permissions';
+
 function isAdminRoleItem(role?: { role_name: string; permissions?: Record<string, boolean> }): boolean {
   if (!role) return false;
-  const name = role.role_name.toLowerCase();
-  return name.includes('admin') || Boolean(role.permissions?.admin) || Boolean(role.permissions?.['*']);
+  const name = role.role_name.trim().toLowerCase();
+  return ADMIN_ROLE_NAMES.has(name) || Boolean(role.permissions?.admin) || Boolean(role.permissions?.['*']);
 }
 
 interface CreateUserModalProps {

@@ -74,7 +74,7 @@ def list_workflows(
     entity_type: Optional[WorkflowEntityType] = Query(None, description="Filter by entity type"),
     project_id: Optional[UUID] = Query(None, description="Filter by project ID"),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission("admin", "workflow:read", "workflow:manage")),
     db: Session = Depends(get_db),
 ):
     return WorkflowService.list_workflows(
@@ -94,7 +94,7 @@ def list_workflows(
 def get_workflow(
     workflow_id: UUID,
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission("admin", "workflow:read", "workflow:manage")),
     db: Session = Depends(get_db),
 ):
     return WorkflowService.get_workflow_by_id(db=db, workflow_id=workflow_id)

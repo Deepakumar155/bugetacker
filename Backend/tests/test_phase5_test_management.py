@@ -22,6 +22,7 @@ from models.user import User
 from models.role import Role
 from models.tenant import Tenant
 from models.test_management import TestSuite, TestCase, TestStep
+from models.project import Project, ProjectMethodology, ProjectStatus, Sprint, ProjectModule
 from models.workflow import Workflow, WorkflowState, WorkflowTransition
 from models.master_data import MasterDataOption
 from schemas.test_management import (
@@ -948,3 +949,188 @@ class TestTestManagementAPI:
         client = TestClient(app, raise_server_exceptions=False)
         res = client.get("/api/v1/test-suites")
         assert res.status_code in (401, 403, 422)
+
+    def test_test_case_project_sprint_module_hierarchy(
+        self, db_session, test_tenant, roles_and_users,
+        global_master_data, tc_workflow
+    ):
+        from datetime import date, timedelta
+
+        admin_user = roles_and_users["admin_user"]
+        priorities = global_master_data["PRIORITY"]
+        exec_types = global_master_data["EXECUTION_TYPE"]
+
+        meth = ProjectMethodology(
+            id=uuid.uuid4(),
+            tenant_id=test_tenant.id,
+            name="Agile Scrum",
+            is_active=True,
+        )
+        proj_status = ProjectStatus(
+            id=uuid.uuid4(),
+            tenant_id=test_tenant.id,
+            name=f"Active-{uuid.uuid4().hex[:4]}",
+            is_active=True,
+        )
+        db_session.add_all([meth, proj_status])
+        db_session.flush()
+
+        project = Project(
+            id=uuid.uuid4(),
+            tenant_id=test_tenant.id,
+            name="Hierarchy QA Project",
+            project_name="Hierarchy QA Project",
+            project_code="HQAP",
+            slug=f"hqap-{uuid.uuid4().hex[:5]}",
+            methodology_id=meth.id,
+            status_id=proj_status.id,
+            is_active=True,
+            created_by=admin_user.id,
+        )
+        db_session.add(project)
+        db_session.flush()
+
+        today = date.today()
+        sprint1 = Sprint(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            sprint_name="Sprint 1",
+            start_date=today,
+            end_date=today + timedelta(days=14),
+            status_id=proj_status.id,
+            created_by=admin_user.id,
+        )
+        sprint2 = Sprint(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            sprint_name="Sprint 2",
+            start_date=today + timedelta(days=15),
+            end_date=today + timedelta(days=28),
+            status_id=proj_status.id,
+            created_by=admin_user.id,
+        )
+        db_session.add_all([sprint1, sprint2])
+        db_session.flush()
+
+        mod_a = ProjectModule(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            sprint_id=sprint1.id,
+            module_name="Mod A",
+            status_id=proj_status.id,
+            created_by=admin_user.id,
+        )
+        mod_b = ProjectModule(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            sprint_id=sprint2.id,
+            module_name="Mod B",
+            status_id=proj_status.id,
+            created_by=admin_user.id,
+        )
+        db_session.add_all([mod_a, mod_b])
+        db_session.commit()
+
+        client = _make_client(admin_user, test_tenant.id)
+        try:
+            base_payload = {
+                "project_id": str(project.id),
+                "priority_id": str(priorities[0].id),
+                "execution_type_id": str(exec_types[0].id),
+                "workflow_id": str(tc_workflow.id),
+            }
+
+            # Missing sprint_id -> 400
+            r_no_sprint = client.post(
+                "/api/v1/test-cases",
+                json={**base_payload, "title": "Missing Sprint"},
+            )
+            assert r_no_sprint.status_code == 400, r_no_sprint.text
+
+            # Missing project_module_id -> 400
+            r_no_mod = client.post(
+                "/api/v1/test-cases",
+                json={**base_payload, "title": "Missing Module", "sprint_id": str(sprint1.id)},
+            )
+            assert r_no_mod.status_code == 400, r_no_mod.text
+
+            # Mismatched sprint + module -> 400
+            r_mismatch = client.post(
+                "/api/v1/test-cases",
+                json={
+                    **base_payload,
+                    "title": "Mismatch Case",
+                    "sprint_id": str(sprint1.id),
+                    "project_module_id": str(mod_b.id),
+                },
+            )
+            assert r_mismatch.status_code == 400, r_mismatch.text
+
+            # Valid create with Sprint 1 + Mod A -> 201
+            r_ok = client.post(
+                "/api/v1/test-cases",
+                json={
+                    **base_payload,
+                    "title": "Valid Hierarchy Case",
+                    "sprint_id": str(sprint1.id),
+                    "project_module_id": str(mod_a.id),
+                },
+            )
+            assert r_ok.status_code == 201, r_ok.text
+            tc1 = r_ok.json()
+            assert tc1["project_name"] == "Hierarchy QA Project"
+            assert tc1["sprint_id"] == str(sprint1.id)
+            assert tc1["sprint_name"] == "Sprint 1"
+            assert tc1["project_module_id"] == str(mod_a.id)
+            assert tc1["module_name"] == "Mod A"
+
+            # Infer sprint_id from project_module_id=Mod A -> 201
+            r_infer = client.post(
+                "/api/v1/test-cases",
+                json={
+                    **base_payload,
+                    "title": "Inferred Sprint Case",
+                    "project_module_id": str(mod_a.id),
+                },
+            )
+            assert r_infer.status_code == 201, r_infer.text
+            assert r_infer.json()["sprint_id"] == str(sprint1.id)
+            assert r_infer.json()["sprint_name"] == "Sprint 1"
+
+            # Filter GET /api/v1/test-cases by project_id, sprint_id, and project_module_id
+            list_res = client.get(
+                f"/api/v1/test-cases?project_id={project.id}&sprint_id={sprint1.id}&project_module_id={mod_a.id}"
+            )
+            assert list_res.status_code == 200
+            titles = [item["title"] for item in list_res.json()["items"]]
+            assert "Valid Hierarchy Case" in titles
+            assert "Inferred Sprint Case" in titles
+
+            # Update scope to Sprint 2 + Mod B -> 200
+            upd_ok = client.put(
+                f"/api/v1/test-cases/{tc1['id']}",
+                json={"sprint_id": str(sprint2.id), "project_module_id": str(mod_b.id)},
+            )
+            assert upd_ok.status_code == 200, upd_ok.text
+            assert upd_ok.json()["sprint_id"] == str(sprint2.id)
+            assert upd_ok.json()["sprint_name"] == "Sprint 2"
+            assert upd_ok.json()["module_name"] == "Mod B"
+
+            # Reject mismatched PUT Sprint 2 + Mod A -> 400
+            upd_bad = client.put(
+                f"/api/v1/test-cases/{tc1['id']}",
+                json={"sprint_id": str(sprint2.id), "project_module_id": str(mod_a.id)},
+            )
+            assert upd_bad.status_code == 400, upd_bad.text
+        finally:
+            app.dependency_overrides.clear()
+            db_session.rollback()
+            db_session.query(TestStep).filter(TestStep.tenant_id == test_tenant.id).delete(synchronize_session=False)
+            db_session.query(TestCase).filter(TestCase.project_id == project.id).delete(synchronize_session=False)
+            db_session.query(TestSuite).filter(TestSuite.project_id == project.id).delete(synchronize_session=False)
+            db_session.query(ProjectModule).filter(ProjectModule.project_id == project.id).delete(synchronize_session=False)
+            db_session.query(Sprint).filter(Sprint.project_id == project.id).delete(synchronize_session=False)
+            db_session.query(Project).filter(Project.id == project.id).delete(synchronize_session=False)
+            db_session.query(ProjectMethodology).filter(ProjectMethodology.id == meth.id).delete(synchronize_session=False)
+            db_session.query(ProjectStatus).filter(ProjectStatus.id == proj_status.id).delete(synchronize_session=False)
+            db_session.commit()

@@ -10,9 +10,7 @@ from core.database import Base
 from core.config import settings
 
 
-from models.user import User
-from models.role import Role
-from models.tenant import Tenant
+import models  # noqa: F401
 
 
 

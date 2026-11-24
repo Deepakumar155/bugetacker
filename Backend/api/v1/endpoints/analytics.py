@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, text, and_
 
 from core.database import get_db
-from core.dependencies import get_current_user, get_current_tenant_id
+from core.dependencies import get_current_tenant_id, require_any_permission
 from models.user import User
 from models.issue import Issue
 from models.project import Project
@@ -30,7 +30,12 @@ def get_analytics_overview(
     project_id: Optional[uuid.UUID] = Query(None, description="Optional filter by project ID"),
     days: Optional[int] = Query(30, ge=1, le=365, description="Lookback days window"),
     tenant_id: uuid.UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(
+        require_any_permission(
+            "admin",
+            "analytics:read",
+        )
+    ),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)

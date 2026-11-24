@@ -14,6 +14,32 @@ from models.user import User
 class TeamService:
 
     @staticmethod
+    def _parse_optional_uuid(raw_value, field_name: str) -> Optional[UUID]:
+        if raw_value is None or raw_value == "":
+            return None
+        if isinstance(raw_value, UUID):
+            return raw_value
+        try:
+            return UUID(str(raw_value))
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=422, detail=f"Invalid UUID for {field_name}")
+
+    @staticmethod
+    def _parse_unique_member_ids(raw_ids) -> list[UUID]:
+        if raw_ids is None:
+            return []
+        if not isinstance(raw_ids, list):
+            raise HTTPException(status_code=422, detail="member_ids must be a list of UUIDs")
+        seen: set[UUID] = set()
+        parsed: list[UUID] = []
+        for idx, raw in enumerate(raw_ids):
+            uid = TeamService._parse_optional_uuid(raw, f"member_ids[{idx}]")
+            if uid is not None and uid not in seen:
+                seen.add(uid)
+                parsed.append(uid)
+        return parsed
+
+    @staticmethod
     def list_teams(tenant_id: UUID, search: Optional[str], db: Session) -> list[dict]:
         q = db.query(Team).filter(Team.tenant_id == tenant_id)
         if search:
@@ -40,6 +66,9 @@ class TeamService:
         if existing:
             raise HTTPException(status_code=409, detail=f"A team named '{name}' already exists")
 
+        member_ids = TeamService._parse_unique_member_ids(data.get("member_ids"))
+        lead_uuid = TeamService._parse_optional_uuid(data.get("lead_id"), "lead_id")
+
         team = Team(
             tenant_id=tenant_id,
             name=name,
@@ -50,12 +79,10 @@ class TeamService:
         db.add(team)
         db.flush()
 
-        member_ids = data.get("member_ids") or []
-        lead_id = data.get("lead_id")
         for uid in member_ids:
             user = db.query(User).filter(User.id == uid, User.tenant_id == tenant_id).first()
             if user:
-                db.add(TeamMember(team_id=team.id, user_id=user.id, is_lead=(str(uid) == str(lead_id))))
+                db.add(TeamMember(team_id=team.id, user_id=user.id, is_lead=(user.id == lead_uuid)))
 
         db.commit()
         db.refresh(team)
@@ -85,12 +112,14 @@ class TeamService:
 
         # Replace members if provided
         if "member_ids" in data:
+            member_ids = TeamService._parse_unique_member_ids(data.get("member_ids"))
+            lead_uuid = TeamService._parse_optional_uuid(data.get("lead_id"), "lead_id")
             db.query(TeamMember).filter(TeamMember.team_id == team_id).delete()
-            lead_id = data.get("lead_id")
-            for uid in (data["member_ids"] or []):
+            db.flush()
+            for uid in member_ids:
                 user = db.query(User).filter(User.id == uid, User.tenant_id == tenant_id).first()
                 if user:
-                    db.add(TeamMember(team_id=team.id, user_id=user.id, is_lead=(str(uid) == str(lead_id))))
+                    db.add(TeamMember(team_id=team.id, user_id=user.id, is_lead=(user.id == lead_uuid)))
 
         db.commit()
         db.refresh(team)

@@ -22,6 +22,8 @@ import PageContainer from '@/components/layout/PageContainer/PageContainer';
 import PageHeader from '@/components/layout/PageHeader/PageHeader';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
+import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
+import { PERMISSIONS } from '@/lib/permissions';
 import { useTeams, useDeleteTeam } from '../hooks/useTeams';
 import CreateTeamModal from './CreateTeamModal';
 import EditTeamModal from './EditTeamModal';
@@ -33,6 +35,11 @@ function getInitials(name: string) {
 
 export default function TeamsView() {
   const toast = useToast();
+  const { canAny } = useTenantPermissions();
+  const canCreateTeam = canAny(PERMISSIONS.teamsCreate);
+  const canUpdateTeam = canAny(PERMISSIONS.teamsUpdate);
+  const canDeleteTeam = canAny(PERMISSIONS.teamsDelete);
+
   const [search, setSearch] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [editingTeam, setEditingTeam] = useState<Team | null>(null);
@@ -58,9 +65,11 @@ export default function TeamsView() {
         title="Teams"
         subtitle="Organise users into cross-functional teams for projects and test runs"
         action={
-          <Button variant="contained" startIcon={<AddIcon />} onClick={() => setCreateOpen(true)} sx={{ py: 1, px: 2.5, fontSize: 14 }}>
-            Create Team
-          </Button>
+          canCreateTeam ? (
+            <Button variant="contained" startIcon={<AddIcon />} onClick={() => setCreateOpen(true)} sx={{ py: 1, px: 2.5, fontSize: 14 }}>
+              Create Team
+            </Button>
+          ) : undefined
         }
       />
 
@@ -123,14 +132,20 @@ export default function TeamsView() {
                     />
                   </Box>
                 </Box>
-                <Box sx={{ display: 'flex', gap: 0.25 }}>
-                  <IconButton size="small" onClick={() => setEditingTeam(team)} title="Edit Team">
-                    <EditOutlinedIcon fontSize="small" />
-                  </IconButton>
-                  <IconButton size="small" color="error" onClick={() => handleDelete(team)} title="Delete Team">
-                    <DeleteOutlinedIcon fontSize="small" />
-                  </IconButton>
-                </Box>
+                {(canUpdateTeam || canDeleteTeam) && (
+                  <Box sx={{ display: 'flex', gap: 0.25 }}>
+                    {canUpdateTeam && (
+                      <IconButton size="small" onClick={() => setEditingTeam(team)} title="Edit Team">
+                        <EditOutlinedIcon fontSize="small" />
+                      </IconButton>
+                    )}
+                    {canDeleteTeam && (
+                      <IconButton size="small" color="error" onClick={() => handleDelete(team)} title="Delete Team">
+                        <DeleteOutlinedIcon fontSize="small" />
+                      </IconButton>
+                    )}
+                  </Box>
+                )}
               </Box>
 
               {/* Description */}
@@ -154,8 +169,8 @@ export default function TeamsView() {
         </Box>
       </Box>
 
-      <CreateTeamModal open={createOpen} onClose={() => setCreateOpen(false)} />
-      <EditTeamModal team={editingTeam} open={Boolean(editingTeam)} onClose={() => setEditingTeam(null)} />
+      {canCreateTeam && <CreateTeamModal open={createOpen} onClose={() => setCreateOpen(false)} />}
+      {canUpdateTeam && <EditTeamModal team={editingTeam} open={Boolean(editingTeam)} onClose={() => setEditingTeam(null)} />}
     </PageContainer>
   );
 }

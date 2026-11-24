@@ -1,18 +1,48 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import Box from '@mui/material/Box';
 import Tabs from '@mui/material/Tabs';
 import Tab from '@mui/material/Tab';
 import PageContainer from '@/components/layout/PageContainer/PageContainer';
 import PageHeader from '@/components/layout/PageHeader/PageHeader';
+import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
+import { PERMISSIONS } from '@/lib/permissions';
 import MasterDataTab from './MasterDataTab';
 import FieldDefinitionsTab from './FieldDefinitionsTab';
 import WorkflowsTab from './WorkflowsTab';
 import NotificationRulesTab from './NotificationRulesTab';
 
+type SettingsTabKey = 'master_data' | 'fields' | 'workflows' | 'notifications';
+
 export default function SettingsView() {
-  const [tab, setTab] = useState(0);
+  const { canAny } = useTenantPermissions();
+  const canViewMasterData = canAny(PERMISSIONS.masterDataView);
+  const canViewWorkflows = canAny(PERMISSIONS.workflowsView);
+  const canViewNotificationRules = canAny(PERMISSIONS.notificationRulesView);
+
+  const visibleTabs = useMemo(() => {
+    const list: Array<{ key: SettingsTabKey; label: string }> = [];
+    if (canViewMasterData) {
+      list.push({ key: 'master_data', label: 'Master Data' });
+      list.push({ key: 'fields', label: 'Custom Fields' });
+    }
+    if (canViewWorkflows) {
+      list.push({ key: 'workflows', label: 'Workflows & States' });
+    }
+    if (canViewNotificationRules) {
+      list.push({ key: 'notifications', label: 'Notification Rules' });
+    }
+    return list;
+  }, [canViewMasterData, canViewWorkflows, canViewNotificationRules]);
+
+  const [tab, setTab] = useState<SettingsTabKey>('master_data');
+  const resolvedTab: SettingsTabKey =
+    visibleTabs.some((t) => t.key === tab) ? tab : (visibleTabs[0]?.key ?? 'master_data');
+
+  useEffect(() => {
+    if (resolvedTab !== tab) setTab(resolvedTab);
+  }, [resolvedTab, tab]);
 
   return (
     <PageContainer>
@@ -21,19 +51,22 @@ export default function SettingsView() {
         subtitle="Customize workflows, states, master data values, custom fields, and notification preferences"
       />
 
-      <Box sx={{ borderBottom: '1px solid', borderColor: 'divider', mb: 3 }}>
-        <Tabs value={tab} onChange={(_, v) => setTab(v)}>
-          <Tab label="Master Data" sx={{ fontSize: 14, fontWeight: 500 }} />
-          <Tab label="Custom Fields" sx={{ fontSize: 14, fontWeight: 500 }} />
-          <Tab label="Workflows & States" sx={{ fontSize: 14, fontWeight: 500 }} />
-          <Tab label="Notification Rules" sx={{ fontSize: 14, fontWeight: 500 }} />
-        </Tabs>
-      </Box>
+      {visibleTabs.length > 0 && (
+        <>
+          <Box sx={{ borderBottom: '1px solid', borderColor: 'divider', mb: 3 }}>
+            <Tabs value={resolvedTab} onChange={(_, v) => setTab(v as SettingsTabKey)}>
+              {visibleTabs.map((t) => (
+                <Tab key={t.key} value={t.key} label={t.label} sx={{ fontSize: 14, fontWeight: 500 }} />
+              ))}
+            </Tabs>
+          </Box>
 
-      {tab === 0 && <MasterDataTab />}
-      {tab === 1 && <FieldDefinitionsTab />}
-      {tab === 2 && <WorkflowsTab />}
-      {tab === 3 && <NotificationRulesTab />}
+          {resolvedTab === 'master_data' && canViewMasterData && <MasterDataTab />}
+          {resolvedTab === 'fields' && canViewMasterData && <FieldDefinitionsTab />}
+          {resolvedTab === 'workflows' && canViewWorkflows && <WorkflowsTab />}
+          {resolvedTab === 'notifications' && canViewNotificationRules && <NotificationRulesTab />}
+        </>
+      )}
     </PageContainer>
   );
 }

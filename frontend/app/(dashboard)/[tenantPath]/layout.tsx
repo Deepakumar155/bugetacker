@@ -3,6 +3,10 @@
 import { ReactNode, useEffect, useMemo, useState } from 'react';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Paper from '@mui/material/Paper';
+import Typography from '@mui/material/Typography';
+import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import AuthGuard from '@/components/auth/AuthGuard';
 import DashboardThemeProvider from '@/providers/DashboardThemeProvider';
 import { ToastProvider } from '@/components/feedback/Toast/Toast';
@@ -12,8 +16,10 @@ import { getAdminNav } from '@/config/navigation';
 import { useTenantCurrentUser } from '@/features/admin/auth/hooks/useTenantCurrentUser';
 import { useTenantLogout } from '@/features/admin/auth/hooks/useTenantLogout';
 import { ROUTES } from '@/lib/constants';
+import { hasAnyPermission, isAdminUser, PERMISSIONS } from '@/lib/permissions';
 import { slugFromTenantPath, tenantRoute } from '@/lib/tenant-path';
 import { getTenantSlug, setTenantSlug } from '@/lib/token-storage';
+import { formatRole } from '@/lib/utils';
 
 function AdminShell({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
@@ -28,7 +34,39 @@ function AdminShell({ children }: { children: ReactNode }) {
   const logout = useTenantLogout();
 
   const ownSlug = user?.tenantSlug || getTenantSlug();
-  const nav = useMemo(() => (ownSlug ? getAdminNav(ownSlug) : []), [ownSlug]);
+  const allNav = useMemo(() => (ownSlug ? getAdminNav(ownSlug) : []), [ownSlug]);
+  const visibleNav = useMemo(() => {
+    if (!user) return [];
+    return allNav.filter((item) => hasAnyPermission(user, item.requiredPermissions));
+  }, [allNav, user]);
+  const favoritesKey =
+    ownSlug && user?.email
+      ? `tenant:${ownSlug}:${user.email.toLowerCase()}`
+      : undefined;
+  const isAdmin = isAdminUser(user);
+  const showAdminHub =
+    isAdmin ||
+    visibleNav.some((i) => ['users', 'roles', 'approvals', 'settings'].includes(i.id));
+  const displayRole = user?.role ? formatRole(user.role) : 'Member';
+
+  const quickCreateAccess = useMemo(
+    () => ({
+      issue: hasAnyPermission(user, PERMISSIONS.issuesCreate),
+      project: hasAnyPermission(user, PERMISSIONS.projectsCreate),
+      team: hasAnyPermission(user, PERMISSIONS.teamsCreate),
+      time: hasAnyPermission(user, PERMISSIONS.timesheetsWrite),
+    }),
+    [user],
+  );
+
+  const matchedNavItem = useMemo(() => {
+    if (!pathname) return null;
+    return (
+      allNav.find(
+        (item) => pathname === item.href || pathname.startsWith(`${item.href}/`),
+      ) ?? null
+    );
+  }, [allNav, pathname]);
 
   useEffect(() => {
     if (user?.tenantSlug) setTenantSlug(user.tenantSlug);
@@ -50,34 +88,89 @@ function AdminShell({ children }: { children: ReactNode }) {
   }, [isError, ownSlug, router]);
 
   const blocked = isLoading || !ownSlug || wrongUrl || mustReset;
+  const routeDenied =
+    !blocked &&
+    Boolean(user) &&
+    pathname !== changePasswordPath &&
+    Boolean(matchedNavItem?.requiredPermissions) &&
+    !hasAnyPermission(user, matchedNavItem?.requiredPermissions);
 
   return (
     <DashboardThemeProvider>
       <ToastProvider>
         <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: 'background.default', color: 'text.primary' }}>
           <Sidebar
-            items={nav}
-            badge="TENANT ADMIN"
+            items={visibleNav}
+            badge={isAdmin ? 'TENANT ADMIN' : (displayRole || 'WORKSPACE').toUpperCase()}
+            showAdminHub={showAdminHub}
             collapsed={collapsed}
             onToggleCollapse={() => setCollapsed((c) => !c)}
             mobileOpen={mobileOpen}
             onMobileClose={() => setMobileOpen(false)}
-            userName={user?.name ?? user?.email ?? 'Admin'}
+            userName={user?.name ?? user?.email ?? 'Member'}
             userEmail={user?.email}
+            favoritesKey={favoritesKey}
             onLogout={() => logout.mutate()}
           />
 
           <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
             <Header
-              userName={user?.name ?? user?.email ?? 'Admin'}
+              userName={user?.name ?? user?.email ?? 'Member'}
               userEmail={user?.email}
-              userRole="Tenant Admin"
+              userRole={displayRole}
               onMenuClick={() => setMobileOpen(true)}
               onLogout={() => logout.mutate()}
               loggingOut={logout.isPending}
+              quickCreateAccess={quickCreateAccess}
             />
             <Box component="main" sx={{ flex: 1 }}>
-              {blocked ? null : children}
+              {blocked ? null : routeDenied ? (
+                <Box sx={{ display: 'grid', placeItems: 'center', minHeight: 'calc(100vh - 80px)', px: 3 }}>
+                  <Paper
+                    variant="outlined"
+                    sx={{
+                      maxWidth: 460,
+                      width: '100%',
+                      p: 4,
+                      textAlign: 'center',
+                      borderRadius: 3,
+                      display: 'grid',
+                      gap: 1.5,
+                      justifyItems: 'center',
+                    }}
+                  >
+                    <Box
+                      sx={{
+                        width: 48,
+                        height: 48,
+                        borderRadius: '50%',
+                        bgcolor: 'error.main',
+                        color: 'error.contrastText',
+                        display: 'grid',
+                        placeItems: 'center',
+                      }}
+                    >
+                      <LockOutlinedIcon />
+                    </Box>
+                    <Typography variant="h6" sx={{ fontWeight: 700 }}>
+                      Access Denied
+                    </Typography>
+                    <Typography sx={{ fontSize: 13.5, color: 'text.secondary' }}>
+                      Your role ({displayRole}) does not have permission to view{' '}
+                      <strong>{matchedNavItem?.label ?? 'this page'}</strong>.
+                    </Typography>
+                    <Button
+                      variant="contained"
+                      onClick={() => router.replace(tenantRoute(ownSlug, 'dashboard'))}
+                      sx={{ mt: 1, textTransform: 'none', fontWeight: 600 }}
+                    >
+                      Back to Dashboard
+                    </Button>
+                  </Paper>
+                </Box>
+              ) : (
+                children
+              )}
             </Box>
           </Box>
         </Box>

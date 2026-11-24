@@ -8,6 +8,7 @@ from core.dependencies import (
     get_current_user,
     get_current_tenant_id,
     require_any_permission,
+    TENANT_ADMIN_ROLE_NAMES,
 )
 from models.user import User
 from schemas.role import (
@@ -28,7 +29,7 @@ router = APIRouter()
     summary="Get all available system permissions grouped by category",
 )
 def get_permissions(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission("admin", "role:read", "role:manage")),
 ):
     return RoleService.get_permission_catalog()
 
@@ -41,7 +42,20 @@ def get_permissions(
 def list_roles(
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(
+        require_any_permission(
+            "admin",
+            "role:read",
+            "role:manage",
+            "user:read",
+            "user:create",
+            "user:manage",
+            "workflow:read",
+            "workflow:manage",
+            "approval:read",
+            "approval:manage",
+        )
+    ),
 ):
     return RoleService.list_roles(db=db, tenant_id=tenant_id)
 
@@ -70,7 +84,20 @@ def get_role(
     role_id: UUID,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(
+        require_any_permission(
+            "admin",
+            "role:read",
+            "role:manage",
+            "user:read",
+            "user:create",
+            "user:manage",
+            "workflow:read",
+            "workflow:manage",
+            "approval:read",
+            "approval:manage",
+        )
+    ),
 ):
     r = RoleService.get_role_by_id(db=db, role_id=role_id, tenant_id=tenant_id)
     # Count assigned users
@@ -86,7 +113,7 @@ def get_role(
         description=r.description,
         permissions=r.permissions or {},
         is_active=r.is_active,
-        is_system=(r.tenant_id is None),
+        is_system=((r.role_name or "").strip().lower() in TENANT_ADMIN_ROLE_NAMES),
         users_count=count,
         created_at=r.created_at,
         updated_at=r.updated_at,
@@ -134,7 +161,7 @@ def assign_user_role(
     body: UserRoleUpdate,
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_any_permission("admin", "user:manage")),
+    current_user: User = Depends(require_any_permission("admin", "user:manage", "role:manage")),
 ):
     user = RoleService.assign_user_role(
         db=db, user_id=user_id, new_role_id=body.role_id, tenant_id=tenant_id

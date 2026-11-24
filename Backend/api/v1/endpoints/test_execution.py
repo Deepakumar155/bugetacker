@@ -145,7 +145,7 @@ def transition_test_run(
     run_id: UUID,
     data: TestRunTransitionRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_any_permission("test_runs:update", "test:write", "admin")),
+    current_user: User = Depends(require_any_permission("test_runs:execute", "test_runs:update", "test:write", "admin")),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
     return TestRunService.transition_test_run(db, run_id, data, current_user, tenant_id)
@@ -181,7 +181,7 @@ def create_execution_result(
     run_id: UUID,
     data: TestExecutionResultCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_any_permission("test_results:create", "test:write", "admin")),
+    current_user: User = Depends(require_any_permission("test_runs:execute", "test_results:create", "test:write", "admin")),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
     return TestExecutionResultService.create_result(db, run_id, data, current_user, tenant_id)
@@ -200,7 +200,7 @@ def list_execution_results(
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_any_permission("test_results:read", "test:read", "admin")),
+    current_user: User = Depends(require_any_permission("test_runs:read", "test_runs:execute", "test_results:read", "test:read", "admin")),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
     items, total = TestExecutionResultService.list_results(
@@ -225,7 +225,7 @@ def get_execution_result(
     run_id: UUID,
     result_id: UUID,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_any_permission("test_results:read", "test:read", "admin")),
+    current_user: User = Depends(require_any_permission("test_runs:read", "test_runs:execute", "test_results:read", "test:read", "admin")),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
     return TestExecutionResultService.get_result_by_id(db, result_id, tenant_id)
@@ -242,7 +242,7 @@ def update_execution_result(
     result_id: UUID,
     data: TestExecutionResultUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_any_permission("test_results:update", "test:write", "admin")),
+    current_user: User = Depends(require_any_permission("test_runs:execute", "test_results:update", "test:write", "admin")),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
     return TestExecutionResultService.update_result(db, result_id, data, current_user, tenant_id)

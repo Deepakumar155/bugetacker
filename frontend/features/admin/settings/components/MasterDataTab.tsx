@@ -24,6 +24,8 @@ import ModalActions from '@/components/ui/Modal/ModalActions';
 import EmptyState from '@/components/data-display/EmptyState/EmptyState';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
+import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
+import { PERMISSIONS } from '@/lib/permissions';
 import { useMasterData, useCreateMasterDataOption } from '../hooks/useSettingsData';
 import type { MasterDataOption } from '../types/settings.types';
 
@@ -31,6 +33,9 @@ const CATEGORIES = ['ALL', 'PRIORITY', 'SEVERITY', 'ISSUE_TYPE', 'TEST_STATUS', 
 
 export default function MasterDataTab() {
   const toast = useToast();
+  const { canAny } = useTenantPermissions();
+  const canManage = canAny(PERMISSIONS.masterDataManage);
+
   const [selectedCat, setSelectedCat] = useState('ALL');
   const [addOpen, setAddOpen] = useState(false);
   const [form, setForm] = useState({
@@ -86,9 +91,11 @@ export default function MasterDataTab() {
             />
           ))}
         </Box>
-        <Button startIcon={<AddIcon />} size="small" onClick={() => setAddOpen(true)}>
-          Add Option
-        </Button>
+        {canManage && (
+          <Button startIcon={<AddIcon />} size="small" onClick={() => setAddOpen(true)}>
+            Add Option
+          </Button>
+        )}
       </Box>
 
       <Card sx={{ position: 'relative', overflow: 'hidden' }}>
@@ -142,61 +149,63 @@ export default function MasterDataTab() {
         </TableContainer>
       </Card>
 
-      <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add Master Data Option" width={480}>
-        <Box component="form" noValidate onSubmit={handleSave} sx={{ display: 'grid', gap: 2.5 }}>
-          <FormControl size="small" fullWidth>
-            <InputLabel>Category</InputLabel>
-            <Select
-              label="Category"
-              value={form.category}
-              onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}
-            >
-              {CATEGORIES.filter((c) => c !== 'ALL').map((cat) => (
-                <MenuItem key={cat} value={cat}>
-                  {cat}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
+      {canManage && (
+        <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add Master Data Option" width={480}>
+          <Box component="form" noValidate onSubmit={handleSave} sx={{ display: 'grid', gap: 2.5 }}>
+            <FormControl size="small" fullWidth>
+              <InputLabel>Category</InputLabel>
+              <Select
+                label="Category"
+                value={form.category}
+                onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}
+              >
+                {CATEGORIES.filter((c) => c !== 'ALL').map((cat) => (
+                  <MenuItem key={cat} value={cat}>
+                    {cat}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
 
-          <TextField
-            label="Name *"
-            size="small"
-            fullWidth
-            value={form.name}
-            onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-          />
-
-          <TextField
-            label="Code (optional)"
-            size="small"
-            fullWidth
-            placeholder="e.g. CRITICAL"
-            value={form.code}
-            onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))}
-          />
-
-          <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2 }}>
             <TextField
-              label="Color Hex"
+              label="Name *"
               size="small"
               fullWidth
-              value={form.color}
-              onChange={(e) => setForm((f) => ({ ...f, color: e.target.value }))}
+              value={form.name}
+              onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
             />
+
             <TextField
-              label="Display Order"
+              label="Code (optional)"
               size="small"
-              type="number"
               fullWidth
-              value={form.display_order}
-              onChange={(e) => setForm((f) => ({ ...f, display_order: Number(e.target.value) }))}
+              placeholder="e.g. CRITICAL"
+              value={form.code}
+              onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))}
             />
+
+            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2 }}>
+              <TextField
+                label="Color Hex"
+                size="small"
+                fullWidth
+                value={form.color}
+                onChange={(e) => setForm((f) => ({ ...f, color: e.target.value }))}
+              />
+              <TextField
+                label="Display Order"
+                size="small"
+                type="number"
+                fullWidth
+                value={form.display_order}
+                onChange={(e) => setForm((f) => ({ ...f, display_order: Number(e.target.value) }))}
+              />
+            </Box>
+
+            <ModalActions onCancel={() => setAddOpen(false)} submitLabel="Add Option" loading={createMutation.isPending} />
           </Box>
-
-          <ModalActions onCancel={() => setAddOpen(false)} submitLabel="Add Option" loading={createMutation.isPending} />
-        </Box>
-      </Modal>
+        </Modal>
+      )}
     </Box>
   );
 }

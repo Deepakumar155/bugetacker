@@ -70,7 +70,7 @@ def list_raw_master_data_options(
     category: Optional[MasterDataCategory] = Query(None),
     project_id: Optional[UUID] = Query(None),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission("admin", "master_data:read", "master_data:manage")),
     db: Session = Depends(get_db),
 ):
     """
@@ -93,7 +93,7 @@ def list_raw_master_data_options(
 def get_master_data_option(
     option_id: UUID,
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission("admin", "master_data:read", "master_data:manage")),
     db: Session = Depends(get_db),
 ):
     return MasterDataService.get_option_by_id(db=db, option_id=option_id)
@@ -197,7 +197,7 @@ def list_raw_field_definitions(
     entity_type: Optional[EntityType] = Query(None),
     project_id: Optional[UUID] = Query(None),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission("admin", "master_data:read", "master_data:manage")),
     db: Session = Depends(get_db),
 ):
     return FieldDefinitionService.list_raw_fields(
@@ -217,7 +217,7 @@ def list_raw_field_definitions(
 def get_field_definition(
     field_id: UUID,
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission("admin", "master_data:read", "master_data:manage")),
     db: Session = Depends(get_db),
 ):
     return FieldDefinitionService.get_field_by_id(db=db, field_id=field_id)

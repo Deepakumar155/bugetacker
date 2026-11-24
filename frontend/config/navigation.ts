@@ -13,6 +13,7 @@ import VerifiedOutlinedIcon from '@mui/icons-material/VerifiedOutlined';
 import AccessTimeOutlinedIcon from '@mui/icons-material/AccessTimeOutlined';
 import BarChartOutlinedIcon from '@mui/icons-material/BarChartOutlined';
 import { tenantRoute } from '@/lib/tenant-path';
+import { PERMISSIONS } from '@/lib/permissions';
 
 export const SIDEBAR_WIDTH = 270;
 export const SIDEBAR_COLLAPSED_WIDTH = 76;
@@ -28,6 +29,7 @@ export interface NavItem {
   category: string;
   hubs: HubType[];
   defaultFavorite?: boolean;
+  requiredPermissions?: readonly string[];
 }
 
 export const SUPER_ADMIN_NAV: NavItem[] = [
@@ -38,7 +40,6 @@ export const SUPER_ADMIN_NAV: NavItem[] = [
     icon: GridViewOutlinedIcon,
     category: 'MAIN',
     hubs: ['all', 'my_hub', 'admin'],
-    defaultFavorite: true,
   },
   {
     id: 'sa-tenants',
@@ -66,7 +67,6 @@ export const getAdminNav = (slug: string): NavItem[] => [
     icon: GridViewOutlinedIcon,
     category: 'MAIN',
     hubs: ['all', 'my_hub', 'admin'],
-    defaultFavorite: true,
   },
   {
     id: 'projects',
@@ -74,7 +74,8 @@ export const getAdminNav = (slug: string): NavItem[] => [
     href: tenantRoute(slug, 'projects'),
     icon: FolderOpenOutlinedIcon,
     category: 'WORK & DELIVERY',
-    hubs: ['all', 'admin'],
+    hubs: ['all', 'my_hub', 'admin'],
+    requiredPermissions: PERMISSIONS.projectsView,
   },
   {
     id: 'issues',
@@ -83,7 +84,7 @@ export const getAdminNav = (slug: string): NavItem[] => [
     icon: BugReportOutlinedIcon,
     category: 'WORK & DELIVERY',
     hubs: ['all', 'my_hub', 'admin'],
-    defaultFavorite: true,
+    requiredPermissions: PERMISSIONS.issuesView,
   },
   {
     id: 'timesheet',
@@ -92,6 +93,7 @@ export const getAdminNav = (slug: string): NavItem[] => [
     icon: AccessTimeOutlinedIcon,
     category: 'WORK & DELIVERY',
     hubs: ['all', 'my_hub', 'admin'],
+    requiredPermissions: PERMISSIONS.timesheetsView,
   },
   {
     id: 'test-management',
@@ -100,6 +102,7 @@ export const getAdminNav = (slug: string): NavItem[] => [
     icon: TaskAltOutlinedIcon,
     category: 'WORK & DELIVERY',
     hubs: ['all', 'my_hub', 'admin'],
+    requiredPermissions: [...PERMISSIONS.testCasesView, ...PERMISSIONS.testRunsView],
   },
   {
     id: 'teams',
@@ -108,6 +111,7 @@ export const getAdminNav = (slug: string): NavItem[] => [
     icon: GroupsOutlinedIcon,
     category: 'PEOPLE & TEAMS',
     hubs: ['all', 'my_hub', 'admin'],
+    requiredPermissions: PERMISSIONS.teamsView,
   },
   {
     id: 'users',
@@ -116,6 +120,7 @@ export const getAdminNav = (slug: string): NavItem[] => [
     icon: PeopleOutlinedIcon,
     category: 'PEOPLE & TEAMS',
     hubs: ['all', 'admin'],
+    requiredPermissions: PERMISSIONS.usersView,
   },
   {
     id: 'roles',
@@ -124,6 +129,7 @@ export const getAdminNav = (slug: string): NavItem[] => [
     icon: ShieldOutlinedIcon,
     category: 'GOVERNANCE & ADMIN',
     hubs: ['all', 'admin'],
+    requiredPermissions: PERMISSIONS.rolesView,
   },
   {
     id: 'approvals',
@@ -132,6 +138,7 @@ export const getAdminNav = (slug: string): NavItem[] => [
     icon: VerifiedOutlinedIcon,
     category: 'GOVERNANCE & ADMIN',
     hubs: ['all', 'my_hub', 'admin'],
+    requiredPermissions: PERMISSIONS.approvalsView,
   },
   {
     id: 'settings',
@@ -140,6 +147,7 @@ export const getAdminNav = (slug: string): NavItem[] => [
     icon: SettingsOutlinedIcon,
     category: 'GOVERNANCE & ADMIN',
     hubs: ['all', 'admin'],
+    requiredPermissions: PERMISSIONS.settingsView,
   },
   {
     id: 'analytics',
@@ -148,6 +156,6 @@ export const getAdminNav = (slug: string): NavItem[] => [
     icon: BarChartOutlinedIcon,
     category: 'INSIGHT',
     hubs: ['all', 'my_hub', 'admin'],
-    defaultFavorite: true,
+    requiredPermissions: PERMISSIONS.analyticsView,
   },
 ];

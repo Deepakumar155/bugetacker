@@ -129,6 +129,9 @@ class TestCaseCreate(TestCaseBase):
     project_id: Optional[UUID] = None
     test_suite_id: Optional[UUID] = None
     suite_id: Optional[UUID] = None
+    sprint_id: Optional[UUID] = None
+    milestone_id: Optional[UUID] = None
+    project_module_id: Optional[UUID] = None
     workflow_id: Optional[UUID] = None
     current_state_id: Optional[UUID] = None
     steps: Optional[List[TestStepCreate]] = None
@@ -142,6 +145,9 @@ class TestCaseUpdate(BaseModel):
     expected_results: Optional[str] = None
     test_suite_id: Optional[UUID] = None
     suite_id: Optional[UUID] = None
+    sprint_id: Optional[UUID] = None
+    milestone_id: Optional[UUID] = None
+    project_module_id: Optional[UUID] = None
     priority_id: Optional[UUID] = None
     priority: Optional[str] = None
     execution_type_id: Optional[UUID] = None
@@ -164,13 +170,24 @@ class TestCaseResponse(BaseModel):
     id: UUID
     tenant_id: UUID
     project_id: UUID
+    project_name: Optional[str] = None
+    project_key: Optional[str] = None
     test_suite_id: UUID
+    suite_name: Optional[str] = None
+    sprint_id: Optional[UUID] = None
+    sprint_name: Optional[str] = None
+    milestone_id: Optional[UUID] = None
+    milestone_name: Optional[str] = None
+    project_module_id: Optional[UUID] = None
+    module_name: Optional[str] = None
     case_key: str
     case_number: int
     title: str
     preconditions: Optional[str] = None
     priority_id: UUID
+    priority_name: Optional[str] = None
     execution_type_id: UUID
+    execution_type_name: Optional[str] = None
     workflow_id: UUID
     current_state_id: UUID
     estimated_duration_sec: int

@@ -28,6 +28,7 @@ interface UsersTableProps {
   users: TenantUser[];
   loading: boolean;
   togglingId: string | null;
+  canManage?: boolean;
   onToggleStatus: (user: TenantUser) => void;
   onEdit: (user: TenantUser) => void;
   onResetPassword: (user: TenantUser) => void;
@@ -54,57 +55,64 @@ function ActionMenu({ user, onEdit, onResetPassword }: { user: TenantUser; onEdi
   );
 }
 
-export default function UsersTable({ users, loading, togglingId, onToggleStatus, onEdit, onResetPassword }: UsersTableProps) {
+export default function UsersTable({ users, loading, togglingId, canManage = true, onToggleStatus, onEdit, onResetPassword }: UsersTableProps) {
   const columns = useMemo<Column<TenantUser>[]>(
-    () => [
-      {
-        key: 'user',
-        header: 'User',
-        width: '28%',
-        render: (u) => <AvatarCell name={u.name} subtitle={u.email} />,
-      },
-      {
-        key: 'role',
-        header: 'Role',
-        render: (u) => {
-          const tone = ROLE_TONE[u.role.toLowerCase()] ?? 'blue';
-          const label = u.role.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-          return <Badge label={label} tone={tone} />;
+    () => {
+      const cols: Column<TenantUser>[] = [
+        {
+          key: 'user',
+          header: 'User',
+          width: '28%',
+          render: (u) => <AvatarCell name={u.name} subtitle={u.email} />,
         },
-      },
-      {
-        key: 'phone',
-        header: 'Phone',
-        render: (u) => (
-          <Typography sx={{ fontSize: 14, color: 'text.secondary' }}>{u.phone || '-'}</Typography>
-        ),
-      },
-      {
-        key: 'status',
-        header: 'Status',
-        render: (u) => (
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <Badge label={u.isActive ? 'Active' : 'Inactive'} tone={u.isActive ? 'green' : 'red'} dot />
-            <Switch
-              size="small"
-              color="success"
-              checked={u.isActive}
-              disabled={u.role === 'admin' || togglingId === u.id}
-              onChange={() => onToggleStatus(u)}
-              slotProps={{ input: { 'aria-label': `Toggle ${u.name} status` } }}
-            />
-          </Box>
-        ),
-      },
-      { key: 'created', header: 'Added', render: (u) => <Typography sx={{ fontSize: 14 }}>{formatDate(u.createdAt)}</Typography> },
-      {
-        key: 'actions',
-        header: '',
-        align: 'right' as const,
-        render: (u) => <ActionMenu user={u} onEdit={onEdit} onResetPassword={onResetPassword} />,
-      },
-    ],
-    [togglingId, onToggleStatus, onEdit, onResetPassword],
+        {
+          key: 'role',
+          header: 'Role',
+          render: (u) => {
+            const tone = ROLE_TONE[u.role.toLowerCase()] ?? 'blue';
+            const label = u.role.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+            return <Badge label={label} tone={tone} />;
+          },
+        },
+        {
+          key: 'phone',
+          header: 'Phone',
+          render: (u) => (
+            <Typography sx={{ fontSize: 14, color: 'text.secondary' }}>{u.phone || '-'}</Typography>
+          ),
+        },
+        {
+          key: 'status',
+          header: 'Status',
+          render: (u) => (
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              <Badge label={u.isActive ? 'Active' : 'Inactive'} tone={u.isActive ? 'green' : 'red'} dot />
+              {canManage && (
+                <Switch
+                  size="small"
+                  color="success"
+                  checked={u.isActive}
+                  disabled={u.role === 'admin' || togglingId === u.id}
+                  onChange={() => onToggleStatus(u)}
+                  slotProps={{ input: { 'aria-label': `Toggle ${u.name} status` } }}
+                />
+              )}
+            </Box>
+          ),
+        },
+        { key: 'created', header: 'Added', render: (u) => <Typography sx={{ fontSize: 14 }}>{formatDate(u.createdAt)}</Typography> },
+      ];
+      if (canManage) {
+        cols.push({
+          key: 'actions',
+          header: '',
+          align: 'right' as const,
+          render: (u) => <ActionMenu user={u} onEdit={onEdit} onResetPassword={onResetPassword} />,
+        });
+      }
+      return cols;
+    },
+    [togglingId, canManage, onToggleStatus, onEdit, onResetPassword],
   );
 
   return (

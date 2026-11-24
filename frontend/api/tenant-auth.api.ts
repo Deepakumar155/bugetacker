@@ -20,6 +20,7 @@ interface RawTenantUser {
   last_name?: string;
   email: string;
   role?: string;
+  permissions?: Record<string, boolean>;
   tenant_id?: string | number;
   tenant_name?: string;
   tenant_slug?: string;
@@ -37,7 +38,8 @@ function toTenantUser(data: RawTenantUser): TenantAdminUser {
     id: String(data.id),
     name: data.name ?? ([data.first_name, data.last_name].filter(Boolean).join(' ') || data.email),
     email: data.email,
-    role: data.role ?? 'admin',
+    role: data.role ?? 'member',
+    permissions: data.permissions ?? {},
     tenantId: String(data.tenant_id ?? ''),
     tenantName,
     tenantSlug: data.tenant_slug ?? (slugify(tenantName) || String(data.tenant_id ?? '')),
