@@ -103,6 +103,12 @@ export interface Workflow {
   transitions?: WorkflowTransition[];
 }
 
+export interface WorkflowDefaultSummaryItem {
+  entity_type: WorkflowEntityType | string;
+  is_system_default: boolean;
+  workflow: Workflow;
+}
+
 export interface NotificationRule {
   id: string;
   tenant_id?: string;

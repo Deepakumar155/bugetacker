@@ -78,7 +78,13 @@ function AdminShell({ children }: { children: ReactNode }) {
   }, [wrongUrl, ownSlug, router]);
 
   const changePasswordPath = ownSlug ? tenantRoute(ownSlug, 'change-password') : null;
+  const isChangePasswordRoute = Boolean(
+    (changePasswordPath && pathname === changePasswordPath) ||
+      pathname?.endsWith('/change-password'),
+  );
   const mustReset = !!user?.mustResetPassword && pathname !== changePasswordPath;
+  const isForcedResetScreen = !!user?.mustResetPassword && isChangePasswordRoute;
+
   useEffect(() => {
     if (mustReset && changePasswordPath) router.replace(changePasswordPath);
   }, [mustReset, changePasswordPath, router]);
@@ -87,7 +93,15 @@ function AdminShell({ children }: { children: ReactNode }) {
     if (isError && !ownSlug) router.replace(ROUTES.admin.login);
   }, [isError, ownSlug, router]);
 
-  const blocked = isLoading || !ownSlug || wrongUrl || mustReset;
+  if (mustReset || (isLoading && isChangePasswordRoute)) {
+    return <Box sx={{ minHeight: '100vh', bgcolor: '#F8FAFC' }} />;
+  }
+
+  if (isForcedResetScreen) {
+    return <ToastProvider>{children}</ToastProvider>;
+  }
+
+  const blocked = isLoading || !ownSlug || wrongUrl;
   const routeDenied =
     !blocked &&
     Boolean(user) &&

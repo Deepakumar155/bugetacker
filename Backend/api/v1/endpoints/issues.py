@@ -16,6 +16,8 @@ from schemas.issue import (
     IssueCreate,
     IssueUpdate,
     IssueTransitionRequest,
+    IssueApprovalRequestCreate,
+    IssueValidTransitionResponse,
     IssueResponse,
     IssueDetailResponse,
     PaginatedIssuesResponse,
@@ -24,11 +26,13 @@ from schemas.issue import (
     IssueCommentResponse,
     IssueHistoryResponse,
 )
+from schemas.workflow import WorkflowApprovalListItem
 from services.issue_service import (
     IssueService,
     IssueCommentService,
     IssueHistoryService,
 )
+from services.workflow_service import WorkflowApprovalService
 from services.time_log_service import TimeLogService
 from schemas.time_log import TimeLogResponse
 
@@ -183,6 +187,91 @@ def transition_issue(
         data=data,
         current_user=current_user,
         tenant_id=tenant_id,
+    )
+
+
+@router.get(
+    "/{issue_id}/transitions/valid",
+    response_model=List[IssueValidTransitionResponse],
+    summary="Get valid workflow transitions for an issue enriched with approval config",
+)
+def get_issue_valid_transitions(
+    issue_id: UUID,
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(
+        require_any_permission(
+            "admin",
+            "issue:read",
+            "issue:create",
+            "issue:update",
+            "issue:transition",
+            "issue:comment",
+            "issue:delete",
+            "issue:manage",
+        )
+    ),
+    db: Session = Depends(get_db),
+):
+    return IssueService.get_valid_transitions_for_issue(
+        db=db,
+        issue_id=issue_id,
+        tenant_id=tenant_id,
+    )
+
+
+@router.post(
+    "/{issue_id}/request-approval",
+    response_model=List[WorkflowApprovalListItem],
+    status_code=status.HTTP_201_CREATED,
+    summary="Submit multi-step approval request for an approval-gated transition",
+)
+def request_issue_transition_approval(
+    issue_id: UUID,
+    data: IssueApprovalRequestCreate,
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(require_any_permission("admin", "issue:transition", "issue:manage")),
+    db: Session = Depends(get_db),
+):
+    return IssueService.request_transition_approval(
+        db=db,
+        issue_id=issue_id,
+        data=data,
+        current_user=current_user,
+        tenant_id=tenant_id,
+    )
+
+
+@router.get(
+    "/{issue_id}/approvals",
+    response_model=List[WorkflowApprovalListItem],
+    summary="List approval requests for an issue",
+)
+def list_issue_approvals(
+    issue_id: UUID,
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(
+        require_any_permission(
+            "admin",
+            "issue:read",
+            "issue:create",
+            "issue:update",
+            "issue:transition",
+            "issue:comment",
+            "issue:delete",
+            "issue:manage",
+            "approval:read",
+            "approval:manage",
+        )
+    ),
+    db: Session = Depends(get_db),
+):
+    IssueService.get_issue_by_id(db=db, issue_id=issue_id, tenant_id=tenant_id)
+    return WorkflowApprovalService.list_approvals(
+        db=db,
+        tenant_id=tenant_id,
+        current_user=current_user,
+        status_filter="ALL",
+        issue_id=issue_id,
     )
 
 

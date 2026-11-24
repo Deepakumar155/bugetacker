@@ -43,6 +43,18 @@ export async function transitionIssue(id: string, body: Record<string, unknown>)
   return api.post<unknown>(ENDPOINTS.issues.transition(id), body);
 }
 
+export async function getIssueValidTransitions(id: string) {
+  return api.get(ENDPOINTS.issues.validTransitions(id));
+}
+
+export async function requestIssueTransitionApproval(id: string, body: Record<string, unknown>) {
+  return api.post<unknown>(ENDPOINTS.issues.requestApproval(id), body);
+}
+
+export async function getIssueApprovals(id: string) {
+  return api.get(ENDPOINTS.issues.approvals(id));
+}
+
 // ---- Issue Comments ----
 
 export async function getIssueComments(id: string) {

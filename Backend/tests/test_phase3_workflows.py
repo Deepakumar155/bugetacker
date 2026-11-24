@@ -873,3 +873,86 @@ def test_api_clone_global_workflow_for_tenant(db_session: Session, test_tenant: 
         assert del_resp.status_code == 204
     finally:
         app.dependency_overrides.clear()
+
+
+def test_api_default_workflow_switching_and_revert(db_session: Session, test_tenant: Tenant, roles_and_users):
+    """Enforces single active default per scope, switches between custom workflows, and reverts to System Default cleanly."""
+    admin_user = roles_and_users["admin_user"]
+    global_bug_wf = db_session.query(Workflow).filter(
+        Workflow.tenant_id.is_(None),
+        Workflow.entity_type == "BUG",
+        Workflow.is_active.is_(True),
+    ).first()
+    assert global_bug_wf is not None
+
+    app.dependency_overrides[get_current_tenant_id] = lambda: test_tenant.id
+    app.dependency_overrides[get_current_user] = lambda: admin_user
+    client = TestClient(app)
+
+    created_ids = []
+    try:
+        # 1. Verify /workflows/defaults starts on system defaults for all 4 entity types
+        defs_resp = client.get("/api/v1/workflows/defaults")
+        assert defs_resp.status_code == 200
+        defs_map = {item["entity_type"]: item for item in defs_resp.json()}
+        assert set(defs_map.keys()) == {"BUG", "ISSUE", "TEST_CASE", "TEST_RUN"}
+        assert defs_map["BUG"]["is_system_default"] is True
+        assert defs_map["BUG"]["workflow"]["id"] == str(global_bug_wf.id)
+
+        # 2. Clone two custom BUG workflows; cloning second as default clears first's is_default
+        wf1_resp = client.post(
+            f"/api/v1/workflows/{global_bug_wf.id}/clone",
+            json={"name": f"Custom Bug A {uuid.uuid4().hex[:5]}", "is_default": True},
+        )
+        assert wf1_resp.status_code == 201
+        wf1 = wf1_resp.json()
+        created_ids.append(wf1["id"])
+        assert wf1["is_default"] is True
+
+        wf2_resp = client.post(
+            f"/api/v1/workflows/{global_bug_wf.id}/clone",
+            json={"name": f"Custom Bug B {uuid.uuid4().hex[:5]}", "is_default": True},
+        )
+        assert wf2_resp.status_code == 201
+        wf2 = wf2_resp.json()
+        created_ids.append(wf2["id"])
+        assert wf2["is_default"] is True
+
+        # Check wf1 lost is_default flag and /defaults resolves wf2
+        wf1_after = client.get(f"/api/v1/workflows/{wf1['id']}").json()
+        assert wf1_after["is_default"] is False
+        defs_after_clone = {item["entity_type"]: item for item in client.get("/api/v1/workflows/defaults").json()}
+        assert defs_after_clone["BUG"]["is_system_default"] is False
+        assert defs_after_clone["BUG"]["workflow"]["id"] == wf2["id"]
+
+        # 3. Switch default back to wf1 via POST /{id}/set-default
+        switch_resp = client.post(f"/api/v1/workflows/{wf1['id']}/set-default")
+        assert switch_resp.status_code == 200
+        assert switch_resp.json()["is_default"] is True
+        wf2_after = client.get(f"/api/v1/workflows/{wf2['id']}").json()
+        assert wf2_after["is_default"] is False
+
+        # 4. Draft workflow without initial state cannot be set as default
+        draft_resp = client.post(
+            "/api/v1/workflows",
+            json={"name": f"Empty Draft {uuid.uuid4().hex[:5]}", "entity_type": "BUG", "is_default": False},
+        )
+        assert draft_resp.status_code == 201
+        draft_id = draft_resp.json()["id"]
+        created_ids.append(draft_id)
+        fail_default = client.post(f"/api/v1/workflows/{draft_id}/set-default")
+        assert fail_default.status_code == 400
+
+        # 5. Revert BUG back to Global System Default
+        revert_resp = client.post(f"/api/v1/workflows/{global_bug_wf.id}/set-default")
+        assert revert_resp.status_code == 200
+        defs_reverted = {item["entity_type"]: item for item in client.get("/api/v1/workflows/defaults").json()}
+        assert defs_reverted["BUG"]["is_system_default"] is True
+        assert defs_reverted["BUG"]["workflow"]["id"] == str(global_bug_wf.id)
+
+        resolved_bug = client.get("/api/v1/workflows/resolve?entity_type=BUG").json()
+        assert resolved_bug["id"] == str(global_bug_wf.id)
+    finally:
+        for wid in created_ids:
+            client.delete(f"/api/v1/workflows/{wid}")
+        app.dependency_overrides.clear()

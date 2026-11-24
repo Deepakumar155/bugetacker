@@ -71,6 +71,10 @@ export async function getWorkflows(params?: Record<string, unknown>) {
   return api.get(ENDPOINTS.workflows.list, { params });
 }
 
+export async function getWorkflowDefaults(params?: Record<string, unknown>) {
+  return api.get(ENDPOINTS.workflows.defaults, { params });
+}
+
 export async function getWorkflow(id: string) {
   return api.get(ENDPOINTS.workflows.detail(id));
 }
@@ -87,6 +91,10 @@ export async function createWorkflow(body: Record<string, unknown>) {
 
 export async function cloneWorkflow(id: string, body: Record<string, unknown> = {}) {
   return api.post<unknown>(ENDPOINTS.workflows.clone(id), body);
+}
+
+export async function setDefaultWorkflow(id: string) {
+  return api.post<unknown>(ENDPOINTS.workflows.setDefault(id));
 }
 
 export async function updateWorkflow(id: string, body: Record<string, unknown>) {

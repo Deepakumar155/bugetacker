@@ -1,11 +1,13 @@
 from typing import Optional, List, Tuple, Dict, Any
-from uuid import UUID
+from uuid import UUID, uuid4
 from datetime import datetime, timezone
 from fastapi import HTTPException, status
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from models.user import User
+from models.role import Role
+from models.approval_config import ApprovalConfig
 from models.issue import Issue, IssueComment, IssueHistory, IssueAssignee, IssueTeam
 from models.project import Project, ProjectModule
 from models.tenant import Tenant
@@ -14,6 +16,7 @@ from schemas.issue import (
     IssueCreate,
     IssueUpdate,
     IssueTransitionRequest,
+    IssueApprovalRequestCreate,
     IssueCommentCreate,
     IssueCommentUpdate,
 )
@@ -27,11 +30,101 @@ from repositories.workflow_repository import (
     WorkflowTransitionRepository,
     WorkflowApprovalRepository,
 )
-from services.workflow_service import WorkflowService
+from services.workflow_service import WorkflowService, WorkflowApprovalService, WorkflowTransitionService
 from services.master_data_service import (
     MasterDataService,
     FieldDefinitionService,
 )
+
+
+def _find_matching_approval_config(
+    db: Session,
+    tenant_id: UUID,
+    entity_type: str,
+    trans: WorkflowTransition,
+    from_state,
+    to_state,
+) -> Optional[ApprovalConfig]:
+    configs = (
+        db.query(ApprovalConfig)
+        .filter(
+            ApprovalConfig.tenant_id == tenant_id,
+            ApprovalConfig.entity_type == entity_type,
+            ApprovalConfig.is_active.is_(True),
+        )
+        .all()
+    )
+    if not configs:
+        return None
+
+    trans_name_lower = (trans.name or "").strip().lower()
+    trans_name_snake = trans_name_lower.replace(" ", "_")
+
+    # 1. Exact transition name match takes top precedence
+    for cfg in configs:
+        ev = (cfg.event_name or "").strip().lower()
+        if ev in (trans_name_lower, trans_name_snake):
+            return cfg
+
+    # 2. Semantic lifecycle event match
+    semantic_events = set()
+    if to_state and to_state.state_category == "CLOSED":
+        semantic_events.add("close")
+    if to_state and to_state.state_category == "RESOLVED":
+        semantic_events.add("resolve")
+    if from_state and from_state.state_category == "CLOSED":
+        semantic_events.add("reopen")
+    if "critical" in trans_name_lower:
+        semantic_events.add("mark_critical")
+
+    for cfg in configs:
+        ev = (cfg.event_name or "").strip().lower()
+        if ev in semantic_events:
+            return cfg
+
+    return None
+
+
+def _resolve_config_steps(cfg: ApprovalConfig, db: Session) -> List[Dict[str, Any]]:
+    raw_steps = list(cfg.approval_steps or [])
+    if not raw_steps and cfg.approver_role_ids:
+        raw_steps = [
+            {
+                "step_order": 1,
+                "rule_type": "ALL" if cfg.require_all else "ANY",
+                "approver_role_ids": list(cfg.approver_role_ids),
+            }
+        ]
+
+    all_role_uuids: List[UUID] = []
+    for st in raw_steps:
+        for rid in (st.get("approver_role_ids") or []):
+            try:
+                all_role_uuids.append(UUID(str(rid)))
+            except (ValueError, TypeError):
+                pass
+    role_map: Dict[str, Role] = {}
+    if all_role_uuids:
+        for r in db.query(Role).filter(Role.id.in_(all_role_uuids)).all():
+            role_map[str(r.id)] = r
+
+    resolved: List[Dict[str, Any]] = []
+    for idx, st in enumerate(sorted(raw_steps, key=lambda x: int(x.get("step_order", 1))), start=1):
+        role_objs = []
+        for rid in (st.get("approver_role_ids") or []):
+            r = role_map.get(str(rid))
+            if r:
+                role_objs.append(r)
+        if role_objs:
+            resolved.append(
+                {
+                    "step_order": idx,
+                    "rule_type": str(st.get("rule_type") or "ANY").upper(),
+                    "role_ids": [r.id for r in role_objs],
+                    "role_names": [r.role_name for r in role_objs],
+                }
+            )
+    return resolved
 
 
 class IssueService:
@@ -522,9 +615,31 @@ class IssueService:
                     detail="Your role is not authorized to execute this transition"
                 )
 
-        # 4. Check approval requirement
-        if trans.requires_approval:
-            # Check latest batch for this transition and issue
+        # 4. Check approval requirement (workflow flag OR active ApprovalConfig rule)
+        matching_cfg = _find_matching_approval_config(
+            db=db,
+            tenant_id=tenant_id,
+            entity_type=issue.issue_category,
+            trans=trans,
+            from_state=from_state,
+            to_state=to_state,
+        )
+        if trans.requires_approval or matching_cfg is not None:
+            pending_row = (
+                db.query(WorkflowApproval)
+                .filter(
+                    WorkflowApproval.issue_id == issue.id,
+                    WorkflowApproval.transition_id == trans.id,
+                    WorkflowApproval.approval_status == "PENDING",
+                )
+                .first()
+            )
+            if pending_row:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="This transition is already pending approval.",
+                )
+
             batches = db.query(WorkflowApproval).filter(
                 WorkflowApproval.issue_id == issue.id,
                 WorkflowApproval.transition_id == trans.id,
@@ -533,7 +648,7 @@ class IssueService:
             if not batches:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="This transition requires approval. Please submit for approval first."
+                    detail="This transition requires approval. Please request approval first."
                 )
 
             latest_batch_id = batches[0].approval_batch_id
@@ -541,8 +656,22 @@ class IssueService:
 
             has_pending = any(r.approval_status == "PENDING" for r in batch_rows)
             has_rejection = any(r.approval_status == "REJECTED" for r in batch_rows)
+            has_cancelled = any(r.approval_status == "CANCELLED" for r in batch_rows)
 
-            if has_pending or has_rejection:
+            last_state_change = (
+                db.query(IssueHistory)
+                .filter(
+                    IssueHistory.issue_id == issue.id,
+                    IssueHistory.field_name == "current_state_id",
+                )
+                .order_by(IssueHistory.created_at.desc())
+                .first()
+            )
+            stale_batch = bool(
+                last_state_change and batches[0].created_at < last_state_change.created_at
+            )
+
+            if has_pending or has_rejection or has_cancelled or stale_batch:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Approval process has not been completed successfully for this transition."
@@ -599,6 +728,189 @@ class IssueService:
             db.refresh(issue)
 
         return issue
+
+    @staticmethod
+    def get_valid_transitions_for_issue(
+        db: Session,
+        issue_id: UUID,
+        tenant_id: UUID,
+    ) -> List[Dict[str, Any]]:
+        issue = IssueService.get_issue_by_id(db, issue_id, tenant_id=tenant_id)
+        from_state = WorkflowStateRepository.get_by_id(db, issue.current_state_id)
+        transitions = WorkflowTransitionService.get_valid_transitions(
+            db=db,
+            workflow_id=issue.workflow_id,
+            from_state_id=issue.current_state_id,
+        )
+        pending_trans_ids = {
+            row[0]
+            for row in db.query(WorkflowApproval.transition_id)
+            .filter(
+                WorkflowApproval.issue_id == issue.id,
+                WorkflowApproval.approval_status == "PENDING",
+            )
+            .all()
+        }
+
+        enriched: List[Dict[str, Any]] = []
+        for tr in transitions:
+            to_state = WorkflowStateRepository.get_by_id(db, tr.to_state_id)
+            cfg = _find_matching_approval_config(
+                db=db,
+                tenant_id=tenant_id,
+                entity_type=issue.issue_category,
+                trans=tr,
+                from_state=from_state,
+                to_state=to_state,
+            )
+            steps_preview: List[Dict[str, Any]] = []
+            if cfg:
+                steps_preview = [
+                    {
+                        "step_order": st["step_order"],
+                        "rule_type": st["rule_type"],
+                        "approver_roles": st["role_names"],
+                    }
+                    for st in _resolve_config_steps(cfg, db)
+                ]
+            enriched.append(
+                {
+                    "id": tr.id,
+                    "workflow_id": tr.workflow_id,
+                    "from_state_id": tr.from_state_id,
+                    "to_state_id": tr.to_state_id,
+                    "name": tr.name,
+                    "allowed_roles": list(tr.allowed_roles or []),
+                    "required_fields": list(tr.required_fields or []),
+                    "requires_approval": bool(tr.requires_approval or cfg is not None),
+                    "approval_rules": dict(tr.approval_rules or {}),
+                    "approval_steps": steps_preview,
+                    "has_pending_approval": tr.id in pending_trans_ids,
+                }
+            )
+        return enriched
+
+    @staticmethod
+    def request_transition_approval(
+        db: Session,
+        issue_id: UUID,
+        data: IssueApprovalRequestCreate,
+        current_user: User,
+        tenant_id: UUID,
+    ) -> List[Dict[str, Any]]:
+        issue = IssueService.get_issue_by_id(db, issue_id, tenant_id=tenant_id)
+        trans = WorkflowTransitionRepository.get_by_id(db, data.transition_id)
+        if not trans:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transition not found")
+        if trans.workflow_id != issue.workflow_id or trans.from_state_id != issue.current_state_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Transition is not valid for the current state of this issue",
+            )
+
+        from_state = WorkflowStateRepository.get_by_id(db, issue.current_state_id)
+        to_state = WorkflowStateRepository.get_by_id(db, trans.to_state_id)
+        cfg = _find_matching_approval_config(
+            db=db,
+            tenant_id=tenant_id,
+            entity_type=issue.issue_category,
+            trans=trans,
+            from_state=from_state,
+            to_state=to_state,
+        )
+        if not (trans.requires_approval or cfg is not None):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="This transition does not require approval",
+            )
+
+        existing_pending = (
+            db.query(WorkflowApproval)
+            .filter(
+                WorkflowApproval.issue_id == issue.id,
+                WorkflowApproval.transition_id == trans.id,
+                WorkflowApproval.approval_status == "PENDING",
+            )
+            .first()
+        )
+        if existing_pending:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An approval request is already pending for this transition",
+            )
+
+        steps: List[Dict[str, Any]] = []
+        if cfg:
+            steps = _resolve_config_steps(cfg, db)
+        else:
+            # Fallback to tenant Admin role when workflow flag is set without ApprovalConfig
+            admin_role = (
+                db.query(Role)
+                .filter(Role.tenant_id == tenant_id, Role.is_active.is_(True))
+                .all()
+            )
+            matched_admins = [
+                r for r in admin_role if (r.permissions or {}).get("admin") is True
+            ]
+            if matched_admins:
+                steps = [
+                    {
+                        "step_order": 1,
+                        "rule_type": "ANY",
+                        "role_ids": [matched_admins[0].id],
+                        "role_names": [matched_admins[0].role_name],
+                    }
+                ]
+
+        if not steps:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No approver roles are configured for this transition rule",
+            )
+
+        batch_id = uuid4()
+        rows: List[WorkflowApproval] = []
+        for st in steps:
+            for rid in st["role_ids"]:
+                rows.append(
+                    WorkflowApproval(
+                        tenant_id=tenant_id,
+                        approval_batch_id=batch_id,
+                        issue_id=issue.id,
+                        test_run_id=None,
+                        transition_id=trans.id,
+                        step_order=st["step_order"],
+                        rule_type=st["rule_type"],
+                        approver_role_id=rid,
+                        approver_user_id=None,
+                        submitter_id=current_user.id,
+                        approval_status="PENDING",
+                    )
+                )
+
+        WorkflowApprovalRepository.create_batch(db, rows)
+
+        if data.comment and data.comment.strip():
+            from_label = from_state.name if from_state else "Current"
+            to_label = to_state.name if to_state else "Next"
+            IssueCommentRepository.create(
+                db,
+                IssueComment(
+                    tenant_id=tenant_id,
+                    issue_id=issue.id,
+                    user_id=current_user.id,
+                    comment_body=f"[Approval Requested: {trans.name} ({from_label} → {to_label})] {data.comment.strip()}",
+                    is_internal=False,
+                ),
+            )
+
+        return WorkflowApprovalService.list_approvals(
+            db=db,
+            tenant_id=tenant_id,
+            current_user=current_user,
+            status_filter="ALL",
+            issue_id=issue.id,
+        )
 
     @staticmethod
     def soft_delete_issue(

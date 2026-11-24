@@ -23,6 +23,12 @@ export interface WorkflowStateItem {
   sort_order: number;
 }
 
+export interface IssueApprovalStepPreview {
+  step_order: number;
+  rule_type: string;
+  approver_roles: string[];
+}
+
 export interface WorkflowTransitionItem {
   id: string;
   workflow_id: string;
@@ -33,6 +39,8 @@ export interface WorkflowTransitionItem {
   required_fields: string[];
   requires_approval: boolean;
   approval_rules?: Record<string, unknown>;
+  approval_steps?: IssueApprovalStepPreview[];
+  has_pending_approval?: boolean;
 }
 
 export interface IssueWorkflowDetail {

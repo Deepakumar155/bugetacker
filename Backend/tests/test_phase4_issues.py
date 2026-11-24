@@ -18,7 +18,8 @@ from models.user import User
 from models.role import Role
 from models.tenant import Tenant
 from models.issue import Issue, IssueComment, IssueHistory
-from models.workflow import Workflow, WorkflowState, WorkflowTransition
+from models.approval_config import ApprovalConfig
+from models.workflow import Workflow, WorkflowState, WorkflowTransition, WorkflowApproval
 from models.master_data import MasterDataOption
 from schemas.issue import (
     IssueCreate,
@@ -1246,6 +1247,160 @@ class TestIssueAPI:
         body = resp.json()
         assert body["id"] == str(bug_workflow.id)
         assert len(body["states"]) >= 1
+
+    def test_multistep_approval_config_enforced_sequentially_on_bug_close(
+        self, db_session, test_tenant, test_project, roles_and_users,
+        global_master_data, bug_workflow
+    ):
+        """2-step ApprovalConfig (Step 1: Dev -> Step 2: Admin) gates Close Bug, blocks out-of-order decision, and auto-closes on final approval."""
+        mdo = {cat: opts[0] for cat, opts in global_master_data.items()}
+        admin_user = roles_and_users["admin_user"]
+        dev_user = roles_and_users["dev_user"]
+        admin_role = roles_and_users["admin_role"]
+        dev_role = roles_and_users["dev_role"]
+
+        hr_role = Role(
+            id=uuid.uuid4(),
+            tenant_id=test_tenant.id,
+            role_name="HR",
+            description="HR Approver",
+            permissions={"issue:read": True},
+            is_active=True,
+        )
+        db_session.add(hr_role)
+        db_session.flush()
+        hr_user = User(
+            id=uuid.uuid4(),
+            tenant_id=test_tenant.id,
+            email=f"hr-p4-{uuid.uuid4().hex[:6]}@example.com",
+            password_hash="dummy_hash",
+            first_name="HR",
+            last_name="Lead",
+            role_id=hr_role.id,
+            is_active=True,
+            is_platform_admin=False,
+        )
+        db_session.add(hr_user)
+        db_session.commit()
+
+        cfg_id = None
+        bug_id = None
+        try:
+            client = _make_client(admin_user, test_tenant.id)
+            cfg_resp = client.post(
+                "/api/v1/approval-configs",
+                json={
+                    "entity_type": "BUG",
+                    "event_name": "close",
+                    "approval_steps": [
+                        {"step_order": 1, "rule_type": "ANY", "approver_role_ids": [str(hr_role.id)]},
+                        {"step_order": 2, "rule_type": "ANY", "approver_role_ids": [str(admin_role.id)]},
+                    ],
+                },
+            )
+            assert cfg_resp.status_code == 201, cfg_resp.text
+            cfg_id = cfg_resp.json()["id"]
+
+            # Create bug as Admin & move to Verified
+            create_resp = client.post(
+                "/api/v1/issues",
+                json={
+                    "title": "Gated Close Bug",
+                    "issue_category": "BUG",
+                    "issue_type_id": str(mdo["ISSUE_TYPE"].id),
+                    "priority_id": str(mdo["PRIORITY"].id),
+                    "severity_id": str(mdo["SEVERITY"].id),
+                    "steps_to_reproduce": "Steps",
+                    "project_id": str(test_project["id"]),
+                    "workflow_id": str(bug_workflow.id),
+                },
+            )
+            assert create_resp.status_code == 201
+            bug_id = create_resp.json()["id"]
+
+            for tr_name in ("Triage Bug", "Start Fixing", "Submit to QA", "QA Verified"):
+                valid = client.get(f"/api/v1/issues/{bug_id}/transitions/valid").json()
+                tr = next(t for t in valid if t["name"] == tr_name)
+                assert client.post(f"/api/v1/issues/{bug_id}/transitions", json={"transition_id": tr["id"]}).status_code == 200
+
+            # Now Close Bug should be flagged requires_approval with 2 steps
+            valid_at_verified = client.get(f"/api/v1/issues/{bug_id}/transitions/valid").json()
+            close_tr = next(t for t in valid_at_verified if t["name"] == "Close Bug")
+            assert close_tr["requires_approval"] is True
+            assert [s["approver_roles"][0] for s in close_tr["approval_steps"]] == ["HR", "Admin"]
+
+            # Direct Close Bug transition blocked (400)
+            blocked_resp = client.post(
+                f"/api/v1/issues/{bug_id}/transitions",
+                json={"transition_id": close_tr["id"]},
+            )
+            assert blocked_resp.status_code == 400
+
+            # Tester/Dev submits approval request (grant issue:transition temporarily or request as admin -> wait: if Dev submits, Admin can approve Step 2!)
+            dev_role.permissions = {**dev_role.permissions, "issue:transition": True}
+            db_session.commit()
+            dev_client = _make_client(dev_user, test_tenant.id)
+            req_resp = dev_client.post(
+                f"/api/v1/issues/{bug_id}/request-approval",
+                json={"transition_id": close_tr["id"], "comment": "Ready to close"},
+            )
+            assert req_resp.status_code == 201, req_resp.text
+            rows = req_resp.json()
+            assert len(rows) == 2
+            step1 = next(r for r in rows if r["step_order"] == 1)
+            step2 = next(r for r in rows if r["step_order"] == 2)
+            assert step1["is_current_step"] is True
+            assert step2["is_current_step"] is False
+
+            # Step 2 (Admin) cannot decide BEFORE Step 1 (HR)
+            admin_client = _make_client(admin_user, test_tenant.id)
+            early_step2 = admin_client.post(
+                f"/api/v1/workflows/approvals/{step2['id']}/decision",
+                json={"decision": "APPROVED"},
+            )
+            assert early_step2.status_code == 400
+            assert "Step 1 must be approved" in early_step2.json()["detail"]
+
+            # Step 1 (HR) approves -> bug stays Verified, Step 2 unlocks
+            hr_client = _make_client(hr_user, test_tenant.id)
+            inbox_hr = hr_client.get("/api/v1/workflows/approvals?status_filter=PENDING").json()
+            hr_row = next(r for r in inbox_hr if r["id"] == step1["id"])
+            assert hr_row["can_decide"] is True
+
+            dec1 = hr_client.post(
+                f"/api/v1/workflows/approvals/{step1['id']}/decision",
+                json={"decision": "APPROVED", "decision_notes": "HR approved"},
+            )
+            assert dec1.status_code == 200
+            assert dec1.json()["all_steps_approved"] is False
+
+            bug_mid = _make_client(admin_user, test_tenant.id).get(f"/api/v1/issues/{bug_id}").json()
+            assert bug_mid["status_name"] == "Verified"
+
+            # Step 2 (Admin) approves -> auto-transitions bug to Closed!
+            admin_client = _make_client(admin_user, test_tenant.id)
+            dec2 = admin_client.post(
+                f"/api/v1/workflows/approvals/{step2['id']}/decision",
+                json={"decision": "APPROVED", "decision_notes": "Final sign-off"},
+            )
+            assert dec2.status_code == 200
+            assert dec2.json()["all_steps_approved"] is True
+            assert dec2.json()["batch_status"] == "APPROVED"
+
+            bug_done = admin_client.get(f"/api/v1/issues/{bug_id}").json()
+            assert bug_done["status_name"] == "Closed"
+            assert bug_done["closed_at"] is not None
+        finally:
+            if bug_id:
+                db_session.query(WorkflowApproval).filter(WorkflowApproval.issue_id == uuid.UUID(bug_id)).delete(synchronize_session=False)
+                db_session.query(IssueHistory).filter(IssueHistory.issue_id == uuid.UUID(bug_id)).delete(synchronize_session=False)
+                db_session.query(IssueComment).filter(IssueComment.issue_id == uuid.UUID(bug_id)).delete(synchronize_session=False)
+                db_session.query(Issue).filter(Issue.id == uuid.UUID(bug_id)).delete(synchronize_session=False)
+            if cfg_id:
+                db_session.query(ApprovalConfig).filter(ApprovalConfig.id == uuid.UUID(cfg_id)).delete(synchronize_session=False)
+            db_session.query(User).filter(User.id == hr_user.id).delete(synchronize_session=False)
+            db_session.query(Role).filter(Role.id == hr_role.id).delete(synchronize_session=False)
+            db_session.commit()
 
     def test_unauthenticated_request_rejected(self):
         """Without dependency override, hitting the real endpoint returns 401/422."""

@@ -6,6 +6,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from models.user import User
+from models.role import Role
+from models.issue import Issue, IssueComment
 from models.workflow import (
     Workflow,
     WorkflowState,
@@ -29,6 +31,10 @@ from repositories.workflow_repository import (
     WorkflowTransitionRepository,
     WorkflowApprovalRepository,
 )
+from repositories.issue_repository import (
+    IssueCommentRepository,
+    IssueHistoryRepository,
+)
 
 
 def _ensure_workflow_mutable(wf: Workflow, current_user: User) -> None:
@@ -42,6 +48,32 @@ def _ensure_workflow_mutable(wf: Workflow, current_user: User) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Cross-tenant modification forbidden",
         )
+
+
+def _clear_sibling_defaults(
+    db: Session,
+    entity_type: str,
+    tenant_id: Optional[UUID],
+    project_id: Optional[UUID],
+    exclude_id: Optional[UUID] = None,
+) -> None:
+    q = db.query(Workflow).filter(
+        Workflow.entity_type == entity_type,
+        Workflow.is_default.is_(True),
+    )
+    if tenant_id is None:
+        q = q.filter(Workflow.tenant_id.is_(None))
+    else:
+        q = q.filter(Workflow.tenant_id == tenant_id)
+    if project_id is None:
+        q = q.filter(Workflow.project_id.is_(None))
+    else:
+        q = q.filter(Workflow.project_id == project_id)
+    if exclude_id is not None:
+        q = q.filter(Workflow.id != exclude_id)
+    for sibling in q.all():
+        sibling.is_default = False
+    db.flush()
 
 
 class WorkflowService:
@@ -145,6 +177,20 @@ class WorkflowService:
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"Cannot activate workflow: must have exactly 1 initial state (found {initial_count})"
                 )
+
+        if data.is_active is False and wf.is_default and data.is_default is None:
+            wf.is_default = False
+
+        will_be_active = data.is_active if data.is_active is not None else wf.is_active
+        will_be_default = data.is_default if data.is_default is not None else wf.is_default
+        if will_be_active and will_be_default:
+            _clear_sibling_defaults(
+                db=db,
+                entity_type=wf.entity_type,
+                tenant_id=wf.tenant_id,
+                project_id=wf.project_id,
+                exclude_id=wf.id,
+            )
 
         return WorkflowRepository.update_workflow(db, wf, data)
 
@@ -256,8 +302,95 @@ class WorkflowService:
         if initial_count == 1:
             cloned_wf.is_active = True
 
+        if cloned_wf.is_active and cloned_wf.is_default:
+            _clear_sibling_defaults(
+                db=db,
+                entity_type=cloned_wf.entity_type,
+                tenant_id=tenant_id,
+                project_id=data.project_id,
+                exclude_id=cloned_wf.id,
+            )
+
         db.commit()
         return WorkflowService.get_workflow_by_id(db, cloned_wf.id)
+
+    @staticmethod
+    def get_effective_defaults(
+        db: Session,
+        tenant_id: Optional[UUID],
+        project_id: Optional[UUID] = None,
+    ) -> List[Dict[str, Any]]:
+        results: List[Dict[str, Any]] = []
+        for et in ("BUG", "ISSUE", "TEST_CASE", "TEST_RUN"):
+            wf = WorkflowRepository.resolve_workflow(
+                db=db,
+                entity_type=et,
+                tenant_id=tenant_id,
+                project_id=project_id,
+            )
+            if wf:
+                results.append(
+                    {
+                        "entity_type": et,
+                        "is_system_default": wf.tenant_id is None,
+                        "workflow": wf,
+                    }
+                )
+        return results
+
+    @staticmethod
+    def set_default_workflow(
+        db: Session,
+        workflow_id: UUID,
+        current_user: User,
+        tenant_id: UUID,
+    ) -> Workflow:
+        wf = WorkflowService.get_workflow_by_id(db, workflow_id)
+
+        if wf.tenant_id is not None and not current_user.is_platform_admin and wf.tenant_id != tenant_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cross-tenant modification forbidden",
+            )
+
+        if wf.tenant_id is None:
+            if not wf.is_active:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cannot set an inactive system workflow as default",
+                )
+            tenant_wfs = db.query(Workflow).filter(
+                Workflow.tenant_id == tenant_id,
+                Workflow.project_id.is_(None),
+                Workflow.entity_type == wf.entity_type,
+            ).all()
+            for tw in tenant_wfs:
+                tw.is_default = False
+                tw.is_active = False
+            db.commit()
+            return WorkflowService.get_workflow_by_id(db, wf.id)
+
+        initial_count = db.query(WorkflowState).filter(
+            WorkflowState.workflow_id == wf.id,
+            WorkflowState.is_initial.is_(True),
+        ).count()
+        if initial_count != 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot set workflow as default: must have exactly 1 initial state (found {initial_count})",
+            )
+
+        _clear_sibling_defaults(
+            db=db,
+            entity_type=wf.entity_type,
+            tenant_id=wf.tenant_id,
+            project_id=wf.project_id,
+            exclude_id=wf.id,
+        )
+        wf.is_active = True
+        wf.is_default = True
+        db.commit()
+        return WorkflowService.get_workflow_by_id(db, wf.id)
 
 
 class WorkflowStateService:
@@ -470,6 +603,23 @@ class WorkflowApprovalService:
                 detail="Separation of duties violation: Submitter cannot approve their own submission"
             )
 
+        # Sequential ordering enforcement: prior steps must finish before later steps can decide
+        prior_pending = (
+            db.query(WorkflowApproval)
+            .filter(
+                WorkflowApproval.approval_batch_id == row.approval_batch_id,
+                WorkflowApproval.step_order < row.step_order,
+                WorkflowApproval.approval_status == "PENDING",
+            )
+            .order_by(WorkflowApproval.step_order.asc())
+            .first()
+        )
+        if prior_pending:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Step {prior_pending.step_order} must be approved before Step {row.step_order} can decide",
+            )
+
         # 1. Process Rejection
         if data.decision == "REJECTED":
             if not data.decision_notes:
@@ -523,6 +673,56 @@ class WorkflowApprovalService:
 
         all_steps_approved = (not has_pending) and (not has_rejection)
 
+        # Auto-execute issue transition when all approval steps complete
+        if all_steps_approved and row.issue_id:
+            issue = (
+                db.query(Issue)
+                .filter(
+                    Issue.id == row.issue_id,
+                    Issue.tenant_id == row.tenant_id,
+                    Issue.is_deleted.is_(False),
+                )
+                .first()
+            )
+            trans = WorkflowTransitionRepository.get_by_id(db, row.transition_id)
+            if issue and trans and issue.current_state_id == trans.from_state_id:
+                from_state = WorkflowStateRepository.get_by_id(db, trans.from_state_id)
+                to_state = WorkflowStateRepository.get_by_id(db, trans.to_state_id)
+                issue.current_state_id = trans.to_state_id
+                if to_state and to_state.state_category == "CLOSED":
+                    issue.closed_at = datetime.now(timezone.utc)
+                elif from_state and from_state.state_category == "CLOSED":
+                    issue.closed_at = None
+                db.commit()
+                db.refresh(issue)
+
+                from_label = from_state.name if from_state else None
+                to_label = to_state.name if to_state else None
+                IssueHistoryRepository.record_change(
+                    db=db,
+                    tenant_id=row.tenant_id,
+                    issue_id=issue.id,
+                    changed_by_user_id=current_user.id,
+                    field_name="current_state_id",
+                    old_value=from_label,
+                    new_value=to_label,
+                )
+                note_text = (
+                    data.decision_notes.strip()
+                    if data.decision_notes and data.decision_notes.strip()
+                    else "All approval steps completed."
+                )
+                IssueCommentRepository.create(
+                    db,
+                    IssueComment(
+                        tenant_id=row.tenant_id,
+                        issue_id=issue.id,
+                        user_id=current_user.id,
+                        comment_body=f"[Approved & Transitioned: {trans.name} ({from_label or ''} → {to_label or ''})] {note_text}",
+                        is_internal=False,
+                    ),
+                )
+
         return {
             "decision": "APPROVED",
             "batch_id": row.approval_batch_id,
@@ -542,8 +742,14 @@ class WorkflowApprovalService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Approval batch not found")
 
         first_row = batch_rows[0]
-        # Only submitter or platform/tenant admin can cancel
-        if not (current_user.is_platform_admin or current_user.id == first_row.submitter_id):
+        is_tenant_admin = bool(
+            current_user.role
+            and current_user.role.permissions
+            and current_user.role.permissions.get("admin") is True
+            and current_user.tenant_id == first_row.tenant_id
+        )
+        # Only submitter, tenant admin, or platform admin can cancel
+        if not (current_user.is_platform_admin or is_tenant_admin or current_user.id == first_row.submitter_id):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only the submitter or administrator can cancel this approval")
 
         WorkflowApprovalRepository.mark_batch_cancelled(db, batch_id)
@@ -561,4 +767,166 @@ class WorkflowApprovalService:
         if first_row.tenant_id != current_user.tenant_id and not current_user.is_platform_admin:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-tenant access forbidden")
         return batch_rows
+
+    @staticmethod
+    def list_approvals(
+        db: Session,
+        tenant_id: UUID,
+        current_user: User,
+        status_filter: str = "PENDING",
+        issue_id: Optional[UUID] = None,
+    ) -> List[Dict[str, Any]]:
+        q = db.query(WorkflowApproval).filter(WorkflowApproval.tenant_id == tenant_id)
+        if issue_id is not None:
+            q = q.filter(WorkflowApproval.issue_id == issue_id)
+
+        all_rows = q.order_by(WorkflowApproval.created_at.desc(), WorkflowApproval.step_order.asc()).all()
+        if not all_rows:
+            return []
+
+        perms = (current_user.role.permissions or {}) if current_user.role else {}
+        can_view_all = bool(
+            current_user.is_platform_admin
+            or perms.get("admin") is True
+            or perms.get("approval:read") is True
+            or perms.get("approval:manage") is True
+            or perms.get("issue:read") is True
+            or perms.get("issue:manage") is True
+        )
+
+        # Compute per-batch min pending step and max step order across all rows in each batch
+        batch_ids = {r.approval_batch_id for r in all_rows}
+        batch_all_rows = (
+            db.query(WorkflowApproval)
+            .filter(WorkflowApproval.approval_batch_id.in_(batch_ids))
+            .all()
+        )
+        min_pending_by_batch: Dict[UUID, Optional[int]] = {}
+        max_step_by_batch: Dict[UUID, int] = {}
+        for r in batch_all_rows:
+            b_id = r.approval_batch_id
+            max_step_by_batch[b_id] = max(max_step_by_batch.get(b_id, 1), r.step_order)
+            if r.approval_status == "PENDING":
+                prev = min_pending_by_batch.get(b_id)
+                if prev is None or r.step_order < prev:
+                    min_pending_by_batch[b_id] = r.step_order
+
+        # Preload related objects in bulk
+        issue_ids = {r.issue_id for r in all_rows if r.issue_id}
+        trans_ids = {r.transition_id for r in all_rows if r.transition_id}
+        role_ids = {r.approver_role_id for r in all_rows if r.approver_role_id}
+        user_ids = {r.submitter_id for r in all_rows if r.submitter_id}
+        user_ids.update(r.approver_user_id for r in all_rows if r.approver_user_id)
+        user_ids.update(r.decided_by_user_id for r in all_rows if r.decided_by_user_id)
+
+        issue_map = {
+            i.id: i
+            for i in db.query(Issue).filter(Issue.id.in_(issue_ids)).all()
+        } if issue_ids else {}
+        trans_map = {
+            t.id: t
+            for t in db.query(WorkflowTransition).filter(WorkflowTransition.id.in_(trans_ids)).all()
+        } if trans_ids else {}
+        state_ids = set()
+        for t in trans_map.values():
+            state_ids.add(t.from_state_id)
+            state_ids.add(t.to_state_id)
+        state_map = {
+            s.id: s
+            for s in db.query(WorkflowState).filter(WorkflowState.id.in_(state_ids)).all()
+        } if state_ids else {}
+        role_map = {
+            rl.id: rl
+            for rl in db.query(Role).filter(Role.id.in_(role_ids)).all()
+        } if role_ids else {}
+        user_map = {
+            u.id: u
+            for u in db.query(User).filter(User.id.in_(user_ids)).all()
+        } if user_ids else {}
+
+        def _fmt_user(uid: Optional[UUID]) -> Optional[str]:
+            if not uid or uid not in user_map:
+                return None
+            u = user_map[uid]
+            full = f"{u.first_name or ''} {u.last_name or ''}".strip()
+            return full or u.email
+
+        norm_filter = (status_filter or "PENDING").upper()
+        # Keep batch rows intact when PENDING (show full batch steps for any batch that has PENDING or matches filter)
+        matching_batch_ids = set()
+        if norm_filter != "ALL":
+            for r in all_rows:
+                if r.approval_status == norm_filter:
+                    matching_batch_ids.add(r.approval_batch_id)
+
+        involved_batch_ids = set()
+        if not can_view_all:
+            for r in all_rows:
+                if (
+                    r.submitter_id == current_user.id
+                    or r.approver_user_id == current_user.id
+                    or (r.approver_role_id and current_user.role_id == r.approver_role_id)
+                ):
+                    involved_batch_ids.add(r.approval_batch_id)
+
+        items: List[Dict[str, Any]] = []
+        for r in all_rows:
+            if not can_view_all and r.approval_batch_id not in involved_batch_ids:
+                continue
+
+            if norm_filter != "ALL" and r.approval_batch_id not in matching_batch_ids:
+                continue
+
+            min_pend = min_pending_by_batch.get(r.approval_batch_id)
+            is_current_step = bool(r.approval_status == "PENDING" and min_pend == r.step_order)
+            is_direct = bool(r.approver_user_id == current_user.id)
+            is_role_holder = bool(r.approver_role_id and current_user.role_id == r.approver_role_id)
+            is_not_submitter = (current_user.id != r.submitter_id) or current_user.is_platform_admin
+            can_decide = bool(
+                is_current_step
+                and (is_direct or is_role_holder or current_user.is_platform_admin)
+                and is_not_submitter
+            )
+
+            iss = issue_map.get(r.issue_id) if r.issue_id else None
+            tr = trans_map.get(r.transition_id)
+            from_st = state_map.get(tr.from_state_id) if tr else None
+            to_st = state_map.get(tr.to_state_id) if tr else None
+            role_obj = role_map.get(r.approver_role_id) if r.approver_role_id else None
+
+            items.append(
+                {
+                    "id": r.id,
+                    "tenant_id": r.tenant_id,
+                    "approval_batch_id": r.approval_batch_id,
+                    "issue_id": r.issue_id,
+                    "test_run_id": r.test_run_id,
+                    "transition_id": r.transition_id,
+                    "step_order": r.step_order,
+                    "rule_type": r.rule_type,
+                    "approver_role_id": r.approver_role_id,
+                    "approver_user_id": r.approver_user_id,
+                    "submitter_id": r.submitter_id,
+                    "approval_status": r.approval_status,
+                    "decided_by_user_id": r.decided_by_user_id,
+                    "decision_notes": r.decision_notes,
+                    "decision_at": r.decision_at,
+                    "created_at": r.created_at,
+                    "issue_key": iss.issue_key if iss else None,
+                    "issue_title": iss.title if iss else None,
+                    "issue_category": iss.issue_category if iss else None,
+                    "transition_name": tr.name if tr else None,
+                    "from_state_name": from_st.name if from_st else None,
+                    "to_state_name": to_st.name if to_st else None,
+                    "submitter_name": _fmt_user(r.submitter_id),
+                    "approver_role_name": role_obj.role_name if role_obj else None,
+                    "approver_user_name": _fmt_user(r.approver_user_id),
+                    "decided_by_name": _fmt_user(r.decided_by_user_id),
+                    "is_current_step": is_current_step,
+                    "can_decide": can_decide,
+                    "total_steps": max_step_by_batch.get(r.approval_batch_id, 1),
+                }
+            )
+
+        return items
 

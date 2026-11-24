@@ -187,6 +187,12 @@ class WorkflowResponse(BaseModel):
     transitions: List[WorkflowTransitionResponse] = Field(default_factory=list)
 
 
+class WorkflowDefaultSummaryItem(BaseModel):
+    entity_type: WorkflowEntityType
+    is_system_default: bool
+    workflow: WorkflowResponse
+
+
 # ==========================================
 # Approval Schemas
 # ==========================================
@@ -253,4 +259,39 @@ class ApprovalDecisionResponse(BaseModel):
     all_steps_approved: bool
     batch_status: str
     approval: WorkflowApprovalResponse
+
+
+class WorkflowApprovalListItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    tenant_id: UUID
+    approval_batch_id: UUID
+    issue_id: Optional[UUID] = None
+    test_run_id: Optional[UUID] = None
+    transition_id: UUID
+    step_order: int
+    rule_type: str
+    approver_role_id: Optional[UUID] = None
+    approver_user_id: Optional[UUID] = None
+    submitter_id: UUID
+    approval_status: str
+    decided_by_user_id: Optional[UUID] = None
+    decision_notes: Optional[str] = None
+    decision_at: Optional[datetime] = None
+    created_at: datetime
+
+    issue_key: Optional[str] = None
+    issue_title: Optional[str] = None
+    issue_category: Optional[str] = None
+    transition_name: Optional[str] = None
+    from_state_name: Optional[str] = None
+    to_state_name: Optional[str] = None
+    submitter_name: Optional[str] = None
+    approver_role_name: Optional[str] = None
+    approver_user_name: Optional[str] = None
+    decided_by_name: Optional[str] = None
+    is_current_step: bool = False
+    can_decide: bool = False
+    total_steps: int = 1
 

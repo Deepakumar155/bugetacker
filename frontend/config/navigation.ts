@@ -138,7 +138,6 @@ export const getAdminNav = (slug: string): NavItem[] => [
     icon: VerifiedOutlinedIcon,
     category: 'GOVERNANCE & ADMIN',
     hubs: ['all', 'my_hub', 'admin'],
-    requiredPermissions: PERMISSIONS.approvalsView,
   },
   {
     id: 'settings',

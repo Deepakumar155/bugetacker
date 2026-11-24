@@ -17,6 +17,7 @@ from schemas.workflow import (
     WorkflowUpdate,
     WorkflowCloneRequest,
     WorkflowResponse,
+    WorkflowDefaultSummaryItem,
     WorkflowStateCreate,
     WorkflowStateUpdate,
     WorkflowStateResponse,
@@ -27,6 +28,7 @@ from schemas.workflow import (
     ApprovalDecisionRequest,
     ApprovalDecisionResponse,
     WorkflowApprovalResponse,
+    WorkflowApprovalListItem,
 )
 from services.workflow_service import (
     WorkflowService,
@@ -67,6 +69,35 @@ def resolve_workflow(
 
 
 @router.get(
+    "/defaults",
+    response_model=List[WorkflowDefaultSummaryItem],
+    summary="Get effective default workflow per entity type for current workspace",
+)
+def get_effective_default_workflows(
+    project_id: Optional[UUID] = Query(None, description="Optional project ID for project override"),
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(
+        require_any_permission(
+            "admin",
+            "workflow:read",
+            "workflow:manage",
+            "issue:read",
+            "issue:manage",
+            "test_case:read",
+            "test_runs:read",
+        )
+    ),
+    db: Session = Depends(get_db),
+):
+    effective_tenant = None if (current_user.is_platform_admin and not tenant_id) else tenant_id
+    return WorkflowService.get_effective_defaults(
+        db=db,
+        tenant_id=effective_tenant,
+        project_id=project_id,
+    )
+
+
+@router.get(
     "",
     response_model=List[WorkflowResponse],
     summary="List workflows visible to current tenant"
@@ -84,6 +115,27 @@ def list_workflows(
         tenant_id=tenant_id,
         project_id=project_id,
         current_user=current_user,
+    )
+
+
+@router.get(
+    "/approvals",
+    response_model=List[WorkflowApprovalListItem],
+    summary="List workflow approval requests for the workspace",
+)
+def list_workflow_approvals(
+    status_filter: str = Query("PENDING", description="Filter by PENDING, APPROVED, REJECTED, or ALL"),
+    issue_id: Optional[UUID] = Query(None, description="Optional filter by issue ID"),
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return WorkflowApprovalService.list_approvals(
+        db=db,
+        tenant_id=tenant_id,
+        current_user=current_user,
+        status_filter=status_filter,
+        issue_id=issue_id,
     )
 
 
@@ -200,6 +252,25 @@ def clone_workflow(
         db=db,
         workflow_id=workflow_id,
         data=data,
+        current_user=current_user,
+        tenant_id=tenant_id,
+    )
+
+
+@router.post(
+    "/{workflow_id}/set-default",
+    response_model=WorkflowResponse,
+    summary="Set a workflow (custom or system default) as active default for current tenant",
+)
+def set_default_workflow(
+    workflow_id: UUID,
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(require_any_permission("admin", "workflow:update", "workflow:manage")),
+    db: Session = Depends(get_db),
+):
+    return WorkflowService.set_default_workflow(
+        db=db,
+        workflow_id=workflow_id,
         current_user=current_user,
         tenant_id=tenant_id,
     )

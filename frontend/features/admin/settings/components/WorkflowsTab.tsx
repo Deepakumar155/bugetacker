@@ -24,6 +24,7 @@ import Switch from '@mui/material/Switch';
 import AddIcon from '@mui/icons-material/Add';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
+import RestoreIcon from '@mui/icons-material/Restore';
 import Button from '@/components/ui/Button/Button';
 import Card from '@/components/ui/Card/Card';
 import Modal from '@/components/ui/Modal/Modal';
@@ -35,9 +36,11 @@ import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermi
 import { PERMISSIONS } from '@/lib/permissions';
 import {
   useWorkflowsList,
+  useWorkflowDefaults,
   useWorkflowDetail,
   useCreateWorkflow,
   useCloneWorkflow,
+  useSetDefaultWorkflow,
   useUpdateWorkflow,
   useDeleteWorkflow,
   useAddWorkflowState,
@@ -50,6 +53,12 @@ import type { Workflow, WorkflowState } from '../types/settings.types';
 
 const ENTITY_FILTERS = ['ALL', 'ISSUE', 'BUG', 'TEST_CASE', 'TEST_RUN'] as const;
 const ENTITY_TYPES = ['ISSUE', 'BUG', 'TEST_CASE', 'TEST_RUN'] as const;
+const ENTITY_LABELS: Record<string, string> = {
+  BUG: 'Bug / Defect',
+  ISSUE: 'Issue / Task',
+  TEST_CASE: 'Test Case',
+  TEST_RUN: 'Test Run',
+};
 const STATE_CATEGORIES = ['OPEN', 'IN_PROGRESS', 'UNDER_REVIEW', 'RESOLVED', 'CLOSED'] as const;
 const HEX_PATTERN = /^#[0-9A-Fa-f]{6}$/;
 
@@ -94,11 +103,24 @@ export default function WorkflowsTab() {
   });
 
   const {
-    data: wfRows = [],
+    data: allWfRows = [],
     isLoading: loadingWorkflows,
     isError: isWfError,
     error: wfLoadError,
-  } = useWorkflowsList(selectedEntity !== 'ALL' ? { entity_type: selectedEntity } : undefined);
+  } = useWorkflowsList();
+
+  const {
+    data: defaultSummaries = [],
+    isLoading: loadingDefaults,
+  } = useWorkflowDefaults();
+
+  const wfRows = useMemo(
+    () =>
+      selectedEntity === 'ALL'
+        ? allWfRows
+        : allWfRows.filter((w) => w.entity_type === selectedEntity),
+    [allWfRows, selectedEntity],
+  );
 
   const resolvedWfId =
     selectedWfId && wfRows.some((w) => w.id === selectedWfId)
@@ -127,16 +149,23 @@ export default function WorkflowsTab() {
     return map;
   }, [stateRows]);
 
-  const overriddenEntityTypes = useMemo(() => {
-    const set = new Set<string>();
-    wfRows.forEach((w) => {
-      if (w.tenant_id && w.is_active) set.add(w.entity_type);
+  const effectiveDefaultIdByEntity = useMemo(() => {
+    const map = new Map<string, string>();
+    defaultSummaries.forEach((d) => map.set(d.entity_type, d.workflow.id));
+    return map;
+  }, [defaultSummaries]);
+
+  const systemDefaultByEntity = useMemo(() => {
+    const map = new Map<string, Workflow>();
+    allWfRows.forEach((w) => {
+      if (!w.tenant_id && w.is_active) map.set(w.entity_type, w);
     });
-    return set;
-  }, [wfRows]);
+    return map;
+  }, [allWfRows]);
 
   const createWfMutation = useCreateWorkflow();
   const cloneWfMutation = useCloneWorkflow();
+  const setDefaultWfMutation = useSetDefaultWorkflow();
   const updateWfMutation = useUpdateWorkflow();
   const deleteWfMutation = useDeleteWorkflow();
   const addStateMutation = useAddWorkflowState(resolvedWfId ?? '');
@@ -144,6 +173,20 @@ export default function WorkflowsTab() {
   const deleteStateMutation = useDeleteWorkflowState();
   const addTransitionMutation = useAddWorkflowTransition(resolvedWfId ?? '');
   const deleteTransitionMutation = useDeleteWorkflowTransition();
+
+  const handleSetDefaultWf = (wf: Workflow) => {
+    setDefaultWfMutation.mutate(wf.id, {
+      onSuccess: () => {
+        const entityLabel = ENTITY_LABELS[wf.entity_type] ?? wf.entity_type;
+        toast.success(
+          wf.tenant_id
+            ? `Default ${entityLabel} workflow set to "${wf.name}"`
+            : `Reverted ${entityLabel} to System Default ("${wf.name}")`,
+        );
+      },
+      onError: (err) => toast.error(getErrorMessage(err)),
+    });
+  };
 
   const openCreateWfModal = () => {
     setEditingWf(null);
@@ -448,7 +491,159 @@ export default function WorkflowsTab() {
   };
 
   return (
-    <Box sx={{ display: 'grid', gap: 2.5 }}>
+    <Box sx={{ display: 'grid', gap: 3 }}>
+      {/* Active Default Workflows Switcher */}
+      <Box sx={{ display: 'grid', gap: 1.5 }}>
+        <Box>
+          <Typography sx={{ fontWeight: 600, fontSize: 16 }}>
+            Active Default Workflows
+          </Typography>
+          <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>
+            New bugs, issues, test cases, and test runs automatically use these workflows. Switch or customize anytime without affecting existing items.
+          </Typography>
+        </Box>
+
+        {loadingDefaults && defaultSummaries.length === 0 ? (
+          <LinearProgress sx={{ borderRadius: 1, height: 3 }} />
+        ) : (
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: 'repeat(4, 1fr)' },
+              gap: 2,
+            }}
+          >
+            {defaultSummaries.map((item) => {
+              const globalWf = systemDefaultByEntity.get(item.entity_type);
+              const eligibleOptions = allWfRows.filter(
+                (w) =>
+                  w.entity_type === item.entity_type &&
+                  ((!w.tenant_id && w.is_active) ||
+                    (Boolean(w.tenant_id) && (w.states ?? []).some((s) => s.is_initial))),
+              );
+              const orderedStates = [...(item.workflow.states ?? [])].sort(
+                (a, b) => a.sort_order - b.sort_order,
+              );
+
+              return (
+                <Card
+                  key={item.entity_type}
+                  sx={{
+                    p: 2,
+                    display: 'grid',
+                    gap: 1.25,
+                    border: '1px solid',
+                    borderColor: item.is_system_default ? 'divider' : 'primary.main',
+                  }}
+                >
+                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+                    <Typography sx={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5, color: 'text.secondary' }}>
+                      {ENTITY_LABELS[item.entity_type] ?? item.entity_type}
+                    </Typography>
+                    <Chip
+                      label={item.is_system_default ? 'System Default' : 'Custom Default'}
+                      size="small"
+                      color={item.is_system_default ? 'default' : 'primary'}
+                      variant={item.is_system_default ? 'outlined' : 'filled'}
+                      sx={{ fontSize: 10, height: 20, fontWeight: 600 }}
+                    />
+                  </Box>
+
+                  <Typography
+                    onClick={() => {
+                      if (selectedEntity !== 'ALL' && selectedEntity !== item.entity_type) {
+                        setSelectedEntity('ALL');
+                      }
+                      setSelectedWfId(item.workflow.id);
+                    }}
+                    sx={{
+                      fontSize: 14.5,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      '&:hover': { color: 'primary.main' },
+                    }}
+                  >
+                    {item.workflow.name}
+                  </Typography>
+
+                  <Typography
+                    sx={{
+                      fontSize: 11.5,
+                      color: 'text.secondary',
+                      lineHeight: 1.4,
+                      minHeight: 32,
+                    }}
+                  >
+                    {orderedStates.length > 0
+                      ? orderedStates.map((s) => s.name).join(' → ')
+                      : 'No states configured'}
+                  </Typography>
+
+                  {canManageWorkflows && (
+                    <Box sx={{ display: 'grid', gap: 1, pt: 0.5 }}>
+                      <FormControl size="small" fullWidth>
+                        <InputLabel>Default Workflow</InputLabel>
+                        <Select
+                          label="Default Workflow"
+                          value={
+                            eligibleOptions.some((w) => w.id === item.workflow.id)
+                              ? item.workflow.id
+                              : ''
+                          }
+                          disabled={setDefaultWfMutation.isPending}
+                          onChange={(e) => {
+                            const target = allWfRows.find((w) => w.id === e.target.value);
+                            if (target && target.id !== item.workflow.id) {
+                              handleSetDefaultWf(target);
+                            }
+                          }}
+                        >
+                          {eligibleOptions.map((opt) => (
+                            <MenuItem key={opt.id} value={opt.id}>
+                              {opt.tenant_id ? opt.name : `${opt.name} (System Default)`}
+                            </MenuItem>
+                          ))}
+                        </Select>
+                      </FormControl>
+
+                      <Box sx={{ display: 'flex', gap: 1 }}>
+                        {item.is_system_default ? (
+                          <MuiButton
+                            size="small"
+                            variant="outlined"
+                            fullWidth
+                            startIcon={<EditOutlinedIcon fontSize="small" />}
+                            aria-label={`Customize default ${item.entity_type}`}
+                            onClick={() => openCloneWfModal(item.workflow)}
+                            sx={{ textTransform: 'none', fontSize: 12 }}
+                          >
+                            Customize
+                          </MuiButton>
+                        ) : globalWf ? (
+                          <MuiButton
+                            size="small"
+                            variant="outlined"
+                            color="warning"
+                            fullWidth
+                            startIcon={<RestoreIcon fontSize="small" />}
+                            disabled={setDefaultWfMutation.isPending}
+                            aria-label={`Revert ${item.entity_type} to System Default`}
+                            onClick={() => handleSetDefaultWf(globalWf)}
+                            sx={{ textTransform: 'none', fontSize: 12 }}
+                          >
+                            Use System Default
+                          </MuiButton>
+                        ) : null}
+                      </Box>
+                    </Box>
+                  )}
+                </Card>
+              );
+            })}
+          </Box>
+        )}
+      </Box>
+
       <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
         {ENTITY_FILTERS.map((entity) => (
           <Chip
@@ -496,11 +691,11 @@ export default function WorkflowsTab() {
                     <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 105 }}>
                       Entity
                     </TableCell>
-                    <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 130 }}>
+                    <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 145 }}>
                       Status
                     </TableCell>
                     {canManageWorkflows && (
-                      <TableCell align="right" sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 120 }}>
+                      <TableCell align="right" sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 205 }}>
                         Actions
                       </TableCell>
                     )}
@@ -516,6 +711,8 @@ export default function WorkflowsTab() {
                   ) : (
                     wfRows.map((wf) => {
                       const rowOwned = Boolean(wf.tenant_id);
+                      const isEffectiveDefault = effectiveDefaultIdByEntity.get(wf.entity_type) === wf.id;
+                      const hasInitialState = (wf.states ?? []).some((s) => s.is_initial);
                       return (
                         <TableRow
                           key={wf.id}
@@ -536,10 +733,10 @@ export default function WorkflowsTab() {
                                 color={wf.is_active ? 'success' : 'default'}
                                 sx={{ fontSize: 10.5, height: 20 }}
                               />
-                              {wf.is_default && (
-                                <Chip label="Default" size="small" color="primary" variant="outlined" sx={{ fontSize: 10.5, height: 20 }} />
+                              {isEffectiveDefault && (
+                                <Chip label="Active Default" size="small" color="primary" sx={{ fontSize: 10.5, height: 20, fontWeight: 600 }} />
                               )}
-                              {!rowOwned && overriddenEntityTypes.has(wf.entity_type) && (
+                              {!rowOwned && !isEffectiveDefault && (
                                 <Chip label="Overridden" size="small" color="warning" variant="outlined" sx={{ fontSize: 10.5, height: 20 }} />
                               )}
                             </Box>
@@ -547,7 +744,19 @@ export default function WorkflowsTab() {
                           {canManageWorkflows && (
                             <TableCell align="right" sx={{ py: 1.5 }} onClick={(e) => e.stopPropagation()}>
                               {rowOwned ? (
-                                <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.25 }}>
+                                <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}>
+                                  {!isEffectiveDefault && hasInitialState && (
+                                    <MuiButton
+                                      size="small"
+                                      variant="outlined"
+                                      disabled={setDefaultWfMutation.isPending}
+                                      aria-label={`Set default ${wf.name}`}
+                                      onClick={() => handleSetDefaultWf(wf)}
+                                      sx={{ textTransform: 'none', fontSize: 11, py: 0.2, px: 0.85 }}
+                                    >
+                                      Set Default
+                                    </MuiButton>
+                                  )}
                                   <IconButton
                                     size="small"
                                     aria-label={`Edit ${wf.name}`}
@@ -573,16 +782,32 @@ export default function WorkflowsTab() {
                                   </IconButton>
                                 </Box>
                               ) : (
-                                <MuiButton
-                                  size="small"
-                                  variant="outlined"
-                                  startIcon={<EditOutlinedIcon fontSize="small" />}
-                                  aria-label={`Customize ${wf.name}`}
-                                  onClick={() => openCloneWfModal(wf)}
-                                  sx={{ textTransform: 'none', fontSize: 11.5, py: 0.25, px: 1 }}
-                                >
-                                  Customize
-                                </MuiButton>
+                                <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
+                                  {!isEffectiveDefault && wf.is_active && (
+                                    <MuiButton
+                                      size="small"
+                                      variant="outlined"
+                                      color="warning"
+                                      startIcon={<RestoreIcon sx={{ fontSize: 14 }} />}
+                                      disabled={setDefaultWfMutation.isPending}
+                                      aria-label={`Use default ${wf.name}`}
+                                      onClick={() => handleSetDefaultWf(wf)}
+                                      sx={{ textTransform: 'none', fontSize: 11, py: 0.25, px: 0.85 }}
+                                    >
+                                      Use Default
+                                    </MuiButton>
+                                  )}
+                                  <MuiButton
+                                    size="small"
+                                    variant="outlined"
+                                    startIcon={<EditOutlinedIcon fontSize="small" />}
+                                    aria-label={`Customize ${wf.name}`}
+                                    onClick={() => openCloneWfModal(wf)}
+                                    sx={{ textTransform: 'none', fontSize: 11.5, py: 0.25, px: 1 }}
+                                  >
+                                    Customize
+                                  </MuiButton>
+                                </Box>
                               )}
                             </TableCell>
                           )}

@@ -177,6 +177,63 @@ def test_teams_users_and_approvals_lifecycle():
         assert res.status_code == 200
         assert "Password reset successfully" in res.json()["message"]
 
+        # 11. Multi-step Approval Config (Step 1: Developer -> Step 2: Admin) & TIMESHEET support
+        multi_resp = client.post(
+            "/api/v1/approval-configs",
+            json={
+                "entity_type": "BUG",
+                "event_name": "close",
+                "approval_steps": [
+                    {"step_order": 1, "rule_type": "ANY", "approver_role_ids": [str(dev_role.id)]},
+                    {"step_order": 2, "rule_type": "ALL", "approver_role_ids": [str(admin_role.id)]},
+                ],
+            },
+        )
+        assert multi_resp.status_code == 201, multi_resp.text
+        multi_cfg = multi_resp.json()
+        assert len(multi_cfg["approval_steps"]) == 2
+        assert multi_cfg["approval_steps"][0]["approver_roles"][0]["role_name"] == "Developer"
+        assert multi_cfg["approval_steps"][1]["approver_roles"][0]["role_name"] == "Admin"
+
+        ts_resp = client.post(
+            "/api/v1/approval-configs",
+            json={
+                "entity_type": "TIMESHEET",
+                "event_name": "submit",
+                "approver_role_ids": [str(admin_role.id)],
+                "require_all": False,
+            },
+        )
+        assert ts_resp.status_code == 201, ts_resp.text
+        assert ts_resp.json()["entity_type"] == "TIMESHEET"
+
+        # Cross-tenant role ID rejected
+        bad_role_resp = client.post(
+            "/api/v1/approval-configs",
+            json={
+                "entity_type": "ISSUE",
+                "event_name": "close",
+                "approver_role_ids": [str(uuid.uuid4())],
+            },
+        )
+        assert bad_role_resp.status_code == 400
+
+        # Duplicate rename on PUT rejected (409)
+        ts2_resp = client.post(
+            "/api/v1/approval-configs",
+            json={
+                "entity_type": "TIMESHEET",
+                "event_name": "approve",
+                "approver_role_ids": [str(dev_role.id)],
+            },
+        )
+        assert ts2_resp.status_code == 201
+        dup_upd = client.put(
+            f"/api/v1/approval-configs/{ts2_resp.json()['id']}",
+            json={"event_name": "submit"},
+        )
+        assert dup_upd.status_code == 409
+
     finally:
         app.dependency_overrides.clear()
         # Clean up database

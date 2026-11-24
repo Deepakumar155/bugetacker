@@ -1,7 +1,7 @@
 'use client';
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { transitionIssue, updateIssue, deleteIssue } from '@/api/issues.api';
+import { transitionIssue, requestIssueTransitionApproval, updateIssue, deleteIssue } from '@/api/issues.api';
 import { queryKeys } from '@/lib/query-keys';
 import { toIssue } from './useIssues';
 
@@ -23,9 +23,27 @@ export function useTransitionIssue(issueId: string, workflowId?: string) {
       qc.invalidateQueries({ queryKey: queryKeys.issues.detail(issueId) });
       qc.invalidateQueries({ queryKey: queryKeys.issues.history(issueId) });
       qc.invalidateQueries({ queryKey: queryKeys.issues.comments(issueId) });
+      qc.invalidateQueries({ queryKey: ['issues', issueId, 'valid-transitions'] });
+      qc.invalidateQueries({ queryKey: ['issues', issueId, 'approvals'] });
       if (workflowId) {
         qc.invalidateQueries({ queryKey: ['workflows', workflowId, 'valid-transitions'] });
       }
+    },
+  });
+}
+
+export function useRequestTransitionApproval(issueId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { transition_id: string; comment?: string }) =>
+      requestIssueTransitionApproval(issueId, input as unknown as Record<string, unknown>),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.issues.all });
+      qc.invalidateQueries({ queryKey: queryKeys.issues.detail(issueId) });
+      qc.invalidateQueries({ queryKey: queryKeys.issues.comments(issueId) });
+      qc.invalidateQueries({ queryKey: ['issues', issueId, 'valid-transitions'] });
+      qc.invalidateQueries({ queryKey: ['issues', issueId, 'approvals'] });
+      qc.invalidateQueries({ queryKey: ['workflowApprovals'] });
     },
   });
 }

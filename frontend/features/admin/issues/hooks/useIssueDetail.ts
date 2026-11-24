@@ -1,11 +1,18 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { getIssue, getIssueComments, getIssueHistory } from '@/api/issues.api';
+import {
+  getIssue,
+  getIssueApprovals,
+  getIssueComments,
+  getIssueHistory,
+  getIssueValidTransitions,
+} from '@/api/issues.api';
 import { getWorkflow, getValidWorkflowTransitions } from '@/api/configuration.api';
 import { queryKeys } from '@/lib/query-keys';
 import { toIssue } from './useIssues';
 import type { IssueWorkflowDetail, WorkflowTransitionItem } from '../types/issues.types';
+import type { WorkflowApprovalItem } from '@/features/admin/approvals/types/approvals.types';
 
 export function useIssueDetail(id: string | null) {
   return useQuery({
@@ -34,6 +41,28 @@ export function useValidIssueTransitions(workflowId: string | null, fromStateId:
       return (Array.isArray(res) ? res : []) as WorkflowTransitionItem[];
     },
     enabled: Boolean(workflowId && fromStateId),
+  });
+}
+
+export function useIssueValidTransitions(issueId: string | null, stateKey?: string | null) {
+  return useQuery({
+    queryKey: ['issues', issueId ?? '', 'valid-transitions', stateKey ?? ''],
+    queryFn: async () => {
+      const res = await getIssueValidTransitions(issueId!);
+      return (Array.isArray(res) ? res : []) as WorkflowTransitionItem[];
+    },
+    enabled: Boolean(issueId),
+  });
+}
+
+export function useIssueApprovals(issueId: string | null) {
+  return useQuery({
+    queryKey: ['issues', issueId ?? '', 'approvals'],
+    queryFn: async () => {
+      const res = await getIssueApprovals(issueId!);
+      return (Array.isArray(res) ? res : []) as WorkflowApprovalItem[];
+    },
+    enabled: Boolean(issueId),
   });
 }
 

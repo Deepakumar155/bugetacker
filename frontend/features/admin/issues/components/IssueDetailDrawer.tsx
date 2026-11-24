@@ -25,11 +25,13 @@ import AccessTimeOutlinedIcon from '@mui/icons-material/AccessTimeOutlined';
 import AddIcon from '@mui/icons-material/Add';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import CheckIcon from '@mui/icons-material/Check';
+import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import CloseIcon from '@mui/icons-material/Close';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
 import HistoryIcon from '@mui/icons-material/History';
+import HourglassEmptyIcon from '@mui/icons-material/HourglassEmpty';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import ReplayIcon from '@mui/icons-material/Replay';
 import SendIcon from '@mui/icons-material/Send';
@@ -41,11 +43,12 @@ import { useIssueTimeLogs } from '@/features/admin/timesheet/hooks/useTimeLogs';
 import LogTimeModal from '@/features/admin/timesheet/components/LogTimeModal';
 import { getInitials } from '@/lib/utils';
 import {
+  useIssueApprovals,
   useIssueComments,
   useIssueDetail,
   useIssueHistory,
+  useIssueValidTransitions,
   useIssueWorkflow,
-  useValidIssueTransitions,
 } from '../hooks/useIssueDetail';
 import {
   useAddIssueComment,
@@ -54,12 +57,18 @@ import {
 } from '../hooks/useAddIssueComment';
 import {
   useDeleteIssue,
+  useRequestTransitionApproval,
   useTransitionIssue,
 } from '../hooks/useIssueMutations';
+import {
+  useCancelApprovalBatch,
+  useDecideWorkflowApproval,
+} from '@/features/admin/approvals/hooks/useApprovals';
 import EditIssueModal from './EditIssueModal';
 import IssueStatusBadge from './IssueStatusBadge';
 import PriorityBadge from './PriorityBadge';
 import type { Issue, WorkflowTransitionItem } from '../types/issues.types';
+import type { WorkflowApprovalItem } from '@/features/admin/approvals/types/approvals.types';
 
 interface Props {
   issue: Issue | null;
@@ -125,6 +134,8 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
   const [editOpen, setEditOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [logTimeOpen, setLogTimeOpen] = useState(false);
+  const [rejectApprovalTarget, setRejectApprovalTarget] = useState<WorkflowApprovalItem | null>(null);
+  const [rejectApprovalNotes, setRejectApprovalNotes] = useState('');
   const toast = useToast();
 
   useEffect(() => {
@@ -138,6 +149,8 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
     setRequiredFieldValues({});
     setEditOpen(false);
     setConfirmDeleteOpen(false);
+    setRejectApprovalTarget(null);
+    setRejectApprovalNotes('');
   }, [issue?.id]);
 
   const activeIssueId = open && issue?.id ? issue.id : null;
@@ -147,10 +160,11 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
   const { data: workflow } = useIssueWorkflow(
     open ? (displayIssue?.workflow_id ?? null) : null,
   );
-  const { data: validTransitions = [], isLoading: loadingTransitions } = useValidIssueTransitions(
-    open ? (displayIssue?.workflow_id ?? null) : null,
-    open ? (displayIssue?.current_state_id ?? null) : null,
+  const { data: validTransitions = [], isLoading: loadingTransitions } = useIssueValidTransitions(
+    activeIssueId,
+    displayIssue?.current_state_id ?? null,
   );
+  const { data: issueApprovals = [] } = useIssueApprovals(activeIssueId);
 
   const { data: comments = [], isLoading: loadingComments } = useIssueComments(activeIssueId);
   const { data: history = [], isLoading: loadingHistory } = useIssueHistory(activeIssueId);
@@ -163,6 +177,9 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
     displayIssue?.id ?? '',
     displayIssue?.workflow_id,
   );
+  const requestApprovalMutation = useRequestTransitionApproval(displayIssue?.id ?? '');
+  const decideApprovalMutation = useDecideWorkflowApproval();
+  const cancelBatchMutation = useCancelApprovalBatch();
   const deleteIssueMutation = useDeleteIssue();
 
   const sortedStates = useMemo(
@@ -172,7 +189,45 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
   const currentStateIndex = sortedStates.findIndex((s) => s.id === displayIssue?.current_state_id);
   const currentStateObj = currentStateIndex >= 0 ? sortedStates[currentStateIndex] : undefined;
 
+  const pendingBatchRows = useMemo(() => {
+    const pendingItems = issueApprovals.filter((a) => a.approval_status === 'PENDING');
+    if (pendingItems.length === 0) return [];
+    const latestPending = [...pendingItems].sort(
+      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+    )[0];
+    return issueApprovals
+      .filter((a) => a.approval_batch_id === latestPending.approval_batch_id)
+      .sort((a, b) => a.step_order - b.step_order);
+  }, [issueApprovals]);
+
+  const executeRequestApproval = (trans: WorkflowTransitionItem) => {
+    if (!displayIssue?.id) return;
+    requestApprovalMutation.mutate(
+      {
+        transition_id: trans.id,
+        comment: transitionNote.trim() || undefined,
+      },
+      {
+        onSuccess: () => {
+          setTransitionNote('');
+          setPendingTransition(null);
+          setRequiredFieldValues({});
+          toast.success(`Approval requested for ${trans.name}`);
+        },
+        onError: (e) => toast.error(getErrorMessage(e)),
+      },
+    );
+  };
+
   const handleTransitionClick = (trans: WorkflowTransitionItem) => {
+    if (trans.requires_approval) {
+      if (trans.has_pending_approval) {
+        toast.info(`Approval already pending for ${trans.name}`);
+        return;
+      }
+      executeRequestApproval(trans);
+      return;
+    }
     if (trans.required_fields && trans.required_fields.length > 0) {
       const defaults: Record<string, string> = {};
       for (const field of trans.required_fields) {
@@ -184,6 +239,49 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
       return;
     }
     executeTransition(trans);
+  };
+
+  const handleApproveStep = (approval: WorkflowApprovalItem) => {
+    decideApprovalMutation.mutate(
+      { approvalId: approval.id, decision: 'APPROVED' },
+      {
+        onSuccess: (res) => {
+          const allApproved = Boolean((res as { all_steps_approved?: boolean } | null | undefined)?.all_steps_approved);
+          toast.success(
+            allApproved
+              ? 'Final approval complete — status updated'
+              : `Step ${approval.step_order} approved`,
+          );
+        },
+        onError: (e) => toast.error(getErrorMessage(e)),
+      },
+    );
+  };
+
+  const handleConfirmRejectApproval = () => {
+    if (!rejectApprovalTarget) return;
+    decideApprovalMutation.mutate(
+      {
+        approvalId: rejectApprovalTarget.id,
+        decision: 'REJECTED',
+        decision_notes: rejectApprovalNotes.trim() || undefined,
+      },
+      {
+        onSuccess: () => {
+          toast.success(`Step ${rejectApprovalTarget.step_order} rejected`);
+          setRejectApprovalTarget(null);
+          setRejectApprovalNotes('');
+        },
+        onError: (e) => toast.error(getErrorMessage(e)),
+      },
+    );
+  };
+
+  const handleCancelApproval = (batchId: string) => {
+    cancelBatchMutation.mutate(batchId, {
+      onSuccess: () => toast.success('Approval request cancelled'),
+      onError: (e) => toast.error(getErrorMessage(e)),
+    });
   };
 
   const executeTransition = (
@@ -448,22 +546,33 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
                       );
                       const isTerminalSuccess =
                         toState?.state_category === 'RESOLVED' || toState?.state_category === 'CLOSED';
+                      const isPendingThisApproval = Boolean(t.requires_approval && t.has_pending_approval);
+                      const stepChainSummary =
+                        t.approval_steps && t.approval_steps.length > 0
+                          ? ` — Requires approval: ${t.approval_steps
+                              .map((s) => `Step ${s.step_order} (${s.approver_roles.join(', ')})`)
+                              .join(' → ')}`
+                          : t.requires_approval
+                          ? ' — Requires approval'
+                          : '';
+                      const tooltipTitle = `Move from "${currentStateObj?.name ?? displayIssue.status_name ?? 'current'}" to "${toState?.name ?? 'next stage'}"${stepChainSummary}${isPendingThisApproval ? ' (Approval pending)' : ''}`;
                       return (
-                        <Tooltip
-                          key={t.id}
-                          title={`Move from "${currentStateObj?.name ?? displayIssue.status_name ?? 'current'}" to "${toState?.name ?? 'next stage'}"`}
-                        >
+                        <Tooltip key={t.id} title={tooltipTitle}>
                           <span>
                             <Button
                               size="small"
                               variant={isBackward ? 'outlined' : 'contained'}
                               color={isBackward ? 'warning' : isTerminalSuccess ? 'success' : 'primary'}
-                              disabled={transitionMutation.isPending}
+                              disabled={
+                                transitionMutation.isPending ||
+                                requestApprovalMutation.isPending ||
+                                isPendingThisApproval
+                              }
                               startIcon={
-                                isBackward ? (
-                                  <ReplayIcon sx={{ fontSize: 15 }} />
-                                ) : t.requires_approval ? (
+                                t.requires_approval ? (
                                   <LockOutlinedIcon sx={{ fontSize: 14 }} />
+                                ) : isBackward ? (
+                                  <ReplayIcon sx={{ fontSize: 15 }} />
                                 ) : (
                                   <ArrowForwardIcon sx={{ fontSize: 15 }} />
                                 )
@@ -472,6 +581,7 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
                               sx={{ textTransform: 'none', fontSize: 12.5, fontWeight: 600 }}
                             >
                               {t.name}
+                              {isPendingThisApproval ? ' (Pending)' : ''}
                             </Button>
                           </span>
                         </Tooltip>
@@ -484,7 +594,7 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
                     placeholder="Optional note for status change (e.g. fix summary, QA test notes)..."
                     value={transitionNote}
                     onChange={(e) => setTransitionNote(e.target.value)}
-                    disabled={transitionMutation.isPending}
+                    disabled={transitionMutation.isPending || requestApprovalMutation.isPending}
                     sx={{
                       bgcolor: 'background.paper',
                       '& .MuiInputBase-input': { fontSize: 12.5, py: 0.75 },
@@ -501,6 +611,153 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
                 Read-only workflow access.
               </Typography>
             )}
+
+            {/* Inline Pending Approval Status & Actions */}
+            {pendingBatchRows.length > 0 && (() => {
+              const firstRow = pendingBatchRows[0];
+              const decidableRow = pendingBatchRows.find((r) => r.can_decide);
+              const canCancelBatch = Boolean(
+                isAdmin || (currentUser?.id && firstRow.submitter_id === currentUser.id),
+              );
+              return (
+                <Box
+                  sx={{
+                    mt: 0.5,
+                    p: 1.5,
+                    borderRadius: '10px',
+                    border: '1px solid',
+                    borderColor: 'warning.main',
+                    bgcolor: 'rgba(245, 158, 11, 0.06)',
+                    display: 'grid',
+                    gap: 1,
+                  }}
+                >
+                  <Box
+                    sx={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 1,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+                      <HourglassEmptyIcon sx={{ fontSize: 16, color: 'warning.main' }} />
+                      <Typography sx={{ fontSize: 12.5, fontWeight: 700, color: 'warning.dark' }}>
+                        Pending Approval
+                      </Typography>
+                      <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
+                        • {firstRow.transition_name || 'Workflow Transition'} requested by{' '}
+                        {firstRow.submitter_name || 'Team Member'}
+                      </Typography>
+                    </Box>
+
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+                      {decidableRow && (
+                        <>
+                          <Button
+                            size="small"
+                            variant="contained"
+                            color="success"
+                            startIcon={<CheckIcon sx={{ fontSize: 14 }} />}
+                            disabled={decideApprovalMutation.isPending}
+                            onClick={() => handleApproveStep(decidableRow)}
+                            sx={{ textTransform: 'none', fontSize: 12, fontWeight: 600 }}
+                          >
+                            Approve Step {decidableRow.step_order}
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="error"
+                            startIcon={<CloseIcon sx={{ fontSize: 14 }} />}
+                            disabled={decideApprovalMutation.isPending}
+                            onClick={() => {
+                              setRejectApprovalTarget(decidableRow);
+                              setRejectApprovalNotes('');
+                            }}
+                            sx={{ textTransform: 'none', fontSize: 12, fontWeight: 600 }}
+                          >
+                            Reject
+                          </Button>
+                        </>
+                      )}
+                      {canCancelBatch && (
+                        <Button
+                          size="small"
+                          variant="text"
+                          color="inherit"
+                          disabled={cancelBatchMutation.isPending}
+                          onClick={() => handleCancelApproval(firstRow.approval_batch_id)}
+                          sx={{ textTransform: 'none', fontSize: 12, color: 'text.secondary' }}
+                        >
+                          Cancel Request
+                        </Button>
+                      )}
+                    </Box>
+                  </Box>
+
+                  <Box sx={{ display: 'grid', gap: 0.6 }}>
+                    {pendingBatchRows.map((step) => {
+                      const isApproved = step.approval_status === 'APPROVED';
+                      const isActive = step.is_current_step && step.approval_status === 'PENDING';
+                      const approverLabel = step.approver_role_name || step.approver_user_name || 'Approver';
+                      return (
+                        <Box
+                          key={step.id}
+                          sx={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 1,
+                            px: 1,
+                            py: 0.5,
+                            borderRadius: '6px',
+                            bgcolor: isActive ? 'background.paper' : 'transparent',
+                          }}
+                        >
+                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                            {isApproved ? (
+                              <CheckCircleIcon sx={{ fontSize: 15, color: 'success.main' }} />
+                            ) : isActive ? (
+                              <HourglassEmptyIcon sx={{ fontSize: 15, color: 'warning.main' }} />
+                            ) : (
+                              <LockOutlinedIcon sx={{ fontSize: 14, color: 'text.disabled' }} />
+                            )}
+                            <Typography
+                              sx={{
+                                fontSize: 12,
+                                fontWeight: isActive ? 700 : 500,
+                                color: isApproved
+                                  ? 'success.main'
+                                  : isActive
+                                  ? 'text.primary'
+                                  : 'text.secondary',
+                              }}
+                            >
+                              Step {step.step_order}: {approverLabel}
+                            </Typography>
+                          </Box>
+                          <Chip
+                            size="small"
+                            variant={isActive ? 'filled' : 'outlined'}
+                            color={isApproved ? 'success' : isActive ? 'warning' : 'default'}
+                            label={
+                              isApproved
+                                ? `Approved${step.decided_by_name ? ` by ${step.decided_by_name}` : ''}`
+                                : isActive
+                                ? 'Awaiting Decision'
+                                : 'Waiting for prior step'
+                            }
+                            sx={{ height: 20, fontSize: 11, fontWeight: 600 }}
+                          />
+                        </Box>
+                      );
+                    })}
+                  </Box>
+                </Box>
+              );
+            })()}
           </Box>
         )}
 
@@ -1040,7 +1297,7 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
           <Button
             variant="contained"
             onClick={handleConfirmRequiredTransition}
-            disabled={transitionMutation.isPending}
+            disabled={transitionMutation.isPending || requestApprovalMutation.isPending}
             sx={{ textTransform: 'none' }}
           >
             {pendingTransition?.name}
@@ -1075,6 +1332,52 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
             sx={{ textTransform: 'none' }}
           >
             Delete
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Reject Approval Step Dialog */}
+      <Dialog
+        open={Boolean(rejectApprovalTarget)}
+        onClose={() => setRejectApprovalTarget(null)}
+        fullWidth
+        maxWidth="xs"
+      >
+        <DialogTitle sx={{ fontSize: 16, fontWeight: 600 }}>
+          Reject Step {rejectApprovalTarget?.step_order ?? ''} Approval
+        </DialogTitle>
+        <DialogContent sx={{ display: 'grid', gap: 1.5, pt: '12px !important' }}>
+          <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>
+            Rejecting{' '}
+            <strong>{rejectApprovalTarget?.transition_name || 'this transition'}</strong> will
+            cancel the remaining approval steps for this request.
+          </Typography>
+          <TextField
+            label="Reason (optional)"
+            size="small"
+            fullWidth
+            multiline
+            minRows={2}
+            placeholder="Explain why this approval request is being rejected..."
+            value={rejectApprovalNotes}
+            onChange={(e) => setRejectApprovalNotes(e.target.value)}
+          />
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button
+            onClick={() => setRejectApprovalTarget(null)}
+            sx={{ textTransform: 'none' }}
+          >
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            color="error"
+            onClick={handleConfirmRejectApproval}
+            disabled={decideApprovalMutation.isPending}
+            sx={{ textTransform: 'none' }}
+          >
+            Confirm Reject
           </Button>
         </DialogActions>
       </Dialog>

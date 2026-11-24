@@ -15,9 +15,11 @@ import {
   toggleFieldDefinitionActive,
   deleteFieldDefinition,
   getWorkflows,
+  getWorkflowDefaults,
   getWorkflow,
   createWorkflow,
   cloneWorkflow,
+  setDefaultWorkflow,
   updateWorkflow,
   deleteWorkflow,
   addWorkflowState,
@@ -35,6 +37,7 @@ import type {
   MasterDataOption,
   FieldDefinition,
   Workflow,
+  WorkflowDefaultSummaryItem,
   NotificationRule,
 } from '../types/settings.types';
 
@@ -185,6 +188,26 @@ export function useWorkflowsList(params?: Record<string, unknown>) {
       if (Array.isArray(data)) return data as Workflow[];
       const d = data as Record<string, unknown>;
       return (d.items ?? d.data ?? []) as Workflow[];
+    },
+  });
+}
+
+export function useWorkflowDefaults(params?: Record<string, unknown>) {
+  return useQuery({
+    queryKey: [...queryKeys.workflows.all, 'defaults', params ?? {}],
+    queryFn: async () => {
+      const data = await getWorkflowDefaults(params);
+      return (Array.isArray(data) ? data : []) as WorkflowDefaultSummaryItem[];
+    },
+  });
+}
+
+export function useSetDefaultWorkflow() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => setDefaultWorkflow(id) as Promise<Workflow>,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.workflows.all });
     },
   });
 }

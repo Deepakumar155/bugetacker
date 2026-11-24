@@ -162,6 +162,33 @@ class IssueTransitionRequest(BaseModel):
     comment: Optional[str] = None
 
 
+class IssueApprovalRequestCreate(BaseModel):
+    transition_id: UUID
+    comment: Optional[str] = None
+
+
+class IssueApprovalStepPreview(BaseModel):
+    step_order: int
+    rule_type: str
+    approver_roles: List[str] = Field(default_factory=list)
+
+
+class IssueValidTransitionResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    workflow_id: UUID
+    from_state_id: UUID
+    to_state_id: UUID
+    name: str
+    allowed_roles: List[str] = Field(default_factory=list)
+    required_fields: List[str] = Field(default_factory=list)
+    requires_approval: bool = False
+    approval_rules: Dict[str, Any] = Field(default_factory=dict)
+    approval_steps: List[IssueApprovalStepPreview] = Field(default_factory=list)
+    has_pending_approval: bool = False
+
+
 class IssueResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
