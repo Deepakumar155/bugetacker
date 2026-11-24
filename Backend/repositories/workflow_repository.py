@@ -167,6 +167,9 @@ class WorkflowRepository:
 
     @staticmethod
     def delete_workflow(db: Session, workflow: Workflow) -> None:
+        if workflow.is_active:
+            workflow.is_active = False
+            db.flush()
         db.delete(workflow)
         db.commit()
 

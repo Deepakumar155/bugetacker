@@ -330,7 +330,7 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
                   <TableCell colSpan={canExecuteRun ? 5 : 4} sx={{ borderBottom: 0 }}>
                     <EmptyState
                       title="No test cases in this project"
-                      description="Create test cases in the Test Cases & Suites tab to execute them here"
+                      description="Create test cases in the Test Cases tab to execute them here"
                     />
                   </TableCell>
                 </TableRow>

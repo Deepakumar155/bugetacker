@@ -232,10 +232,10 @@ export default function TestCaseDetailDrawer({ testCase, projects = [], open, on
 
               <Box>
                 <Typography sx={{ fontSize: 11, color: 'text.secondary', textTransform: 'uppercase', fontWeight: 600 }}>
-                  Test Suite
+                  Priority
                 </Typography>
-                <Typography sx={{ fontSize: 13.5, fontWeight: 500 }}>
-                  {currentCase?.suite_name || '—'}
+                <Typography sx={{ fontSize: 13.5, fontWeight: 500, textTransform: 'capitalize' }}>
+                  {currentCase?.priority_name || currentCase?.priority || 'Medium'}
                 </Typography>
               </Box>
 
@@ -349,15 +349,6 @@ export default function TestCaseDetailDrawer({ testCase, projects = [], open, on
 
               <Box>
                 <Typography sx={{ fontSize: 11, color: 'text.secondary', textTransform: 'uppercase', fontWeight: 600 }}>
-                  Priority
-                </Typography>
-                <Typography sx={{ fontSize: 13.5, fontWeight: 500, textTransform: 'capitalize' }}>
-                  {currentCase?.priority_name || currentCase?.priority || 'Medium'}
-                </Typography>
-              </Box>
-
-              <Box>
-                <Typography sx={{ fontSize: 11, color: 'text.secondary', textTransform: 'uppercase', fontWeight: 600 }}>
                   Estimated Duration
                 </Typography>
                 <Typography sx={{ fontSize: 13.5, fontWeight: 500 }}>
@@ -365,7 +356,7 @@ export default function TestCaseDetailDrawer({ testCase, projects = [], open, on
                 </Typography>
               </Box>
 
-              <Box>
+              <Box sx={{ gridColumn: 'span 2' }}>
                 <Typography sx={{ fontSize: 11, color: 'text.secondary', textTransform: 'uppercase', fontWeight: 600 }}>
                   Created Date
                 </Typography>

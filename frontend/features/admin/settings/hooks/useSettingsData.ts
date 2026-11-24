@@ -2,34 +2,73 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  getMasterDataOptions,
+  getEffectiveMasterDataOptions,
   createMasterDataOption,
   updateMasterDataOption,
+  customizeMasterDataOption,
+  toggleMasterDataOptionActive,
   deleteMasterDataOption,
-  getFieldDefinitions,
+  restoreMasterDataDefaults,
+  getRawFieldDefinitions,
   createFieldDefinition,
   updateFieldDefinition,
+  toggleFieldDefinitionActive,
   deleteFieldDefinition,
   getWorkflows,
+  getWorkflow,
   createWorkflow,
-  getWorkflowStates,
+  cloneWorkflow,
+  updateWorkflow,
+  deleteWorkflow,
   addWorkflowState,
-  getWorkflowTransitions,
+  updateWorkflowState,
+  deleteWorkflowState,
   addWorkflowTransition,
+  deleteWorkflowTransition,
   getNotificationRules,
   createNotificationRule,
+  updateNotificationRule,
   deleteNotificationRule,
 } from '@/api/configuration.api';
 import { queryKeys } from '@/lib/query-keys';
+import type {
+  MasterDataOption,
+  FieldDefinition,
+  Workflow,
+  NotificationRule,
+} from '../types/settings.types';
+
+export interface DeleteOptionResult {
+  action: string;
+  message: string;
+  option_id: string;
+}
+
+export interface RestoreDefaultsResult {
+  restored_count: number;
+  message: string;
+}
+
+export interface DeleteFieldResult {
+  action: string;
+  message: string;
+  field_id: string;
+}
+
+function invalidateMasterDataDependents(qc: ReturnType<typeof useQueryClient>) {
+  qc.invalidateQueries({ queryKey: queryKeys.masterData.all });
+  qc.invalidateQueries({ queryKey: queryKeys.issues.all });
+  qc.invalidateQueries({ queryKey: queryKeys.testCases.all });
+}
 
 export function useMasterData(params?: Record<string, unknown>) {
   return useQuery({
     queryKey: queryKeys.masterData.options(params ?? {}),
     queryFn: async () => {
-      const data = await getMasterDataOptions(params);
-      if (Array.isArray(data)) return data;
+      const data = await getEffectiveMasterDataOptions(params);
+      if (Array.isArray(data)) return data as MasterDataOption[];
       const d = data as Record<string, unknown>;
-      return (d.items ?? d.data ?? []) as unknown[];
+      return (d.items ?? d.data ?? []) as MasterDataOption[];
     },
   });
 }
@@ -38,9 +77,50 @@ export function useCreateMasterDataOption() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: Record<string, unknown>) => createMasterDataOption(body),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: queryKeys.masterData.all });
-    },
+    onSuccess: () => invalidateMasterDataDependents(qc),
+  });
+}
+
+export function useUpdateMasterDataOption() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: Record<string, unknown> }) =>
+      updateMasterDataOption(id, body),
+    onSuccess: () => invalidateMasterDataDependents(qc),
+  });
+}
+
+export function useCustomizeMasterDataOption() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: Record<string, unknown> }) =>
+      customizeMasterDataOption(id, body) as Promise<MasterDataOption>,
+    onSuccess: () => invalidateMasterDataDependents(qc),
+  });
+}
+
+export function useToggleMasterDataOption() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => toggleMasterDataOptionActive(id),
+    onSuccess: () => invalidateMasterDataDependents(qc),
+  });
+}
+
+export function useDeleteMasterDataOption() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => deleteMasterDataOption(id) as Promise<DeleteOptionResult>,
+    onSuccess: () => invalidateMasterDataDependents(qc),
+  });
+}
+
+export function useRestoreMasterDataDefaults() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (params?: Record<string, unknown>) =>
+      restoreMasterDataDefaults(params) as Promise<RestoreDefaultsResult>,
+    onSuccess: () => invalidateMasterDataDependents(qc),
   });
 }
 
@@ -48,10 +128,10 @@ export function useFieldDefs(params?: Record<string, unknown>) {
   return useQuery({
     queryKey: queryKeys.masterData.fieldDefs(params ?? {}),
     queryFn: async () => {
-      const data = await getFieldDefinitions(params);
-      if (Array.isArray(data)) return data;
+      const data = await getRawFieldDefinitions(params);
+      if (Array.isArray(data)) return data as FieldDefinition[];
       const d = data as Record<string, unknown>;
-      return (d.items ?? d.data ?? []) as unknown[];
+      return (d.items ?? d.data ?? []) as FieldDefinition[];
     },
   });
 }
@@ -66,36 +146,95 @@ export function useCreateFieldDef() {
   });
 }
 
+export function useUpdateFieldDef() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: Record<string, unknown> }) =>
+      updateFieldDefinition(id, body),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.masterData.all });
+    },
+  });
+}
+
+export function useToggleFieldDef() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => toggleFieldDefinitionActive(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.masterData.all });
+    },
+  });
+}
+
+export function useDeleteFieldDef() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => deleteFieldDefinition(id) as Promise<DeleteFieldResult>,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.masterData.all });
+    },
+  });
+}
+
 export function useWorkflowsList(params?: Record<string, unknown>) {
   return useQuery({
     queryKey: queryKeys.workflows.list(params ?? {}),
     queryFn: async () => {
       const data = await getWorkflows(params);
-      if (Array.isArray(data)) return data;
+      if (Array.isArray(data)) return data as Workflow[];
       const d = data as Record<string, unknown>;
-      return (d.items ?? d.data ?? []) as unknown[];
+      return (d.items ?? d.data ?? []) as Workflow[];
     },
   });
 }
 
-export function useWorkflowStatesList(workflowId: string | null) {
+export function useWorkflowDetail(workflowId: string | null) {
   return useQuery({
-    queryKey: queryKeys.workflows.states(workflowId ?? ''),
-    queryFn: async () => {
-      const data = await getWorkflowStates(workflowId!);
-      if (Array.isArray(data)) return data;
-      const d = data as Record<string, unknown>;
-      return (d.items ?? d.data ?? []) as unknown[];
-    },
-    enabled: !!workflowId,
+    queryKey: queryKeys.workflows.detail(workflowId ?? ''),
+    queryFn: () => getWorkflow(workflowId!) as Promise<Workflow>,
+    enabled: Boolean(workflowId),
   });
 }
 
 export function useCreateWorkflow() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: Record<string, unknown>) => createWorkflow(body),
+    mutationFn: (body: Record<string, unknown>) => createWorkflow(body) as Promise<Workflow>,
     onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.workflows.all });
+    },
+  });
+}
+
+export function useCloneWorkflow() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body?: Record<string, unknown> }) =>
+      cloneWorkflow(id, body ?? {}) as Promise<Workflow>,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.workflows.all });
+    },
+  });
+}
+
+export function useUpdateWorkflow() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: Record<string, unknown> }) =>
+      updateWorkflow(id, body),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.workflows.all });
+    },
+  });
+}
+
+export function useDeleteWorkflow() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => deleteWorkflow(id),
+    onSuccess: (_data, deletedId) => {
+      qc.removeQueries({ queryKey: queryKeys.workflows.detail(deletedId) });
       qc.invalidateQueries({ queryKey: queryKeys.workflows.all });
     },
   });
@@ -104,9 +243,52 @@ export function useCreateWorkflow() {
 export function useAddWorkflowState(workflowId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: Record<string, unknown>) => addWorkflowState(workflowId, body),
+    mutationFn: (body: Record<string, unknown>) =>
+      addWorkflowState(workflowId, { ...body, workflow_id: workflowId }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: queryKeys.workflows.states(workflowId) });
+      qc.invalidateQueries({ queryKey: queryKeys.workflows.all });
+    },
+  });
+}
+
+export function useUpdateWorkflowState() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ stateId, body }: { stateId: string; body: Record<string, unknown> }) =>
+      updateWorkflowState(stateId, body),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.workflows.all });
+    },
+  });
+}
+
+export function useDeleteWorkflowState() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (stateId: string) => deleteWorkflowState(stateId),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.workflows.all });
+    },
+  });
+}
+
+export function useAddWorkflowTransition(workflowId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Record<string, unknown>) =>
+      addWorkflowTransition(workflowId, { ...body, workflow_id: workflowId }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.workflows.all });
+    },
+  });
+}
+
+export function useDeleteWorkflowTransition() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (transitionId: string) => deleteWorkflowTransition(transitionId),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.workflows.all });
     },
   });
 }
@@ -116,9 +298,9 @@ export function useNotificationRulesList(params?: Record<string, unknown>) {
     queryKey: queryKeys.notificationRules.list(params ?? {}),
     queryFn: async () => {
       const data = await getNotificationRules(params);
-      if (Array.isArray(data)) return data;
+      if (Array.isArray(data)) return data as NotificationRule[];
       const d = data as Record<string, unknown>;
-      return (d.items ?? d.data ?? []) as unknown[];
+      return (d.items ?? d.data ?? []) as NotificationRule[];
     },
   });
 }
@@ -127,6 +309,17 @@ export function useCreateNotificationRule() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: Record<string, unknown>) => createNotificationRule(body),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.notificationRules.all });
+    },
+  });
+}
+
+export function useUpdateNotificationRule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: Record<string, unknown> }) =>
+      updateNotificationRule(id, body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.notificationRules.all });
     },

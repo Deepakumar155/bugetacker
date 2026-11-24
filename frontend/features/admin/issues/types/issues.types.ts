@@ -1,5 +1,5 @@
 export type IssuePriority = 'critical' | 'high' | 'medium' | 'low';
-export type IssueCategory = 'BUG' | 'TASK' | 'STORY' | 'EPIC';
+export type IssueCategory = 'BUG' | 'ISSUE';
 
 export interface IssueAssigneeItem {
   id: string;
@@ -12,6 +12,37 @@ export interface IssueTeamItem {
   name: string;
 }
 
+export interface WorkflowStateItem {
+  id: string;
+  workflow_id: string;
+  name: string;
+  state_category: string;
+  color_hex: string;
+  is_initial: boolean;
+  is_terminal: boolean;
+  sort_order: number;
+}
+
+export interface WorkflowTransitionItem {
+  id: string;
+  workflow_id: string;
+  from_state_id: string;
+  to_state_id: string;
+  name: string;
+  allowed_roles: string[];
+  required_fields: string[];
+  requires_approval: boolean;
+  approval_rules?: Record<string, unknown>;
+}
+
+export interface IssueWorkflowDetail {
+  id: string;
+  name: string;
+  entity_type: string;
+  states: WorkflowStateItem[];
+  transitions: WorkflowTransitionItem[];
+}
+
 export interface Issue {
   id: string;
   title: string;
@@ -22,13 +53,18 @@ export interface Issue {
   priority: string;
   priority_id?: string;
   priority_name?: string;
+  priority_color?: string;
   issue_type_id?: string;
   issue_type_name?: string;
   severity?: string;
   severity_id?: string;
   severity_name?: string;
+  severity_color?: string;
+  workflow_id?: string;
+  current_state_id?: string;
   status_name?: string;
   status_color?: string;
+  status_category?: string;
   project_id?: string;
   project_name?: string;
   sprint_id?: string;
@@ -42,6 +78,7 @@ export interface Issue {
   assignees?: IssueAssigneeItem[];
   teams?: IssueTeamItem[];
   closed_at?: string | null;
+  regression_flag?: boolean;
   reporter_id?: string;
   reporter_name?: string;
   description?: string;
@@ -59,7 +96,11 @@ export interface Issue {
 export interface IssueComment {
   id: string;
   content: string;
+  comment_body?: string;
+  user_id?: string;
   author_name?: string;
+  is_internal?: boolean;
+  is_edited?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -79,7 +120,8 @@ export interface IssueListParams {
   search: string;
   project_id?: string;
   category?: string;
-  priority?: string;
+  priority_id?: string;
+  assignee_id?: string;
 }
 
 export interface IssueListResult {

@@ -489,3 +489,107 @@ def test_api_validate_custom_fields_endpoint(test_tenant: Tenant, tenant_admin_u
     assert data["is_valid"] is True
 
     app.dependency_overrides.clear()
+
+
+def test_api_customize_delete_and_restore_master_data_and_fields(
+    db_session: Session,
+    test_tenant: Tenant,
+    foreign_tenant: Tenant,
+    tenant_admin_user: User,
+):
+    """Tenant can customize global options, hide defaults, delete custom options/fields, and restore defaults without affecting other tenants."""
+    global_high = db_session.query(MasterDataOption).filter(
+        MasterDataOption.tenant_id.is_(None),
+        MasterDataOption.category == "PRIORITY",
+        MasterDataOption.code == "HIGH",
+    ).first()
+    global_medium = db_session.query(MasterDataOption).filter(
+        MasterDataOption.tenant_id.is_(None),
+        MasterDataOption.category == "PRIORITY",
+        MasterDataOption.code == "MEDIUM",
+    ).first()
+    assert global_high is not None and global_medium is not None
+
+    app.dependency_overrides[get_current_tenant_id] = lambda: test_tenant.id
+    app.dependency_overrides[get_current_user] = lambda: tenant_admin_user
+    client = TestClient(app)
+
+    try:
+        # 1. Effective merged listing across all categories
+        eff_resp = client.get("/api/v1/master-data/options/effective")
+        assert eff_resp.status_code == 200
+        eff_items = eff_resp.json()
+        assert len(eff_items) >= 15
+
+        # 2. Customize global 'HIGH' only for test_tenant
+        cust_resp = client.put(
+            f"/api/v1/master-data/options/{global_high.id}/customize",
+            json={"display_name": "P1 - Urgent", "color_hex": "#EE1122", "sort_order": 5},
+        )
+        assert cust_resp.status_code == 200
+        cust_data = cust_resp.json()
+        assert cust_data["tenant_id"] == str(test_tenant.id)
+        assert cust_data["display_name"] == "P1 - Urgent"
+        assert cust_data["color_hex"] == "#EE1122"
+
+        # Foreign tenant still sees untouched global 'High'
+        foreign_resolved = MasterDataService.resolve_options(
+            db=db_session, category="PRIORITY", tenant_id=foreign_tenant.id
+        )
+        foreign_high = next(r for r in foreign_resolved if r.code == "HIGH")
+        assert foreign_high.display_name == "High"
+
+        # 3. Delete global 'MEDIUM' -> hidden for test_tenant, intact for foreign_tenant
+        del_med_resp = client.delete(f"/api/v1/master-data/options/{global_medium.id}")
+        assert del_med_resp.status_code == 200
+        assert del_med_resp.json()["action"] == "hidden"
+
+        prio_eff = client.get("/api/v1/master-data/options/effective?category=PRIORITY")
+        assert prio_eff.status_code == 200
+        assert all(opt["code"] != "MEDIUM" for opt in prio_eff.json())
+
+        foreign_codes = [
+            r.code for r in MasterDataService.resolve_options(db=db_session, category="PRIORITY", tenant_id=foreign_tenant.id)
+        ]
+        assert "MEDIUM" in foreign_codes
+
+        # Restore defaults restores hidden defaults
+        rest_resp = client.post("/api/v1/master-data/options/restore-defaults?category=PRIORITY")
+        assert rest_resp.status_code == 200
+        assert rest_resp.json()["restored_count"] >= 1
+
+        prio_after_restore = client.get("/api/v1/master-data/options/effective?category=PRIORITY").json()
+        assert any(opt["code"] == "MEDIUM" for opt in prio_after_restore)
+
+        # 4. Create & hard-delete custom tenant option
+        custom_resp = client.post(
+            "/api/v1/master-data/options",
+            json={"category": "PRIORITY", "code": "P9_TEMP", "display_name": "P9 Temp", "sort_order": 99},
+        )
+        assert custom_resp.status_code == 201
+        custom_id = custom_resp.json()["id"]
+
+        del_custom_resp = client.delete(f"/api/v1/master-data/options/{custom_id}")
+        assert del_custom_resp.status_code == 200
+        assert del_custom_resp.json()["action"] == "deleted"
+
+        # 5. Create & hard-delete custom field definition
+        fld_resp = client.post(
+            "/api/v1/master-data/fields",
+            json={
+                "entity_type": "BUG",
+                "field_key": "env_temp_del",
+                "field_label": "Env Temp",
+                "field_type": "STRING",
+                "is_required": False,
+                "sort_order": 1,
+            },
+        )
+        assert fld_resp.status_code == 201
+        fld_id = fld_resp.json()["id"]
+
+        del_fld_resp = client.delete(f"/api/v1/master-data/fields/{fld_id}")
+        assert del_fld_resp.status_code == 200
+        assert del_fld_resp.json()["action"] == "deleted"
+    finally:
+        app.dependency_overrides.clear()

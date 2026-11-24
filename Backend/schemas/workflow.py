@@ -163,6 +163,13 @@ class WorkflowUpdate(BaseModel):
     is_active: Optional[bool] = None
 
 
+class WorkflowCloneRequest(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=100)
+    description: Optional[str] = None
+    is_default: bool = True
+    project_id: Optional[UUID] = None
+
+
 class WorkflowResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

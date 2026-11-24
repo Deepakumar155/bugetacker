@@ -15,6 +15,11 @@ export async function getIssues(params?: Record<string, unknown>) {
     p.issue_category = p.category;
     delete p.category;
   }
+  for (const key of Object.keys(p)) {
+    if (p[key] === undefined || p[key] === '') {
+      delete p[key];
+    }
+  }
   return api.get(ENDPOINTS.issues.list, { params: p });
 }
 
@@ -23,19 +28,19 @@ export async function getIssue(id: string) {
 }
 
 export async function createIssue(body: Record<string, unknown>) {
-  return api.post(ENDPOINTS.issues.list, body);
+  return api.post<unknown>(ENDPOINTS.issues.list, body);
 }
 
 export async function updateIssue(id: string, body: Record<string, unknown>) {
-  return api.put(ENDPOINTS.issues.detail(id), body);
+  return api.put<unknown>(ENDPOINTS.issues.detail(id), body);
 }
 
 export async function deleteIssue(id: string) {
-  return api.delete(ENDPOINTS.issues.detail(id));
+  return api.delete<unknown>(ENDPOINTS.issues.detail(id));
 }
 
 export async function transitionIssue(id: string, body: Record<string, unknown>) {
-  return api.post(ENDPOINTS.issues.transition(id), body);
+  return api.post<unknown>(ENDPOINTS.issues.transition(id), body);
 }
 
 // ---- Issue Comments ----
@@ -45,7 +50,7 @@ export async function getIssueComments(id: string) {
 }
 
 export async function addIssueComment(id: string, body: Record<string, unknown>) {
-  return api.post(ENDPOINTS.issues.comments(id), body);
+  return api.post<unknown>(ENDPOINTS.issues.comments(id), body);
 }
 
 export async function updateIssueComment(
@@ -53,11 +58,11 @@ export async function updateIssueComment(
   commentId: string,
   body: Record<string, unknown>,
 ) {
-  return api.put(ENDPOINTS.issues.comment(issueId, commentId), body);
+  return api.put<unknown>(ENDPOINTS.issues.comment(issueId, commentId), body);
 }
 
 export async function deleteIssueComment(issueId: string, commentId: string) {
-  return api.delete(ENDPOINTS.issues.comment(issueId, commentId));
+  return api.delete<unknown>(ENDPOINTS.issues.comment(issueId, commentId));
 }
 
 // ---- Issue History ----

@@ -201,3 +201,20 @@ class CustomFieldValuesValidationRequest(BaseModel):
 class CustomFieldValidationResult(BaseModel):
     is_valid: bool
     errors: Dict[str, str] = Field(default_factory=dict)
+
+
+class MasterDataDeleteResponse(BaseModel):
+    action: str
+    message: str
+    option_id: UUID
+
+
+class MasterDataRestoreResponse(BaseModel):
+    restored_count: int
+    message: str
+
+
+class FieldDefinitionDeleteResponse(BaseModel):
+    action: str
+    message: str
+    field_id: UUID

@@ -291,18 +291,20 @@ class IssueService:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Option is not of category PRIORITY")
             if p.tenant_id is not None and p.tenant_id != tenant_id:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Master data option belongs to another tenant")
+            old_priority_label = issue.priority.display_name if issue.priority else (str(issue.priority_id) if issue.priority_id else None)
             IssueHistoryRepository.record_change(
                 db=db,
                 tenant_id=tenant_id,
                 issue_id=issue.id,
                 changed_by_user_id=current_user.id,
                 field_name="priority_id",
-                old_value=str(issue.priority_id),
-                new_value=str(update_dict["priority_id"]),
+                old_value=old_priority_label,
+                new_value=p.display_name,
             )
 
         # Validate Severity if changed
         if "severity_id" in update_dict and update_dict["severity_id"] != issue.severity_id:
+            new_severity_label: Optional[str] = None
             if update_dict["severity_id"]:
                 s = MasterDataService.get_option_by_id(db, update_dict["severity_id"])
                 if not s:
@@ -311,33 +313,67 @@ class IssueService:
                     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Option is not of category SEVERITY")
                 if s.tenant_id is not None and s.tenant_id != tenant_id:
                     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Master data option belongs to another tenant")
+                new_severity_label = s.display_name
+            elif issue.issue_category == "BUG":
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Severity is mandatory for BUG category")
+            old_severity_label = issue.severity.display_name if issue.severity else None
             IssueHistoryRepository.record_change(
                 db=db,
                 tenant_id=tenant_id,
                 issue_id=issue.id,
                 changed_by_user_id=current_user.id,
                 field_name="severity_id",
-                old_value=str(issue.severity_id) if issue.severity_id else None,
-                new_value=str(update_dict["severity_id"]) if update_dict["severity_id"] else None,
+                old_value=old_severity_label,
+                new_value=new_severity_label,
             )
 
-        # Validate Assignee if changed
+        if issue.issue_category == "BUG" and "steps_to_reproduce" in update_dict:
+            if not (update_dict["steps_to_reproduce"] or "").strip():
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Steps to reproduce is mandatory for BUG category",
+                )
+
+        # Validate Assignee changes (multi-assignee takes precedence to avoid duplicate history)
+        assignee_ids_in_payload = "assignee_ids" in update_dict
+        validated_assignee_names: List[str] = []
+        if assignee_ids_in_payload:
+            raw_ids = update_dict.get("assignee_ids") or []
+            seen_ids = set()
+            deduped_ids: List[UUID] = []
+            for uid in raw_ids:
+                if uid not in seen_ids:
+                    seen_ids.add(uid)
+                    deduped_ids.append(uid)
+            update_dict["assignee_ids"] = deduped_ids
+            for uid in deduped_ids:
+                u = db.query(User).filter(User.id == uid).first()
+                if not u:
+                    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignee user not found")
+                if not u.is_platform_admin and u.tenant_id != tenant_id:
+                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Assignee does not belong to this tenant")
+                u_name = f"{u.first_name or ''} {u.last_name or ''}".strip() or u.email
+                validated_assignee_names.append(u_name)
+
         if "assignee_id" in update_dict and update_dict["assignee_id"] != issue.assignee_id:
+            new_assignee_name = "Unassigned"
             if update_dict["assignee_id"]:
                 a = db.query(User).filter(User.id == update_dict["assignee_id"]).first()
                 if not a:
                     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignee user not found")
                 if not a.is_platform_admin and a.tenant_id != tenant_id:
                     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Assignee does not belong to this tenant")
-            IssueHistoryRepository.record_change(
-                db=db,
-                tenant_id=tenant_id,
-                issue_id=issue.id,
-                changed_by_user_id=current_user.id,
-                field_name="assignee",
-                old_value=str(issue.assignee_id),
-                new_value=str(update_dict["assignee_id"]),
-            )
+                new_assignee_name = f"{a.first_name or ''} {a.last_name or ''}".strip() or a.email
+            if not assignee_ids_in_payload:
+                IssueHistoryRepository.record_change(
+                    db=db,
+                    tenant_id=tenant_id,
+                    issue_id=issue.id,
+                    changed_by_user_id=current_user.id,
+                    field_name="assignee",
+                    old_value=issue.assignee_name or "Unassigned",
+                    new_value=new_assignee_name,
+                )
 
         # Validate Parent Issue if changed
         if "parent_issue_id" in update_dict and update_dict["parent_issue_id"] != issue.parent_issue_id:
@@ -376,6 +412,28 @@ class IssueService:
         # Handle multiple assignees
         if "assignee_ids" in update_dict:
             new_assignee_ids = update_dict.pop("assignee_ids") or []
+            old_assignee_id_set = {a.user_id for a in (issue.assignees_list or [])}
+            if not old_assignee_id_set and issue.assignee_id:
+                old_assignee_id_set = {issue.assignee_id}
+            old_assignee_names = [
+                (f"{a.user.first_name or ''} {a.user.last_name or ''}".strip() or a.user.email)
+                for a in (issue.assignees_list or [])
+                if a.user
+            ]
+            if not old_assignee_names and issue.assignee_name:
+                old_assignee_names = [issue.assignee_name]
+
+            if old_assignee_id_set != set(new_assignee_ids):
+                IssueHistoryRepository.record_change(
+                    db=db,
+                    tenant_id=tenant_id,
+                    issue_id=issue.id,
+                    changed_by_user_id=current_user.id,
+                    field_name="assignee",
+                    old_value=", ".join(old_assignee_names) if old_assignee_names else "Unassigned",
+                    new_value=", ".join(validated_assignee_names) if validated_assignee_names else "Unassigned",
+                )
+
             db.query(IssueAssignee).filter(IssueAssignee.issue_id == issue.id).delete()
             for uid in new_assignee_ids:
                 db.add(IssueAssignee(tenant_id=tenant_id, issue_id=issue.id, user_id=uid))
@@ -525,6 +583,20 @@ class IssueService:
             old_value=from_state.name if from_state else None,
             new_value=to_state.name if to_state else None,
         )
+
+        # 8. Record optional transition comment
+        if data.comment and data.comment.strip():
+            from_label = from_state.name if from_state else "Previous"
+            to_label = to_state.name if to_state else "Next"
+            comment = IssueComment(
+                tenant_id=tenant_id,
+                issue_id=issue.id,
+                user_id=current_user.id,
+                comment_body=f"[{trans.name}: {from_label} → {to_label}] {data.comment.strip()}",
+                is_internal=False,
+            )
+            IssueCommentRepository.create(db, comment)
+            db.refresh(issue)
 
         return issue
 

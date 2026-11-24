@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import TextField from '@mui/material/TextField';
@@ -19,13 +20,16 @@ import ModalActions from '@/components/ui/Modal/ModalActions';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
 import { useProjects } from '@/features/admin/projects/hooks/useProjects';
+import { getMasterDataOptions } from '@/api/configuration.api';
 import { useCreateTestCase } from '../hooks/useTestMutations';
-import { useTestSuites } from '../hooks/useTestSuites';
 import { useProjectHierarchy, isWaterfallMethodology } from '../hooks/useProjectHierarchy';
-import type { TestSuite } from '../types/test-management.types';
 
-const PRIORITIES = ['critical', 'high', 'medium', 'low'];
-const TYPES = ['MANUAL', 'AUTOMATED'];
+interface MasterOptionItem {
+  id: string;
+  code: string;
+  display_name: string;
+  color_hex?: string;
+}
 
 interface StepInput {
   action: string;
@@ -34,7 +38,6 @@ interface StepInput {
 }
 
 interface Props {
-  suiteId?: string | null;
   projectId?: string;
   defaultProjectId?: string;
   defaultSprintId?: string;
@@ -45,7 +48,6 @@ interface Props {
 }
 
 export default function CreateTestCaseModal({
-  suiteId,
   projectId,
   defaultProjectId,
   defaultSprintId,
@@ -67,13 +69,6 @@ export default function CreateTestCaseModal({
   const [targetSprintId, setTargetSprintId] = useState<string>('');
   const [targetMilestoneId, setTargetMilestoneId] = useState<string>('');
   const [targetModuleId, setTargetModuleId] = useState<string>('');
-  const [targetSuiteId, setTargetSuiteId] = useState<string>('');
-
-  const { data: suitesData } = useTestSuites(
-    targetProjectId ? { project_id: targetProjectId } : undefined,
-    { enabled: open && Boolean(targetProjectId) },
-  );
-  const suites = ((suitesData as Record<string, unknown>)?.items ?? []) as TestSuite[];
 
   const hierarchy = useProjectHierarchy(targetProjectId || undefined, {
     enabled: open && Boolean(targetProjectId),
@@ -100,7 +95,6 @@ export default function CreateTestCaseModal({
     setTargetSprintId(defaultSprintId || '');
     setTargetMilestoneId(defaultMilestoneId || '');
     setTargetModuleId(defaultModuleId || '');
-    setTargetSuiteId(suiteId || '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     open,
@@ -109,31 +103,53 @@ export default function CreateTestCaseModal({
     defaultSprintId,
     defaultMilestoneId,
     defaultModuleId,
-    suiteId,
   ]);
 
   useEffect(() => {
-    if (open && !targetProjectId && projects[0]?.id) {
+    if (open && !defaultProjectId && !projectId && !targetProjectId && projects[0]?.id) {
       setTargetProjectId(projects[0].id);
     }
-  }, [open, targetProjectId, projects]);
-
-  useEffect(() => {
-    if (!open) return;
-    if (suites.length > 0 && !suites.some((s) => s.id === targetSuiteId)) {
-      setTargetSuiteId(suites[0].id);
-    } else if (suites.length === 0 && targetSuiteId) {
-      setTargetSuiteId('');
-    }
-  }, [open, suites, targetSuiteId]);
+  }, [open, defaultProjectId, projectId, targetProjectId, projects]);
 
   const [form, setForm] = useState({
     title: '',
     description: '',
     expected_results: '',
-    priority: 'medium',
-    test_type: 'MANUAL',
+    priority_id: '',
+    execution_type_id: '',
   });
+
+  const { data: priorityOptions = [] } = useQuery({
+    queryKey: ['master-data', 'options', 'PRIORITY'],
+    queryFn: async () =>
+      ((await getMasterDataOptions({ category: 'PRIORITY' })) as unknown as MasterOptionItem[]) ?? [],
+    enabled: open,
+  });
+
+  const { data: executionTypeOptions = [] } = useQuery({
+    queryKey: ['master-data', 'options', 'EXECUTION_TYPE'],
+    queryFn: async () =>
+      ((await getMasterDataOptions({ category: 'EXECUTION_TYPE' })) as unknown as MasterOptionItem[]) ?? [],
+    enabled: open,
+  });
+
+  useEffect(() => {
+    if (!open || priorityOptions.length === 0) return;
+    setForm((prev) => {
+      if (prev.priority_id && priorityOptions.some((o) => o.id === prev.priority_id)) return prev;
+      const fallback = priorityOptions.find((o) => o.code === 'MEDIUM') ?? priorityOptions[0];
+      return { ...prev, priority_id: fallback.id };
+    });
+  }, [open, priorityOptions]);
+
+  useEffect(() => {
+    if (!open || executionTypeOptions.length === 0) return;
+    setForm((prev) => {
+      if (prev.execution_type_id && executionTypeOptions.some((o) => o.id === prev.execution_type_id)) return prev;
+      const fallback = executionTypeOptions.find((o) => o.code === 'MANUAL') ?? executionTypeOptions[0];
+      return { ...prev, execution_type_id: fallback.id };
+    });
+  }, [open, executionTypeOptions]);
 
   const [steps, setSteps] = useState<StepInput[]>([
     { action: '', expected_result: '', test_data: '' },
@@ -147,7 +163,6 @@ export default function CreateTestCaseModal({
     setTargetSprintId('');
     setTargetMilestoneId('');
     setTargetModuleId('');
-    setTargetSuiteId('');
   };
 
   const handleAddStep = () => {
@@ -173,15 +188,14 @@ export default function CreateTestCaseModal({
       title: '',
       description: '',
       expected_results: '',
-      priority: 'medium',
-      test_type: 'MANUAL',
+      priority_id: '',
+      execution_type_id: '',
     });
     setSteps([{ action: '', expected_result: '', test_data: '' }]);
     setTargetProjectId('');
     setTargetSprintId('');
     setTargetMilestoneId('');
     setTargetModuleId('');
-    setTargetSuiteId('');
     setError('');
     mutation.reset();
     onClose();
@@ -219,10 +233,6 @@ export default function CreateTestCaseModal({
         test_data: s.test_data.trim() || undefined,
       }));
 
-    const finalSuiteId = suites.some((s) => s.id === targetSuiteId)
-      ? targetSuiteId
-      : suites[0]?.id || undefined;
-
     setError('');
     setSubmitting(true);
 
@@ -233,12 +243,10 @@ export default function CreateTestCaseModal({
         sprint_id: isWaterfall ? undefined : targetSprintId,
         milestone_id: isWaterfall ? targetMilestoneId : undefined,
         project_module_id: targetModuleId,
-        suite_id: finalSuiteId,
-        test_suite_id: finalSuiteId,
         description: form.description || undefined,
         expected_results: form.expected_results || undefined,
-        priority: form.priority,
-        test_type: form.test_type,
+        priority_id: form.priority_id || undefined,
+        execution_type_id: form.execution_type_id || undefined,
         steps: formattedSteps.length > 0 ? formattedSteps : undefined,
       });
 
@@ -354,66 +362,59 @@ export default function CreateTestCaseModal({
 
         <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: '1fr 1fr' }}>
           <FormControl size="small" fullWidth>
-            <InputLabel>Test Suite</InputLabel>
+            <InputLabel>Priority</InputLabel>
             <Select
-              label="Test Suite"
-              value={targetSuiteId}
-              onChange={(e) => setTargetSuiteId(e.target.value)}
+              label="Priority"
+              value={form.priority_id}
+              onChange={(e) => setForm((f) => ({ ...f, priority_id: e.target.value as string }))}
             >
-              {suites.map((s) => (
-                <MenuItem key={s.id} value={s.id}>
-                  {s.name}
+              {priorityOptions.map((p) => (
+                <MenuItem key={p.id} value={p.id}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                    {p.color_hex && (
+                      <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: p.color_hex }} />
+                    )}
+                    <span>{p.display_name}</span>
+                  </Box>
                 </MenuItem>
               ))}
-              {suites.length === 0 && (
-                <MenuItem value="">
-                  <em>Default Project Suite</em>
+              {priorityOptions.length === 0 && (
+                <MenuItem value="" disabled>
+                  No priority options available
                 </MenuItem>
               )}
             </Select>
           </FormControl>
 
           <FormControl size="small" fullWidth>
-            <InputLabel>Priority</InputLabel>
-            <Select
-              label="Priority"
-              value={form.priority}
-              onChange={(e) => setForm((f) => ({ ...f, priority: e.target.value }))}
-            >
-              {PRIORITIES.map((p) => (
-                <MenuItem key={p} value={p}>
-                  {p.charAt(0).toUpperCase() + p.slice(1)}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-        </Box>
-
-        <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: '1fr 1fr' }}>
-          <FormControl size="small" fullWidth>
             <InputLabel>Test Type</InputLabel>
             <Select
               label="Test Type"
-              value={form.test_type}
-              onChange={(e) => setForm((f) => ({ ...f, test_type: e.target.value }))}
+              value={form.execution_type_id}
+              onChange={(e) => setForm((f) => ({ ...f, execution_type_id: e.target.value as string }))}
             >
-              {TYPES.map((t) => (
-                <MenuItem key={t} value={t}>
-                  {t}
+              {executionTypeOptions.map((t) => (
+                <MenuItem key={t.id} value={t.id}>
+                  {t.display_name}
                 </MenuItem>
               ))}
+              {executionTypeOptions.length === 0 && (
+                <MenuItem value="" disabled>
+                  No test type options available
+                </MenuItem>
+              )}
             </Select>
           </FormControl>
-
-          <TextField
-            label="Overall Expected Result"
-            fullWidth
-            size="small"
-            value={form.expected_results}
-            onChange={(e) => setForm((f) => ({ ...f, expected_results: e.target.value }))}
-            placeholder="E.g., User successfully completes checkout"
-          />
         </Box>
+
+        <TextField
+          label="Overall Expected Result"
+          fullWidth
+          size="small"
+          value={form.expected_results}
+          onChange={(e) => setForm((f) => ({ ...f, expected_results: e.target.value }))}
+          placeholder="E.g., User successfully completes checkout"
+        />
 
         {/* TEST STEPS SECTION */}
         <Box

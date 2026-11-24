@@ -239,8 +239,16 @@ class Issue(Base):
         return self.current_state.color_hex if self.current_state else None
 
     @property
+    def status_category(self) -> str | None:
+        return self.current_state.state_category if self.current_state else None
+
+    @property
     def priority_name(self) -> str | None:
         return self.priority.display_name if self.priority else None
+
+    @property
+    def priority_color(self) -> str | None:
+        return self.priority.color_hex if self.priority else None
 
     @property
     def issue_type_name(self) -> str | None:
@@ -249,6 +257,10 @@ class Issue(Base):
     @property
     def severity_name(self) -> str | None:
         return self.severity.display_name if self.severity else None
+
+    @property
+    def severity_color(self) -> str | None:
+        return self.severity.color_hex if self.severity else None
 
     @property
     def assignee_name(self) -> str | None:

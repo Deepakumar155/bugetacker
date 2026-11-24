@@ -1619,7 +1619,7 @@ export default function ProjectDetailDrawer({ project, open, onClose, onEditProj
             Are you sure you want to delete <strong>{deletingModule?.module_name}</strong>?
           </Typography>
           <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>
-            This removes the module permanently. Any linked bugs or test suites will safely remain with no module assigned.
+            This removes the module permanently. Any linked bugs or test cases will safely remain with no module assigned.
           </Typography>
         </DialogContent>
         <DialogActions sx={{ px: 3, py: 2 }}>

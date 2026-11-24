@@ -1125,6 +1125,128 @@ class TestIssueAPI:
         assert response.status_code == 200
         assert response.json()["current_state_id"] == str(trans.to_state_id)
 
+    def test_full_bug_fixing_lifecycle_transitions_and_comment(
+        self, db_session, test_tenant, test_project, roles_and_users,
+        global_master_data, bug_workflow
+    ):
+        """Full Bug lifecycle: New -> Triaged -> In Development -> Ready for QA -> QA Failed -> In Development -> Ready for QA -> Verified -> Closed -> Reopen -> Triaged."""
+        mdo = {cat: opts[0] for cat, opts in global_master_data.items()}
+        client = _make_client(roles_and_users["admin_user"], test_tenant.id)
+        create_resp = client.post(
+            "/api/v1/issues",
+            json={
+                "title": "Lifecycle Endpoint Bug",
+                "issue_category": "BUG",
+                "issue_type_id": str(mdo["ISSUE_TYPE"].id),
+                "priority_id": str(mdo["PRIORITY"].id),
+                "severity_id": str(mdo["SEVERITY"].id),
+                "steps_to_reproduce": "1. Open page\n2. Crash",
+                "project_id": str(test_project["id"]),
+                "workflow_id": str(bug_workflow.id),
+            },
+        )
+        assert create_resp.status_code == 201
+        bug_data = create_resp.json()
+        bug_id = bug_data["id"]
+        assert bug_data["status_name"] == "New"
+        assert bug_data["status_category"] == "OPEN"
+
+        def _exec_transition(trans_name: str, comment: str | None = None):
+            cur = client.get(f"/api/v1/issues/{bug_id}").json()
+            valid = client.get(
+                f"/api/v1/workflows/{bug_workflow.id}/transitions/valid",
+                params={"from_state_id": cur["current_state_id"]},
+            ).json()
+            match = next((t for t in valid if t["name"] == trans_name), None)
+            assert match is not None, f"Transition '{trans_name}' not found from {cur['status_name']}"
+            payload = {"transition_id": match["id"]}
+            if comment is not None:
+                payload["comment"] = comment
+            resp = client.post(f"/api/v1/issues/{bug_id}/transitions", json=payload)
+            assert resp.status_code == 200
+            return resp.json()
+
+        s1 = _exec_transition("Triage Bug")
+        assert s1["status_name"] == "Triaged"
+
+        s2 = _exec_transition("Start Fixing")
+        assert s2["status_name"] == "In Development"
+
+        s3 = _exec_transition("Submit to QA", comment="Root cause fixed")
+        assert s3["status_name"] == "Ready for QA"
+
+        comments = client.get(f"/api/v1/issues/{bug_id}/comments").json()
+        assert any("Root cause fixed" in c["comment_body"] for c in comments)
+
+        s4 = _exec_transition("QA Failed", comment="Still failing on edge case")
+        assert s4["status_name"] == "In Development"
+
+        _exec_transition("Submit to QA")
+        s5 = _exec_transition("QA Verified")
+        assert s5["status_name"] == "Verified"
+        assert s5["status_category"] == "RESOLVED"
+
+        s6 = _exec_transition("Close Bug")
+        assert s6["status_name"] == "Closed"
+        assert s6["status_category"] == "CLOSED"
+        assert s6["closed_at"] is not None
+
+        s7 = _exec_transition("Reopen Bug")
+        assert s7["status_name"] == "Triaged"
+        assert s7["closed_at"] is None
+
+    def test_update_priority_and_assignee_records_human_readable_history(
+        self, db_session, test_tenant, test_project, roles_and_users,
+        global_master_data, bug_workflow
+    ):
+        mdo = {cat: opts[0] for cat, opts in global_master_data.items()}
+        priorities = global_master_data.get("PRIORITY", [])
+        alt_priority = priorities[1] if len(priorities) > 1 else priorities[0]
+        client = _make_client(roles_and_users["admin_user"], test_tenant.id)
+        create_resp = client.post(
+            "/api/v1/issues",
+            json={
+                "title": "Human History Bug",
+                "issue_category": "BUG",
+                "issue_type_id": str(mdo["ISSUE_TYPE"].id),
+                "priority_id": str(mdo["PRIORITY"].id),
+                "severity_id": str(mdo["SEVERITY"].id),
+                "steps_to_reproduce": "Steps",
+                "project_id": str(test_project["id"]),
+                "workflow_id": str(bug_workflow.id),
+            },
+        )
+        assert create_resp.status_code == 201
+        bug_id = create_resp.json()["id"]
+        dev_user = roles_and_users["dev_user"]
+
+        upd = client.put(
+            f"/api/v1/issues/{bug_id}",
+            json={
+                "priority_id": str(alt_priority.id),
+                "assignee_ids": [str(dev_user.id)],
+                "assignee_id": str(dev_user.id),
+            },
+        )
+        assert upd.status_code == 200
+
+        history = client.get(f"/api/v1/issues/{bug_id}/history").json()
+        prio_entries = [h for h in history if h["field_name"] == "priority_id"]
+        if alt_priority.id != mdo["PRIORITY"].id:
+            assert prio_entries and prio_entries[0]["new_value"] == alt_priority.display_name
+        assignee_entries = [h for h in history if h["field_name"] == "assignee"]
+        assert assignee_entries and "Dev User" in (assignee_entries[0]["new_value"] or "")
+
+    def test_get_workflow_allowed_for_dev_with_issue_read(
+        self, test_tenant, roles_and_users, bug_workflow
+    ):
+        client = _make_client(roles_and_users["dev_user"], test_tenant.id)
+        resp = client.get(f"/api/v1/workflows/{bug_workflow.id}")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["id"] == str(bug_workflow.id)
+        assert len(body["states"]) >= 1
+
     def test_unauthenticated_request_rejected(self):
         """Without dependency override, hitting the real endpoint returns 401/422."""
         # Reset overrides for this test

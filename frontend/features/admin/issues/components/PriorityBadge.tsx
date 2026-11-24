@@ -9,17 +9,20 @@ const PRIORITY_CONFIG: Record<string, { label: string; color: string }> = {
   low:      { label: 'Low',      color: '#22c55e' },
 };
 
-export default function PriorityBadge({ priority }: { priority?: string }) {
-  const key = (priority ?? '').toLowerCase();
-  const cfg = PRIORITY_CONFIG[key] ?? { label: priority ?? '—', color: '#6b7280' };
+export default function PriorityBadge({ priority, colorHex }: { priority?: string; colorHex?: string }) {
+  const key = (priority ?? '').trim().toLowerCase();
+  const cfg = PRIORITY_CONFIG[key];
+  const color = colorHex || cfg?.color || '#6b7280';
+  const label = priority?.trim() || cfg?.label || '—';
+
   return (
     <Chip
-      label={cfg.label}
+      label={label}
       size="small"
       sx={{
-        bgcolor: cfg.color + '22',
-        color: cfg.color,
-        border: `1px solid ${cfg.color}55`,
+        bgcolor: color + '22',
+        color,
+        border: `1px solid ${color}55`,
         fontWeight: 600,
         fontSize: 11,
         height: 22,

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import Table from '@mui/material/Table';
@@ -17,7 +17,10 @@ import InputLabel from '@mui/material/InputLabel';
 import Select from '@mui/material/Select';
 import MenuItem from '@mui/material/MenuItem';
 import MuiButton from '@mui/material/Button';
+import TextField from '@mui/material/TextField';
+import InputAdornment from '@mui/material/InputAdornment';
 import AddIcon from '@mui/icons-material/Add';
+import SearchIcon from '@mui/icons-material/Search';
 import FolderOpenOutlinedIcon from '@mui/icons-material/FolderOpenOutlined';
 import SprintOutlinedIcon from '@mui/icons-material/DirectionsRunOutlined';
 import FlagOutlinedIcon from '@mui/icons-material/FlagOutlined';
@@ -31,13 +34,12 @@ import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermi
 import { PERMISSIONS } from '@/lib/permissions';
 import { useTestCases } from '../hooks/useTestCases';
 import { useProjectHierarchy, isWaterfallMethodology } from '../hooks/useProjectHierarchy';
-import type { TestCase, TestSuite } from '../types/test-management.types';
+import type { TestCase } from '../types/test-management.types';
 import type { Project } from '@/features/admin/projects/types/projects.types';
 import CreateTestCaseModal from './CreateTestCaseModal';
 import TestCaseDetailDrawer from './TestCaseDetailDrawer';
 
 interface Props {
-  selectedSuite: TestSuite | null;
   projects?: Project[];
   projectId?: string;
   sprintId?: string;
@@ -51,12 +53,12 @@ interface Props {
 }
 
 export default function TestCasesPanel({
-  selectedSuite,
   projects = [],
   projectId,
   sprintId,
   milestoneId,
   moduleId,
+  onProjectChange,
   onSprintChange,
   onMilestoneChange,
   onModuleChange,
@@ -67,6 +69,13 @@ export default function TestCasesPanel({
 
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedCase, setSelectedCase] = useState<TestCase | null>(null);
+  const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   const selectedProject = projects.find((p) => p.id === projectId);
   const isWaterfall = isWaterfallMethodology(selectedProject?.methodology_name);
@@ -85,15 +94,21 @@ export default function TestCasesPanel({
   }, [projectId, isWaterfall, sprintId, milestoneId, hierarchy.modules]);
 
   const { data, isLoading } = useTestCases({
-    test_suite_id: selectedSuite?.id || undefined,
     project_id: projectId || undefined,
     sprint_id: sprintId || undefined,
     milestone_id: milestoneId || undefined,
     project_module_id: moduleId || undefined,
+    search: debouncedSearch || undefined,
   });
 
   const testCases = (data?.items ?? []) as TestCase[];
-  const hasAnyScope = Boolean(projectId || sprintId || milestoneId || moduleId || selectedSuite);
+  const hasActiveFilters = Boolean(projectId || sprintId || milestoneId || moduleId || search.trim());
+
+  const handleClearAll = () => {
+    setSearch('');
+    setDebouncedSearch('');
+    onClearScope?.();
+  };
 
   const activeSprintName = hierarchy.sprints.find((s) => s.id === sprintId)?.sprint_name;
   const activeMilestoneName = hierarchy.milestones.find((m) => m.id === milestoneId)?.milestone_name;
@@ -104,10 +119,10 @@ export default function TestCasesPanel({
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5 }}>
         <Box>
           <Typography sx={{ fontWeight: 600, fontSize: 18 }}>
-            {selectedSuite ? selectedSuite.name : activeModuleName || activeSprintName || activeMilestoneName || selectedProject?.name || 'All Test Cases'}
+            {activeModuleName || activeSprintName || activeMilestoneName || selectedProject?.name || 'All Test Cases'}
           </Typography>
           <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>
-            {selectedSuite?.description || 'Filter by Project, Sprint/Milestone, Module, or Suite to organize specifications'}
+            Filter by Project, Sprint/Milestone, or Module to organize test specifications
           </Typography>
         </Box>
         {canCreateCase && (
@@ -121,95 +136,122 @@ export default function TestCasesPanel({
         )}
       </Box>
 
-      {/* Cascading Scope Filters & Active Scope Chips */}
-      {hasAnyScope && (
-        <Card sx={{ p: 1.75 }}>
-          <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
-              {projectId && (
-                isWaterfall ? (
-                  <FormControl size="small" sx={{ minWidth: 180 }}>
-                    <InputLabel>Milestone</InputLabel>
-                    <Select
-                      label="Milestone"
-                      value={milestoneId || ''}
-                      onChange={(e) => onMilestoneChange?.(e.target.value as string)}
-                    >
-                      <MenuItem value="">
-                        <em>All Milestones</em>
-                      </MenuItem>
-                      {hierarchy.milestones.map((ms) => (
-                        <MenuItem key={ms.id} value={ms.id}>
-                          {ms.milestone_name}
-                        </MenuItem>
-                      ))}
-                    </Select>
-                  </FormControl>
-                ) : (
-                  <FormControl size="small" sx={{ minWidth: 180 }}>
-                    <InputLabel>Sprint</InputLabel>
-                    <Select
-                      label="Sprint"
-                      value={sprintId || ''}
-                      onChange={(e) => onSprintChange?.(e.target.value as string)}
-                    >
-                      <MenuItem value="">
-                        <em>All Sprints</em>
-                      </MenuItem>
-                      {hierarchy.sprints.map((s) => (
-                        <MenuItem key={s.id} value={s.id}>
-                          {s.sprint_name}
-                        </MenuItem>
-                      ))}
-                    </Select>
-                  </FormControl>
-                )
-              )}
+      {/* Unified Filter Bar */}
+      <Card sx={{ p: 2 }}>
+        <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
+          <TextField
+            size="small"
+            placeholder="Search test cases..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            sx={{ flex: '1 1 180px', minWidth: 160 }}
+            slotProps={{
+              input: {
+                startAdornment: (
+                  <InputAdornment position="start">
+                    <SearchIcon sx={{ fontSize: 18, color: 'text.secondary' }} />
+                  </InputAdornment>
+                ),
+              },
+            }}
+          />
 
-              {projectId && (
-                <FormControl size="small" sx={{ minWidth: 180 }}>
-                  <InputLabel>Module</InputLabel>
-                  <Select
-                    label="Module"
-                    value={moduleId || ''}
-                    onChange={(e) => onModuleChange?.(e.target.value as string)}
-                  >
-                    <MenuItem value="">
-                      <em>All Modules</em>
-                    </MenuItem>
-                    {scopedModules.map((m) => (
-                      <MenuItem key={m.id} value={m.id}>
-                        {m.module_name}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
-              )}
+          <FormControl size="small" sx={{ minWidth: 165 }}>
+            <InputLabel shrink>Project</InputLabel>
+            <Select
+              displayEmpty
+              notched
+              label="Project"
+              value={projectId || ''}
+              onChange={(e) => onProjectChange?.(e.target.value as string)}
+            >
+              <MenuItem value="">
+                <em>All Projects</em>
+              </MenuItem>
+              {projects.map((p) => (
+                <MenuItem key={p.id} value={p.id}>
+                  {p.name}
+                  {p.key ? ` (${p.key})` : ''}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
 
-              {selectedSuite && (
-                <Chip
-                  size="small"
-                  label={`Suite: ${selectedSuite.name}`}
-                  color="secondary"
-                  variant="outlined"
-                />
-              )}
-            </Box>
-
-            {onClearScope && (
-              <MuiButton
-                size="small"
-                color="inherit"
-                startIcon={<ClearIcon fontSize="small" />}
-                onClick={onClearScope}
-                sx={{ textTransform: 'none', fontSize: 12 }}
+          {isWaterfall ? (
+            <FormControl size="small" sx={{ minWidth: 155 }} disabled={!projectId}>
+              <InputLabel shrink>Milestone</InputLabel>
+              <Select
+                displayEmpty
+                notched
+                label="Milestone"
+                value={milestoneId || ''}
+                onChange={(e) => onMilestoneChange?.(e.target.value as string)}
               >
-                Clear Scope
-              </MuiButton>
-            )}
-          </Box>
-        </Card>
-      )}
+                <MenuItem value="">
+                  <em>All Milestones</em>
+                </MenuItem>
+                {hierarchy.milestones.map((ms) => (
+                  <MenuItem key={ms.id} value={ms.id}>
+                    {ms.milestone_name}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          ) : (
+            <FormControl size="small" sx={{ minWidth: 155 }} disabled={!projectId}>
+              <InputLabel shrink>Sprint</InputLabel>
+              <Select
+                displayEmpty
+                notched
+                label="Sprint"
+                value={sprintId || ''}
+                onChange={(e) => onSprintChange?.(e.target.value as string)}
+              >
+                <MenuItem value="">
+                  <em>All Sprints</em>
+                </MenuItem>
+                {hierarchy.sprints.map((s) => (
+                  <MenuItem key={s.id} value={s.id}>
+                    {s.sprint_name}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          )}
+
+          <FormControl size="small" sx={{ minWidth: 155 }} disabled={!projectId}>
+            <InputLabel shrink>Module</InputLabel>
+            <Select
+              displayEmpty
+              notched
+              label="Module"
+              value={moduleId || ''}
+              onChange={(e) => onModuleChange?.(e.target.value as string)}
+            >
+              <MenuItem value="">
+                <em>All Modules</em>
+              </MenuItem>
+              {scopedModules.map((m) => (
+                <MenuItem key={m.id} value={m.id}>
+                  {m.module_name}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+
+          {hasActiveFilters && (
+            <MuiButton
+              size="small"
+              color="inherit"
+              startIcon={<ClearIcon fontSize="small" />}
+              onClick={handleClearAll}
+              sx={{ textTransform: 'none', fontSize: 12.5, whiteSpace: 'nowrap' }}
+            >
+              Clear Filters
+            </MuiButton>
+          )}
+        </Box>
+      </Card>
 
       <Card sx={{ position: 'relative', overflow: 'hidden' }}>
         {isLoading && <LinearProgress sx={{ position: 'absolute', top: 0, left: 0, right: 0, height: 2 }} />}
@@ -358,7 +400,6 @@ export default function TestCasesPanel({
 
       {canCreateCase && (
         <CreateTestCaseModal
-          suiteId={selectedSuite?.id}
           projectId={projectId}
           defaultProjectId={projectId}
           defaultSprintId={sprintId}

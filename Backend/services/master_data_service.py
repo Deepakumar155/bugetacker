@@ -3,11 +3,14 @@ from uuid import UUID
 from datetime import date
 import re
 from fastapi import HTTPException, status
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from models.user import User
 from models.master_data import MasterDataOption, FieldDefinition
 from schemas.master_data import (
+    MasterDataCategory,
     MasterDataOptionCreate,
     MasterDataOptionUpdate,
     FieldDefinitionCreate,
@@ -90,6 +93,37 @@ class MasterDataService:
             project_id=data.project_id,
         )
         if existing:
+            if not existing.is_active:
+                reactivated = MasterDataRepository.update_option(
+                    db=db,
+                    option=existing,
+                    update_data=MasterDataOptionUpdate(
+                        display_name=data.display_name,
+                        color_hex=data.color_hex,
+                        icon=data.icon,
+                        sort_order=data.sort_order,
+                        is_active=True,
+                        metadata=data.metadata,
+                    ),
+                )
+                if target_tenant_id:
+                    global_opt = MasterDataRepository.get_by_scope_and_code(
+                        db=db,
+                        category=data.category.value,
+                        code=data.code,
+                        tenant_id=None,
+                        project_id=None,
+                    )
+                    if global_opt:
+                        MasterDataService._relink_tenant_option_references(
+                            db=db,
+                            tenant_id=target_tenant_id,
+                            old_option_id=global_opt.id,
+                            new_option_id=reactivated.id,
+                        )
+                        db.commit()
+                        db.refresh(reactivated)
+                return reactivated
             scope_desc = "project override" if data.project_id else ("tenant option" if target_tenant_id else "global default")
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -102,6 +136,313 @@ class MasterDataService:
             tenant_id=target_tenant_id,
             is_system=False,
         )
+
+    @staticmethod
+    def resolve_effective_options(
+        db: Session,
+        tenant_id: Optional[UUID] = None,
+        category: Optional[str] = None,
+        project_id: Optional[UUID] = None,
+        include_inactive: bool = False,
+    ) -> List[MasterDataOption]:
+        if category:
+            return MasterDataRepository.resolve_options(
+                db=db,
+                category=category,
+                tenant_id=tenant_id,
+                project_id=project_id,
+                include_inactive=include_inactive,
+            )
+
+        all_options: List[MasterDataOption] = []
+        for cat in MasterDataCategory:
+            all_options.extend(
+                MasterDataRepository.resolve_options(
+                    db=db,
+                    category=cat.value,
+                    tenant_id=tenant_id,
+                    project_id=project_id,
+                    include_inactive=include_inactive,
+                )
+            )
+        all_options.sort(key=lambda x: (x.category, x.sort_order, x.display_name.lower()))
+        return all_options
+
+    @staticmethod
+    def _relink_tenant_option_references(
+        db: Session,
+        tenant_id: UUID,
+        old_option_id: UUID,
+        new_option_id: UUID,
+    ) -> None:
+        if old_option_id == new_option_id:
+            return
+        params = {
+            "t": str(tenant_id),
+            "old_id": str(old_option_id),
+            "new_id": str(new_option_id),
+        }
+        statements = [
+            "UPDATE issues SET issue_type_id = :new_id WHERE tenant_id = :t AND issue_type_id = :old_id",
+            "UPDATE issues SET priority_id = :new_id WHERE tenant_id = :t AND priority_id = :old_id",
+            "UPDATE issues SET severity_id = :new_id WHERE tenant_id = :t AND severity_id = :old_id",
+            "UPDATE test_cases SET priority_id = :new_id WHERE tenant_id = :t AND priority_id = :old_id",
+            "UPDATE test_cases SET execution_type_id = :new_id WHERE tenant_id = :t AND execution_type_id = :old_id",
+            "UPDATE test_execution_results SET execution_status_id = :new_id WHERE tenant_id = :t AND execution_status_id = :old_id",
+        ]
+        for stmt in statements:
+            db.execute(text(stmt), params)
+
+    @staticmethod
+    def customize_option(
+        db: Session,
+        option_id: UUID,
+        data: MasterDataOptionUpdate,
+        current_user: User,
+        tenant_id: Optional[UUID] = None,
+    ) -> MasterDataOption:
+        """
+        Updates a tenant option in place or creates/updates a tenant-scoped override
+        when a tenant customizes a global default option.
+        """
+        option = MasterDataService.get_option_by_id(db, option_id)
+
+        if option.tenant_id is not None:
+            if not current_user.is_platform_admin and option.tenant_id != current_user.tenant_id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Cross-tenant modification forbidden",
+                )
+            updated = MasterDataRepository.update_option(db, option, data)
+            if data.is_active is not False:
+                global_opt = MasterDataRepository.get_by_scope_and_code(
+                    db=db,
+                    category=option.category,
+                    code=option.code,
+                    tenant_id=None,
+                    project_id=None,
+                )
+                if global_opt:
+                    MasterDataService._relink_tenant_option_references(
+                        db=db,
+                        tenant_id=option.tenant_id,
+                        old_option_id=global_opt.id,
+                        new_option_id=option.id,
+                    )
+                    db.commit()
+                    db.refresh(updated)
+            return updated
+
+        if current_user.is_platform_admin and tenant_id is None:
+            return MasterDataRepository.update_option(db, option, data)
+
+        if tenant_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Tenant context required to customize master data options",
+            )
+
+        existing_override = MasterDataRepository.get_by_scope_and_code(
+            db=db,
+            category=option.category,
+            code=option.code,
+            tenant_id=tenant_id,
+            project_id=None,
+        )
+        if existing_override:
+            update_payload = data.model_copy()
+            if update_payload.is_active is None and not existing_override.is_active:
+                update_payload.is_active = True
+            updated = MasterDataRepository.update_option(db, existing_override, update_payload)
+            MasterDataService._relink_tenant_option_references(
+                db=db,
+                tenant_id=tenant_id,
+                old_option_id=option.id,
+                new_option_id=existing_override.id,
+            )
+            db.commit()
+            db.refresh(updated)
+            return updated
+
+        override = MasterDataOption(
+            tenant_id=tenant_id,
+            project_id=None,
+            category=option.category,
+            code=option.code,
+            display_name=data.display_name if data.display_name is not None else option.display_name,
+            color_hex=data.color_hex if data.color_hex is not None else option.color_hex,
+            icon=data.icon if data.icon is not None else option.icon,
+            sort_order=data.sort_order if data.sort_order is not None else option.sort_order,
+            is_system=False,
+            is_active=data.is_active if data.is_active is not None else True,
+            metadata_=data.metadata if data.metadata is not None else dict(option.metadata_ or {}),
+        )
+        db.add(override)
+        db.flush()
+        MasterDataService._relink_tenant_option_references(
+            db=db,
+            tenant_id=tenant_id,
+            old_option_id=option.id,
+            new_option_id=override.id,
+        )
+        db.commit()
+        db.refresh(override)
+        return override
+
+    @staticmethod
+    def delete_option(
+        db: Session,
+        option_id: UUID,
+        current_user: User,
+        tenant_id: Optional[UUID] = None,
+    ) -> Dict[str, Any]:
+        """
+        Deletes a custom tenant option (or deactivates it if referenced by existing records),
+        and hides global default options strictly for the calling tenant via a shadowed override.
+        """
+        option = MasterDataService.get_option_by_id(db, option_id)
+
+        if option.tenant_id is not None and not current_user.is_platform_admin and option.tenant_id != current_user.tenant_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cross-tenant deletion forbidden",
+            )
+
+        if option.tenant_id is None:
+            if current_user.is_platform_admin and tenant_id is None:
+                opt_name = option.display_name
+                opt_id = option.id
+                try:
+                    MasterDataRepository.delete_option(db, option)
+                    return {
+                        "action": "deleted",
+                        "message": f'Option "{opt_name}" deleted.',
+                        "option_id": opt_id,
+                    }
+                except IntegrityError:
+                    db.rollback()
+                    refreshed = MasterDataService.get_option_by_id(db, opt_id)
+                    MasterDataRepository.update_option(db, refreshed, MasterDataOptionUpdate(is_active=False))
+                    return {
+                        "action": "deactivated",
+                        "message": f'Option "{opt_name}" is used by existing records, so it was hidden instead of deleted.',
+                        "option_id": opt_id,
+                    }
+
+            if tenant_id is None:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Tenant context required to remove default option",
+                )
+
+            override = MasterDataRepository.get_by_scope_and_code(
+                db=db,
+                category=option.category,
+                code=option.code,
+                tenant_id=tenant_id,
+                project_id=None,
+            )
+            if override:
+                MasterDataRepository.update_option(db, override, MasterDataOptionUpdate(is_active=False))
+            else:
+                override = MasterDataOption(
+                    tenant_id=tenant_id,
+                    project_id=None,
+                    category=option.category,
+                    code=option.code,
+                    display_name=option.display_name,
+                    color_hex=option.color_hex,
+                    icon=option.icon,
+                    sort_order=option.sort_order,
+                    is_system=False,
+                    is_active=False,
+                    metadata_=dict(option.metadata_ or {}),
+                )
+                db.add(override)
+                db.commit()
+                db.refresh(override)
+
+            return {
+                "action": "hidden",
+                "message": f'Default option "{option.display_name}" removed from your workspace.',
+                "option_id": override.id,
+            }
+
+        global_default = MasterDataRepository.get_by_scope_and_code(
+            db=db,
+            category=option.category,
+            code=option.code,
+            tenant_id=None,
+            project_id=None,
+        )
+        if global_default:
+            MasterDataRepository.update_option(db, option, MasterDataOptionUpdate(is_active=False))
+            return {
+                "action": "hidden",
+                "message": f'Option "{option.display_name}" removed from your workspace.',
+                "option_id": option.id,
+            }
+
+        opt_name = option.display_name
+        opt_id = option.id
+        try:
+            MasterDataRepository.delete_option(db, option)
+            return {
+                "action": "deleted",
+                "message": f'Option "{opt_name}" deleted.',
+                "option_id": opt_id,
+            }
+        except IntegrityError:
+            db.rollback()
+            refreshed = MasterDataService.get_option_by_id(db, opt_id)
+            MasterDataRepository.update_option(db, refreshed, MasterDataOptionUpdate(is_active=False))
+            return {
+                "action": "deactivated",
+                "message": f'Option "{opt_name}" is used by existing records, so it was hidden from new selections instead of permanently deleted.',
+                "option_id": opt_id,
+            }
+
+    @staticmethod
+    def restore_defaults(
+        db: Session,
+        tenant_id: UUID,
+        category: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        query = db.query(MasterDataOption).filter(
+            MasterDataOption.tenant_id == tenant_id,
+            MasterDataOption.project_id.is_(None),
+            MasterDataOption.is_active.is_(False),
+        )
+        if category:
+            query = query.filter(MasterDataOption.category == category)
+
+        inactive_overrides = query.all()
+        restored_count = 0
+        for ov in inactive_overrides:
+            global_default = MasterDataRepository.get_by_scope_and_code(
+                db=db,
+                category=ov.category,
+                code=ov.code,
+                tenant_id=None,
+                project_id=None,
+            )
+            if global_default:
+                ov.is_active = True
+                MasterDataService._relink_tenant_option_references(
+                    db=db,
+                    tenant_id=tenant_id,
+                    old_option_id=global_default.id,
+                    new_option_id=ov.id,
+                )
+                restored_count += 1
+
+        db.commit()
+        message = (
+            f"Restored {restored_count} hidden default option(s)."
+            if restored_count > 0
+            else "No hidden default options found to restore."
+        )
+        return {"restored_count": restored_count, "message": message}
 
     @staticmethod
     def update_option(
@@ -283,6 +624,85 @@ class FieldDefinitionService:
             field=field,
             update_data=FieldDefinitionUpdate(is_active=not field.is_active)
         )
+
+    @staticmethod
+    def delete_field(
+        db: Session,
+        field_id: UUID,
+        current_user: User,
+        tenant_id: Optional[UUID] = None,
+    ) -> Dict[str, Any]:
+        field = FieldDefinitionService.get_field_by_id(db, field_id)
+        if field.tenant_id is not None and not current_user.is_platform_admin and field.tenant_id != current_user.tenant_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cross-tenant deletion forbidden",
+            )
+
+        if field.tenant_id is None:
+            if current_user.is_platform_admin and tenant_id is None:
+                fname = field.field_label
+                fid = field.id
+                FieldDefinitionRepository.delete_field(db, field)
+                return {"action": "deleted", "message": f'Custom field "{fname}" deleted.', "field_id": fid}
+
+            if tenant_id is None:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Tenant context required to delete default field",
+                )
+
+            override = FieldDefinitionRepository.get_by_scope_and_key(
+                db=db,
+                entity_type=field.entity_type,
+                field_key=field.field_key,
+                tenant_id=tenant_id,
+                project_id=None,
+            )
+            if override:
+                FieldDefinitionRepository.update_field(db, override, FieldDefinitionUpdate(is_active=False))
+            else:
+                override = FieldDefinition(
+                    tenant_id=tenant_id,
+                    project_id=None,
+                    entity_type=field.entity_type,
+                    field_key=field.field_key,
+                    field_label=field.field_label,
+                    field_type=field.field_type,
+                    is_required=field.is_required,
+                    is_active=False,
+                    default_value=field.default_value,
+                    validation_rules=dict(field.validation_rules or {}),
+                    sort_order=field.sort_order,
+                )
+                db.add(override)
+                db.commit()
+                db.refresh(override)
+            return {
+                "action": "hidden",
+                "message": f'Default field "{field.field_label}" removed from your workspace.',
+                "field_id": override.id,
+            }
+
+        global_default = FieldDefinitionRepository.get_by_scope_and_key(
+            db=db,
+            entity_type=field.entity_type,
+            field_key=field.field_key,
+            tenant_id=None,
+            project_id=None,
+        )
+        if global_default:
+            FieldDefinitionRepository.update_field(db, field, FieldDefinitionUpdate(is_active=False))
+            return {
+                "action": "hidden",
+                "message": f'Field "{field.field_label}" removed from your workspace.',
+                "field_id": field.id,
+            }
+
+        fname = field.field_label
+        fid = field.id
+        FieldDefinitionRepository.delete_field(db, field)
+        return {"action": "deleted", "message": f'Custom field "{fname}" deleted.', "field_id": fid}
 
     @staticmethod
     def validate_custom_field_values(

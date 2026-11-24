@@ -150,7 +150,7 @@ export default function AdminDashboardView() {
           {canViewTests && (
             <ActionCard
               title="Test Management"
-              description="Suites, test cases, and test runs"
+              description="Test cases, sprint modules, and test runs"
               href={tenantRoute(slug, 'test-management')}
               icon={TaskAltOutlinedIcon}
               tone="green"

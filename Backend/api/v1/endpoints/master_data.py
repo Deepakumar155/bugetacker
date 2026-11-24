@@ -22,6 +22,9 @@ from schemas.master_data import (
     FieldDefinitionResponse,
     CustomFieldValuesValidationRequest,
     CustomFieldValidationResult,
+    MasterDataDeleteResponse,
+    MasterDataRestoreResponse,
+    FieldDefinitionDeleteResponse,
 )
 from services.master_data_service import (
     MasterDataService,
@@ -86,6 +89,46 @@ def list_raw_master_data_options(
 
 
 @router.get(
+    "/options/effective",
+    response_model=List[MasterDataOptionResponse],
+    summary="List effective resolved master data options for current tenant"
+)
+def list_effective_master_data_options(
+    category: Optional[MasterDataCategory] = Query(None),
+    project_id: Optional[UUID] = Query(None),
+    include_inactive: bool = Query(False),
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(require_any_permission("admin", "master_data:read", "master_data:manage")),
+    db: Session = Depends(get_db),
+):
+    return MasterDataService.resolve_effective_options(
+        db=db,
+        tenant_id=tenant_id,
+        category=category.value if category else None,
+        project_id=project_id,
+        include_inactive=include_inactive,
+    )
+
+
+@router.post(
+    "/options/restore-defaults",
+    response_model=MasterDataRestoreResponse,
+    summary="Restore hidden global master data options for current tenant"
+)
+def restore_default_master_data_options(
+    category: Optional[MasterDataCategory] = Query(None),
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(require_any_permission("admin", "master_data:update", "master_data:manage")),
+    db: Session = Depends(get_db),
+):
+    return MasterDataService.restore_defaults(
+        db=db,
+        tenant_id=tenant_id,
+        category=category.value if category else None,
+    )
+
+
+@router.get(
     "/options/{option_id}",
     response_model=MasterDataOptionResponse,
     summary="Get single master data option by ID"
@@ -141,6 +184,46 @@ def update_master_data_option(
         option_id=option_id,
         data=data,
         current_user=current_user,
+    )
+
+
+@router.put(
+    "/options/{option_id}/customize",
+    response_model=MasterDataOptionResponse,
+    summary="Update tenant option or create tenant override for a global default option"
+)
+def customize_master_data_option(
+    option_id: UUID,
+    data: MasterDataOptionUpdate,
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(require_any_permission("admin", "master_data:update", "master_data:manage")),
+    db: Session = Depends(get_db),
+):
+    return MasterDataService.customize_option(
+        db=db,
+        option_id=option_id,
+        data=data,
+        current_user=current_user,
+        tenant_id=tenant_id,
+    )
+
+
+@router.delete(
+    "/options/{option_id}",
+    response_model=MasterDataDeleteResponse,
+    summary="Delete custom option or hide global default option for current tenant"
+)
+def delete_master_data_option(
+    option_id: UUID,
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(require_any_permission("admin", "master_data:delete", "master_data:update", "master_data:manage")),
+    db: Session = Depends(get_db),
+):
+    return MasterDataService.delete_option(
+        db=db,
+        option_id=option_id,
+        current_user=current_user,
+        tenant_id=tenant_id,
     )
 
 
@@ -278,6 +361,25 @@ def toggle_field_definition_active(
         db=db,
         field_id=field_id,
         current_user=current_user,
+    )
+
+
+@router.delete(
+    "/fields/{field_id}",
+    response_model=FieldDefinitionDeleteResponse,
+    summary="Delete custom field definition or hide global field for current tenant"
+)
+def delete_field_definition(
+    field_id: UUID,
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(require_any_permission("admin", "master_data:delete", "master_data:update", "master_data:manage")),
+    db: Session = Depends(get_db),
+):
+    return FieldDefinitionService.delete_field(
+        db=db,
+        field_id=field_id,
+        current_user=current_user,
+        tenant_id=tenant_id,
     )
 
 

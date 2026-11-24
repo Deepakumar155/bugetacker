@@ -159,6 +159,7 @@ class IssueUpdate(BaseModel):
 class IssueTransitionRequest(BaseModel):
     transition_id: UUID
     required_field_values: Optional[Dict[str, Any]] = None
+    comment: Optional[str] = None
 
 
 class IssueResponse(BaseModel):
@@ -201,9 +202,12 @@ class IssueResponse(BaseModel):
     teams: List[TeamOptionItem] = Field(default_factory=list)
     issue_type_name: Optional[str] = None
     priority_name: Optional[str] = None
+    priority_color: Optional[str] = None
     severity_name: Optional[str] = None
+    severity_color: Optional[str] = None
     status_name: Optional[str] = None
     status_color: Optional[str] = None
+    status_category: Optional[str] = None
     reporter_name: Optional[str] = None
     assignee_name: Optional[str] = None
     sprint_name: Optional[str] = None

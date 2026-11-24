@@ -830,5 +830,46 @@ def test_api_workflow_crud_and_transitions(test_tenant: Tenant, roles_and_users:
         act_resp = client.put(f"/api/v1/workflows/{wf_id}", json={"is_active": True})
         assert act_resp.status_code == 200
         assert act_resp.json()["is_active"] is True
+
+        # 7. Delete Active Workflow
+        del_resp = client.delete(f"/api/v1/workflows/{wf_id}")
+        assert del_resp.status_code == 204
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_api_clone_global_workflow_for_tenant(db_session: Session, test_tenant: Tenant, roles_and_users):
+    """Cloning a global workflow creates an active tenant copy with states and transitions, without mutating the global workflow."""
+    admin_user = roles_and_users["admin_user"]
+    global_bug_wf = db_session.query(Workflow).filter(
+        Workflow.tenant_id.is_(None),
+        Workflow.entity_type == "BUG",
+    ).first()
+    assert global_bug_wf is not None
+    orig_state_count = len(global_bug_wf.states)
+    orig_trans_count = len(global_bug_wf.transitions)
+
+    app.dependency_overrides[get_current_tenant_id] = lambda: test_tenant.id
+    app.dependency_overrides[get_current_user] = lambda: admin_user
+    client = TestClient(app)
+
+    try:
+        clone_name = f"Custom Bug Flow {uuid.uuid4().hex[:6]}"
+        resp = client.post(
+            f"/api/v1/workflows/{global_bug_wf.id}/clone",
+            json={"name": clone_name, "is_default": True},
+        )
+        assert resp.status_code == 201
+        cloned = resp.json()
+        assert cloned["name"] == clone_name
+        assert cloned["tenant_id"] == str(test_tenant.id)
+        assert cloned["entity_type"] == "BUG"
+        assert cloned["is_active"] is True
+        assert len(cloned["states"]) == orig_state_count
+        assert len(cloned["transitions"]) == orig_trans_count
+
+        # Verify cloned active workflow can be cleanly deleted
+        del_resp = client.delete(f"/api/v1/workflows/{cloned['id']}")
+        assert del_resp.status_code == 204
     finally:
         app.dependency_overrides.clear()

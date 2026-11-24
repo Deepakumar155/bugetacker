@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
+import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import Table from '@mui/material/Table';
@@ -17,8 +18,12 @@ import Select from '@mui/material/Select';
 import FormControl from '@mui/material/FormControl';
 import InputLabel from '@mui/material/InputLabel';
 import FormControlLabel from '@mui/material/FormControlLabel';
+import IconButton from '@mui/material/IconButton';
+import MuiButton from '@mui/material/Button';
 import Switch from '@mui/material/Switch';
 import AddIcon from '@mui/icons-material/Add';
+import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
+import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import Button from '@/components/ui/Button/Button';
 import Card from '@/components/ui/Card/Card';
 import Modal from '@/components/ui/Modal/Modal';
@@ -30,93 +35,441 @@ import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermi
 import { PERMISSIONS } from '@/lib/permissions';
 import {
   useWorkflowsList,
-  useWorkflowStatesList,
+  useWorkflowDetail,
   useCreateWorkflow,
+  useCloneWorkflow,
+  useUpdateWorkflow,
+  useDeleteWorkflow,
   useAddWorkflowState,
+  useUpdateWorkflowState,
+  useDeleteWorkflowState,
+  useAddWorkflowTransition,
+  useDeleteWorkflowTransition,
 } from '../hooks/useSettingsData';
 import type { Workflow, WorkflowState } from '../types/settings.types';
 
-const SCOPES = ['ISSUE', 'BUG', 'TEST_EXECUTION'];
+const ENTITY_FILTERS = ['ALL', 'ISSUE', 'BUG', 'TEST_CASE', 'TEST_RUN'] as const;
+const ENTITY_TYPES = ['ISSUE', 'BUG', 'TEST_CASE', 'TEST_RUN'] as const;
+const STATE_CATEGORIES = ['OPEN', 'IN_PROGRESS', 'UNDER_REVIEW', 'RESOLVED', 'CLOSED'] as const;
+const HEX_PATTERN = /^#[0-9A-Fa-f]{6}$/;
 
 export default function WorkflowsTab() {
   const toast = useToast();
   const { canAny } = useTenantPermissions();
   const canManageWorkflows = canAny(PERMISSIONS.workflowsManage);
 
-  const [selectedWf, setSelectedWf] = useState<Workflow | null>(null);
-  const [createWfOpen, setCreateWfOpen] = useState(false);
-  const [addStateOpen, setAddStateOpen] = useState(false);
+  const [selectedEntity, setSelectedEntity] = useState<string>('ALL');
+  const [selectedWfId, setSelectedWfId] = useState<string | null>(null);
 
+  const [wfModalOpen, setWfModalOpen] = useState(false);
+  const [editingWf, setEditingWf] = useState<Workflow | null>(null);
+  const [cloningWf, setCloningWf] = useState<Workflow | null>(null);
+  const [wfError, setWfError] = useState('');
   const [wfForm, setWfForm] = useState({
     name: '',
-    scope: 'ISSUE',
+    entity_type: 'ISSUE',
+    description: '',
     is_default: false,
   });
 
+  const [stateModalOpen, setStateModalOpen] = useState(false);
+  const [editingState, setEditingState] = useState<WorkflowState | null>(null);
+  const [stateError, setStateError] = useState('');
   const [stateForm, setStateForm] = useState({
     name: '',
-    category: 'OPEN',
-    color: '#3b82f6',
+    state_category: 'OPEN',
+    color_hex: '#3B82F6',
     is_initial: false,
     is_terminal: false,
-    display_order: 1,
+    sort_order: 1,
   });
 
-  const { data: workflows = [], isLoading: loadingWorkflows } = useWorkflowsList();
-  const { data: states = [], isLoading: loadingStates } = useWorkflowStatesList(selectedWf?.id ?? null);
+  const [transModalOpen, setTransModalOpen] = useState(false);
+  const [transError, setTransError] = useState('');
+  const [transForm, setTransForm] = useState({
+    name: '',
+    from_state_id: '',
+    to_state_id: '',
+    requires_approval: false,
+  });
+
+  const {
+    data: wfRows = [],
+    isLoading: loadingWorkflows,
+    isError: isWfError,
+    error: wfLoadError,
+  } = useWorkflowsList(selectedEntity !== 'ALL' ? { entity_type: selectedEntity } : undefined);
+
+  const resolvedWfId =
+    selectedWfId && wfRows.some((w) => w.id === selectedWfId)
+      ? selectedWfId
+      : (wfRows[0]?.id ?? null);
+
+  const {
+    data: workflowDetail,
+    isLoading: loadingDetail,
+    isError: isDetailError,
+    error: detailLoadError,
+  } = useWorkflowDetail(resolvedWfId);
+
+  const selectedWorkflow = workflowDetail ?? wfRows.find((w) => w.id === resolvedWfId) ?? null;
+  const isTenantWorkflow = Boolean(selectedWorkflow?.tenant_id);
+
+  const stateRows = useMemo(
+    () => [...(selectedWorkflow?.states ?? [])].sort((a, b) => a.sort_order - b.sort_order),
+    [selectedWorkflow?.states],
+  );
+  const transitionRows = selectedWorkflow?.transitions ?? [];
+
+  const stateNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    stateRows.forEach((st) => map.set(st.id, st.name));
+    return map;
+  }, [stateRows]);
+
+  const overriddenEntityTypes = useMemo(() => {
+    const set = new Set<string>();
+    wfRows.forEach((w) => {
+      if (w.tenant_id && w.is_active) set.add(w.entity_type);
+    });
+    return set;
+  }, [wfRows]);
 
   const createWfMutation = useCreateWorkflow();
-  const addStateMutation = useAddWorkflowState(selectedWf?.id ?? '');
+  const cloneWfMutation = useCloneWorkflow();
+  const updateWfMutation = useUpdateWorkflow();
+  const deleteWfMutation = useDeleteWorkflow();
+  const addStateMutation = useAddWorkflowState(resolvedWfId ?? '');
+  const updateStateMutation = useUpdateWorkflowState();
+  const deleteStateMutation = useDeleteWorkflowState();
+  const addTransitionMutation = useAddWorkflowTransition(resolvedWfId ?? '');
+  const deleteTransitionMutation = useDeleteWorkflowTransition();
 
-  const handleCreateWf = (e: React.FormEvent) => {
+  const openCreateWfModal = () => {
+    setEditingWf(null);
+    setCloningWf(null);
+    setWfError('');
+    setWfForm({
+      name: '',
+      entity_type: selectedEntity !== 'ALL' ? selectedEntity : 'ISSUE',
+      description: '',
+      is_default: false,
+    });
+    setWfModalOpen(true);
+  };
+
+  const openEditWfModal = (wf: Workflow) => {
+    setEditingWf(wf);
+    setCloningWf(null);
+    setWfError('');
+    setWfForm({
+      name: wf.name,
+      entity_type: wf.entity_type,
+      description: wf.description || '',
+      is_default: wf.is_default,
+    });
+    setWfModalOpen(true);
+  };
+
+  const openCloneWfModal = (wf: Workflow) => {
+    setEditingWf(null);
+    setCloningWf(wf);
+    setWfError('');
+    setWfForm({
+      name: `${wf.name} (Custom)`,
+      entity_type: wf.entity_type,
+      description: wf.description || '',
+      is_default: true,
+    });
+    setWfModalOpen(true);
+  };
+
+  const closeWfModal = () => {
+    setWfModalOpen(false);
+    setEditingWf(null);
+    setCloningWf(null);
+    setWfError('');
+  };
+
+  const handleSaveWf = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!wfForm.name.trim()) return;
+    const name = wfForm.name.trim();
+    if (!name) {
+      setWfError('Workflow name is required.');
+      return;
+    }
+    setWfError('');
+
+    if (cloningWf) {
+      cloneWfMutation.mutate(
+        {
+          id: cloningWf.id,
+          body: {
+            name,
+            description: wfForm.description.trim() || null,
+            is_default: wfForm.is_default,
+          },
+        },
+        {
+          onSuccess: (created) => {
+            toast.success(`Custom workflow "${name}" created for your workspace`);
+            if (created?.id) setSelectedWfId(created.id);
+            closeWfModal();
+          },
+          onError: (err) => setWfError(getErrorMessage(err)),
+        },
+      );
+      return;
+    }
+
+    if (editingWf) {
+      updateWfMutation.mutate(
+        {
+          id: editingWf.id,
+          body: {
+            name,
+            description: wfForm.description.trim() || null,
+            is_default: wfForm.is_default,
+          },
+        },
+        {
+          onSuccess: () => {
+            toast.success(`Workflow "${name}" updated`);
+            closeWfModal();
+          },
+          onError: (err) => setWfError(getErrorMessage(err)),
+        },
+      );
+      return;
+    }
+
     createWfMutation.mutate(
       {
-        name: wfForm.name.trim(),
-        scope: wfForm.scope,
+        name,
+        entity_type: wfForm.entity_type,
+        description: wfForm.description.trim() || null,
         is_default: wfForm.is_default,
       },
       {
-        onSuccess: () => {
-          toast.success(`Workflow "${wfForm.name}" created`);
-          setCreateWfOpen(false);
-          setWfForm({ name: '', scope: 'ISSUE', is_default: false });
+        onSuccess: (created) => {
+          toast.success(`Workflow "${name}" created`);
+          if (created?.id) setSelectedWfId(created.id);
+          closeWfModal();
         },
-        onError: (err) => toast.error(getErrorMessage(err)),
-      }
+        onError: (err) => setWfError(getErrorMessage(err)),
+      },
     );
   };
 
-  const handleAddState = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedWf || !stateForm.name.trim()) return;
-    addStateMutation.mutate(
+  const handleToggleWfActive = (wf: Workflow) => {
+    updateWfMutation.mutate(
+      { id: wf.id, body: { is_active: !wf.is_active } },
       {
-        name: stateForm.name.trim(),
-        category: stateForm.category,
-        color: stateForm.color,
-        is_initial: stateForm.is_initial,
-        is_terminal: stateForm.is_terminal,
-        display_order: Number(stateForm.display_order),
+        onSuccess: () => {
+          toast.success(`Workflow "${wf.name}" ${wf.is_active ? 'deactivated' : 'activated'}`);
+        },
+        onError: (err) => toast.error(getErrorMessage(err)),
+      },
+    );
+  };
+
+  const handleDeleteWf = (wf: Workflow) => {
+    if (deleteWfMutation.isPending) return;
+    const prevSelected = resolvedWfId;
+    if (prevSelected === wf.id) {
+      const fallback = wfRows.find((w) => w.id !== wf.id)?.id ?? null;
+      setSelectedWfId(fallback);
+    }
+    deleteWfMutation.mutate(wf.id, {
+      onSuccess: () => {
+        toast.success(`Workflow "${wf.name}" deleted`);
+      },
+      onError: (err) => {
+        if (prevSelected === wf.id) setSelectedWfId(prevSelected);
+        toast.error(getErrorMessage(err));
+      },
+    });
+  };
+
+  const openAddStateModal = () => {
+    setEditingState(null);
+    setStateError('');
+    setStateForm({
+      name: '',
+      state_category: 'OPEN',
+      color_hex: '#3B82F6',
+      is_initial: stateRows.length === 0,
+      is_terminal: false,
+      sort_order: stateRows.length + 1,
+    });
+    setStateModalOpen(true);
+  };
+
+  const openEditStateModal = (st: WorkflowState) => {
+    setEditingState(st);
+    setStateError('');
+    setStateForm({
+      name: st.name,
+      state_category: st.state_category,
+      color_hex: st.color_hex || '#3B82F6',
+      is_initial: st.is_initial,
+      is_terminal: st.is_terminal,
+      sort_order: st.sort_order ?? 1,
+    });
+    setStateModalOpen(true);
+  };
+
+  const closeStateModal = () => {
+    setStateModalOpen(false);
+    setEditingState(null);
+    setStateError('');
+  };
+
+  const handleSaveState = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resolvedWfId) return;
+
+    const name = stateForm.name.trim();
+    if (!name) {
+      setStateError('State name is required.');
+      return;
+    }
+
+    const cleanHex = stateForm.color_hex.trim().toUpperCase();
+    if (!HEX_PATTERN.test(cleanHex)) {
+      setStateError('Color hex must be a 6-digit hex color like #3B82F6.');
+      return;
+    }
+
+    const sortOrder = Number(stateForm.sort_order);
+    if (!Number.isInteger(sortOrder) || sortOrder < 0) {
+      setStateError('Sort order must be a whole number >= 0.');
+      return;
+    }
+
+    setStateError('');
+
+    const payload = {
+      name,
+      state_category: stateForm.state_category,
+      color_hex: cleanHex,
+      is_initial: stateForm.is_initial,
+      is_terminal: stateForm.is_terminal,
+      sort_order: sortOrder,
+    };
+
+    if (editingState) {
+      updateStateMutation.mutate(
+        { stateId: editingState.id, body: payload },
+        {
+          onSuccess: () => {
+            toast.success(`State "${name}" updated`);
+            closeStateModal();
+          },
+          onError: (err) => setStateError(getErrorMessage(err)),
+        },
+      );
+      return;
+    }
+
+    addStateMutation.mutate(payload, {
+      onSuccess: () => {
+        toast.success(`State "${name}" added`);
+        closeStateModal();
+      },
+      onError: (err) => setStateError(getErrorMessage(err)),
+    });
+  };
+
+  const handleDeleteState = (st: WorkflowState) => {
+    deleteStateMutation.mutate(st.id, {
+      onSuccess: () => toast.success(`State "${st.name}" deleted`),
+      onError: (err) => toast.error(getErrorMessage(err)),
+    });
+  };
+
+  const openAddTransModal = () => {
+    setTransError('');
+    setTransForm({
+      name: '',
+      from_state_id: stateRows[0]?.id ?? '',
+      to_state_id: stateRows[1]?.id ?? '',
+      requires_approval: false,
+    });
+    setTransModalOpen(true);
+  };
+
+  const closeTransModal = () => {
+    setTransModalOpen(false);
+    setTransError('');
+  };
+
+  const handleAddTransition = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resolvedWfId) return;
+
+    const name = transForm.name.trim();
+    if (!name) {
+      setTransError('Transition name is required.');
+      return;
+    }
+    if (!transForm.from_state_id || !transForm.to_state_id) {
+      setTransError('Both source and target states are required.');
+      return;
+    }
+    if (transForm.from_state_id === transForm.to_state_id) {
+      setTransError('From State and To State must be different.');
+      return;
+    }
+
+    setTransError('');
+    addTransitionMutation.mutate(
+      {
+        name,
+        from_state_id: transForm.from_state_id,
+        to_state_id: transForm.to_state_id,
+        requires_approval: transForm.requires_approval,
       },
       {
         onSuccess: () => {
-          toast.success(`State "${stateForm.name}" added`);
-          setAddStateOpen(false);
-          setStateForm({ name: '', category: 'OPEN', color: '#3b82f6', is_initial: false, is_terminal: false, display_order: 1 });
+          toast.success(`Transition "${name}" added`);
+          closeTransModal();
         },
-        onError: (err) => toast.error(getErrorMessage(err)),
-      }
+        onError: (err) => setTransError(getErrorMessage(err)),
+      },
     );
   };
 
-  const wfRows = (workflows as Workflow[]) || [];
-  const stateRows = (states as WorkflowState[]) || [];
+  const handleDeleteTransition = (trId: string, trName: string) => {
+    deleteTransitionMutation.mutate(trId, {
+      onSuccess: () => toast.success(`Transition "${trName}" deleted`),
+      onError: (err) => toast.error(getErrorMessage(err)),
+    });
+  };
 
   return (
-    <Box sx={{ display: 'grid', gap: 3 }}>
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 3, alignItems: 'start' }}>
+    <Box sx={{ display: 'grid', gap: 2.5 }}>
+      <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+        {ENTITY_FILTERS.map((entity) => (
+          <Chip
+            key={entity}
+            label={entity}
+            onClick={() => setSelectedEntity(entity)}
+            color={selectedEntity === entity ? 'primary' : 'default'}
+            variant={selectedEntity === entity ? 'filled' : 'outlined'}
+            size="small"
+            sx={{ fontWeight: selectedEntity === entity ? 600 : 400, cursor: 'pointer' }}
+          />
+        ))}
+      </Box>
+
+      {(isWfError || isDetailError) && (
+        <Alert severity="error">
+          Failed to load workflow data: {getErrorMessage(wfLoadError || detailLoadError)}
+        </Alert>
+      )}
+
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1.15fr' }, gap: 3, alignItems: 'start' }}>
         {/* Workflows List */}
         <Box sx={{ display: 'grid', gap: 2 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -125,7 +478,7 @@ export default function WorkflowsTab() {
               <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>Configurable lifecycle engines</Typography>
             </Box>
             {canManageWorkflows && (
-              <Button startIcon={<AddIcon />} size="small" onClick={() => setCreateWfOpen(true)}>
+              <Button startIcon={<AddIcon />} size="small" onClick={openCreateWfModal}>
                 New Workflow
               </Button>
             )}
@@ -140,39 +493,102 @@ export default function WorkflowsTab() {
                     <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary' }}>
                       Workflow Name
                     </TableCell>
-                    <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 100 }}>
-                      Scope
+                    <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 105 }}>
+                      Entity
                     </TableCell>
-                    <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 90 }}>
-                      Default
+                    <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 130 }}>
+                      Status
                     </TableCell>
+                    {canManageWorkflows && (
+                      <TableCell align="right" sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 120 }}>
+                        Actions
+                      </TableCell>
+                    )}
                   </TableRow>
                 </TableHead>
                 <TableBody>
                   {wfRows.length === 0 && !loadingWorkflows ? (
                     <TableRow>
-                      <TableCell colSpan={3} sx={{ borderBottom: 0 }}>
+                      <TableCell colSpan={canManageWorkflows ? 4 : 3} sx={{ borderBottom: 0 }}>
                         <EmptyState title="No workflows" description="Add a workflow to define entity state machines" />
                       </TableCell>
                     </TableRow>
                   ) : (
-                    wfRows.map((wf) => (
-                      <TableRow
-                        key={wf.id}
-                        hover
-                        selected={selectedWf?.id === wf.id}
-                        onClick={() => setSelectedWf(wf)}
-                        sx={{ cursor: 'pointer', '&:last-child td': { borderBottom: 0 } }}
-                      >
-                        <TableCell sx={{ py: 1.5, fontSize: 14, fontWeight: 500 }}>{wf.name}</TableCell>
-                        <TableCell sx={{ py: 1.5 }}>
-                          <Chip label={wf.scope} size="small" variant="outlined" sx={{ fontSize: 11, height: 22 }} />
-                        </TableCell>
-                        <TableCell sx={{ py: 1.5 }}>
-                          {wf.is_default && <Chip label="Default" size="small" color="primary" sx={{ fontSize: 10, height: 20 }} />}
-                        </TableCell>
-                      </TableRow>
-                    ))
+                    wfRows.map((wf) => {
+                      const rowOwned = Boolean(wf.tenant_id);
+                      return (
+                        <TableRow
+                          key={wf.id}
+                          hover
+                          selected={resolvedWfId === wf.id}
+                          onClick={() => setSelectedWfId(wf.id)}
+                          sx={{ cursor: 'pointer', '&:last-child td': { borderBottom: 0 } }}
+                        >
+                          <TableCell sx={{ py: 1.5, fontSize: 14, fontWeight: 500 }}>{wf.name}</TableCell>
+                          <TableCell sx={{ py: 1.5 }}>
+                            <Chip label={wf.entity_type} size="small" variant="outlined" sx={{ fontSize: 11, height: 22 }} />
+                          </TableCell>
+                          <TableCell sx={{ py: 1.5 }}>
+                            <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
+                              <Chip
+                                label={wf.is_active ? 'Active' : 'Draft'}
+                                size="small"
+                                color={wf.is_active ? 'success' : 'default'}
+                                sx={{ fontSize: 10.5, height: 20 }}
+                              />
+                              {wf.is_default && (
+                                <Chip label="Default" size="small" color="primary" variant="outlined" sx={{ fontSize: 10.5, height: 20 }} />
+                              )}
+                              {!rowOwned && overriddenEntityTypes.has(wf.entity_type) && (
+                                <Chip label="Overridden" size="small" color="warning" variant="outlined" sx={{ fontSize: 10.5, height: 20 }} />
+                              )}
+                            </Box>
+                          </TableCell>
+                          {canManageWorkflows && (
+                            <TableCell align="right" sx={{ py: 1.5 }} onClick={(e) => e.stopPropagation()}>
+                              {rowOwned ? (
+                                <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.25 }}>
+                                  <IconButton
+                                    size="small"
+                                    aria-label={`Edit ${wf.name}`}
+                                    onClick={() => openEditWfModal(wf)}
+                                  >
+                                    <EditOutlinedIcon fontSize="small" />
+                                  </IconButton>
+                                  <Switch
+                                    size="small"
+                                    checked={wf.is_active}
+                                    disabled={updateWfMutation.isPending}
+                                    onChange={() => handleToggleWfActive(wf)}
+                                    slotProps={{ input: { 'aria-label': `Activate ${wf.name}` } }}
+                                  />
+                                  <IconButton
+                                    size="small"
+                                    color="error"
+                                    aria-label={`Delete ${wf.name}`}
+                                    disabled={deleteWfMutation.isPending}
+                                    onClick={() => handleDeleteWf(wf)}
+                                  >
+                                    <DeleteOutlinedIcon fontSize="small" />
+                                  </IconButton>
+                                </Box>
+                              ) : (
+                                <MuiButton
+                                  size="small"
+                                  variant="outlined"
+                                  startIcon={<EditOutlinedIcon fontSize="small" />}
+                                  aria-label={`Customize ${wf.name}`}
+                                  onClick={() => openCloneWfModal(wf)}
+                                  sx={{ textTransform: 'none', fontSize: 11.5, py: 0.25, px: 1 }}
+                                >
+                                  Customize
+                                </MuiButton>
+                              )}
+                            </TableCell>
+                          )}
+                        </TableRow>
+                      );
+                    })
                   )}
                 </TableBody>
               </Table>
@@ -180,87 +596,262 @@ export default function WorkflowsTab() {
           </Card>
         </Box>
 
-        {/* States of Selected Workflow */}
-        <Box sx={{ display: 'grid', gap: 2 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Box>
-              <Typography sx={{ fontWeight: 600, fontSize: 16 }}>
-                {selectedWf ? `States: ${selectedWf.name}` : 'Workflow States'}
-              </Typography>
-              <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>
-                {selectedWf ? 'Configured states and colors for this workflow' : 'Select a workflow on the left'}
-              </Typography>
-            </Box>
-            {selectedWf && canManageWorkflows && (
-              <Button startIcon={<AddIcon />} size="small" onClick={() => setAddStateOpen(true)}>
-                Add State
-              </Button>
-            )}
-          </Box>
+        {/* States & Transitions of Selected Workflow */}
+        <Box sx={{ display: 'grid', gap: 2.5 }}>
+          {selectedWorkflow && !isTenantWorkflow && (
+            <Alert
+              severity="info"
+              action={
+                canManageWorkflows ? (
+                  <MuiButton
+                    color="inherit"
+                    size="small"
+                    onClick={() => openCloneWfModal(selectedWorkflow)}
+                    sx={{ textTransform: 'none', whiteSpace: 'nowrap', fontWeight: 600 }}
+                  >
+                    Customize for Workspace
+                  </MuiButton>
+                ) : undefined
+              }
+            >
+              Global system workflow (read-only). Create a custom tenant copy to add or edit states and transitions.
+            </Alert>
+          )}
 
-          <Card sx={{ position: 'relative', overflow: 'hidden' }}>
-            {loadingStates && <LinearProgress sx={{ position: 'absolute', top: 0, left: 0, right: 0, height: 2 }} />}
-            <TableContainer>
-              <Table size="small">
-                <TableHead>
-                  <TableRow>
-                    <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary' }}>
-                      State Name
-                    </TableCell>
-                    <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 100 }}>
-                      Color
-                    </TableCell>
-                    <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 110 }}>
-                      Type
-                    </TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {!selectedWf ? (
+          {/* States Card */}
+          <Box sx={{ display: 'grid', gap: 1.5 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <Box>
+                <Typography sx={{ fontWeight: 600, fontSize: 16 }}>
+                  {selectedWorkflow ? `States: ${selectedWorkflow.name}` : 'Workflow States'}
+                </Typography>
+                <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>
+                  {selectedWorkflow
+                    ? 'Configured lifecycle states, categories, and order'
+                    : 'Select a workflow to view its states and transitions'}
+                </Typography>
+              </Box>
+              {selectedWorkflow && canManageWorkflows && isTenantWorkflow && (
+                <Button startIcon={<AddIcon />} size="small" onClick={openAddStateModal}>
+                  Add State
+                </Button>
+              )}
+            </Box>
+
+            <Card sx={{ position: 'relative', overflow: 'hidden' }}>
+              {loadingDetail && <LinearProgress sx={{ position: 'absolute', top: 0, left: 0, right: 0, height: 2 }} />}
+              <TableContainer>
+                <Table size="small">
+                  <TableHead>
                     <TableRow>
-                      <TableCell colSpan={3} sx={{ borderBottom: 0, py: 4, textAlign: 'center', color: 'text.secondary' }}>
-                        Select a workflow to view and manage its states
+                      <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary' }}>
+                        State Name
                       </TableCell>
-                    </TableRow>
-                  ) : stateRows.length === 0 && !loadingStates ? (
-                    <TableRow>
-                      <TableCell colSpan={3} sx={{ borderBottom: 0 }}>
-                        <EmptyState title="No states configured" description="Add states to define the workflow lifecycle" />
+                      <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary' }}>
+                        Category
                       </TableCell>
-                    </TableRow>
-                  ) : (
-                    stateRows.map((st) => (
-                      <TableRow key={st.id} hover sx={{ '&:last-child td': { borderBottom: 0 } }}>
-                        <TableCell sx={{ py: 1.5, fontSize: 14, fontWeight: 500 }}>{st.name}</TableCell>
-                        <TableCell sx={{ py: 1.5 }}>
-                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                            <Box sx={{ width: 14, height: 14, borderRadius: '50%', bgcolor: st.color || '#6b7280' }} />
-                            <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>{st.color || '—'}</Typography>
-                          </Box>
+                      <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 115 }}>
+                        Color
+                      </TableCell>
+                      <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 105 }}>
+                        Type
+                      </TableCell>
+                      <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 65 }}>
+                        Order
+                      </TableCell>
+                      {canManageWorkflows && isTenantWorkflow && (
+                        <TableCell align="right" sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 90 }}>
+                          Actions
                         </TableCell>
-                        <TableCell sx={{ py: 1.5 }}>
-                          {st.is_initial ? (
-                            <Chip label="Initial" size="small" color="info" sx={{ fontSize: 10, height: 20 }} />
-                          ) : st.is_terminal ? (
-                            <Chip label="Terminal" size="small" color="success" sx={{ fontSize: 10, height: 20 }} />
-                          ) : (
-                            <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Intermediate</Typography>
-                          )}
+                      )}
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {!selectedWorkflow ? (
+                      <TableRow>
+                        <TableCell colSpan={5} sx={{ borderBottom: 0, py: 4, textAlign: 'center', color: 'text.secondary' }}>
+                          Select a workflow to view and manage its states
                         </TableCell>
                       </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
-            </TableContainer>
-          </Card>
+                    ) : stateRows.length === 0 && !loadingDetail ? (
+                      <TableRow>
+                        <TableCell colSpan={canManageWorkflows && isTenantWorkflow ? 6 : 5} sx={{ borderBottom: 0 }}>
+                          <EmptyState title="No states configured" description="Add states to define the workflow lifecycle" />
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      stateRows.map((st) => (
+                        <TableRow key={st.id} hover sx={{ '&:last-child td': { borderBottom: 0 } }}>
+                          <TableCell sx={{ py: 1.5, fontSize: 14, fontWeight: 500 }}>{st.name}</TableCell>
+                          <TableCell sx={{ py: 1.5, fontSize: 12.5, color: 'text.secondary' }}>{st.state_category}</TableCell>
+                          <TableCell sx={{ py: 1.5 }}>
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                              <Box sx={{ width: 14, height: 14, borderRadius: '50%', bgcolor: st.color_hex || '#6b7280', border: '1px solid', borderColor: 'divider' }} />
+                              <Typography sx={{ fontSize: 12, fontFamily: 'monospace', color: 'text.secondary' }}>
+                                {st.color_hex || '—'}
+                              </Typography>
+                            </Box>
+                          </TableCell>
+                          <TableCell sx={{ py: 1.5 }}>
+                            {st.is_initial ? (
+                              <Chip label="Initial" size="small" color="info" sx={{ fontSize: 10, height: 20 }} />
+                            ) : st.is_terminal ? (
+                              <Chip label="Terminal" size="small" color="success" sx={{ fontSize: 10, height: 20 }} />
+                            ) : (
+                              <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Intermediate</Typography>
+                            )}
+                          </TableCell>
+                          <TableCell sx={{ py: 1.5, fontSize: 13, color: 'text.secondary' }}>{st.sort_order}</TableCell>
+                          {canManageWorkflows && isTenantWorkflow && (
+                            <TableCell align="right" sx={{ py: 1.5 }}>
+                              <IconButton
+                                size="small"
+                                aria-label={`Edit state ${st.name}`}
+                                onClick={() => openEditStateModal(st)}
+                              >
+                                <EditOutlinedIcon fontSize="small" />
+                              </IconButton>
+                              <IconButton
+                                size="small"
+                                color="error"
+                                aria-label={`Delete state ${st.name}`}
+                                disabled={deleteStateMutation.isPending}
+                                onClick={() => handleDeleteState(st)}
+                              >
+                                <DeleteOutlinedIcon fontSize="small" />
+                              </IconButton>
+                            </TableCell>
+                          )}
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </Card>
+          </Box>
+
+          {/* Transitions Card */}
+          {selectedWorkflow && (
+            <Box sx={{ display: 'grid', gap: 1.5 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Box>
+                  <Typography sx={{ fontWeight: 600, fontSize: 16 }}>Transitions</Typography>
+                  <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>
+                    Allowed state transitions for this workflow
+                  </Typography>
+                </Box>
+                {canManageWorkflows && isTenantWorkflow && stateRows.length >= 2 && (
+                  <Button startIcon={<AddIcon />} size="small" onClick={openAddTransModal}>
+                    Add Transition
+                  </Button>
+                )}
+              </Box>
+
+              <Card sx={{ position: 'relative', overflow: 'hidden' }}>
+                {loadingDetail && <LinearProgress sx={{ position: 'absolute', top: 0, left: 0, right: 0, height: 2 }} />}
+                <TableContainer>
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary' }}>
+                          Transition
+                        </TableCell>
+                        <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary' }}>
+                          Flow
+                        </TableCell>
+                        <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 100 }}>
+                          Approval
+                        </TableCell>
+                        {canManageWorkflows && isTenantWorkflow && (
+                          <TableCell align="right" sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 70 }}>
+                            Action
+                          </TableCell>
+                        )}
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {transitionRows.length === 0 && !loadingDetail ? (
+                        <TableRow>
+                          <TableCell colSpan={canManageWorkflows && isTenantWorkflow ? 4 : 3} sx={{ borderBottom: 0 }}>
+                            <EmptyState
+                              title="No transitions configured"
+                              description={
+                                isTenantWorkflow && stateRows.length < 2
+                                  ? 'Add at least two states before creating transitions'
+                                  : 'Define valid paths between workflow states'
+                              }
+                            />
+                          </TableCell>
+                        </TableRow>
+                      ) : (
+                        transitionRows.map((tr) => {
+                          const fromLabel = stateNameById.get(tr.from_state_id) || tr.from_state_id;
+                          const toLabel = stateNameById.get(tr.to_state_id) || tr.to_state_id;
+                          return (
+                            <TableRow key={tr.id} hover sx={{ '&:last-child td': { borderBottom: 0 } }}>
+                              <TableCell sx={{ py: 1.5, fontSize: 13.5, fontWeight: 500 }}>{tr.name}</TableCell>
+                              <TableCell sx={{ py: 1.5, fontSize: 13, color: 'text.secondary' }}>
+                                {fromLabel} → {toLabel}
+                              </TableCell>
+                              <TableCell sx={{ py: 1.5 }}>
+                                <Chip
+                                  label={tr.requires_approval ? 'Required' : 'None'}
+                                  size="small"
+                                  color={tr.requires_approval ? 'warning' : 'default'}
+                                  variant="outlined"
+                                  sx={{ fontSize: 10.5, height: 20 }}
+                                />
+                              </TableCell>
+                              {canManageWorkflows && isTenantWorkflow && (
+                                <TableCell align="right" sx={{ py: 1.5 }}>
+                                  <IconButton
+                                    size="small"
+                                    color="error"
+                                    aria-label={`Delete transition ${tr.name}`}
+                                    disabled={deleteTransitionMutation.isPending}
+                                    onClick={() => handleDeleteTransition(tr.id, tr.name)}
+                                  >
+                                    <DeleteOutlinedIcon fontSize="small" />
+                                  </IconButton>
+                                </TableCell>
+                              )}
+                            </TableRow>
+                          );
+                        })
+                      )}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              </Card>
+            </Box>
+          )}
         </Box>
       </Box>
 
-      {/* Modal: Create Workflow */}
+      {/* Modal: Create / Edit / Clone Workflow */}
       {canManageWorkflows && (
-        <Modal open={createWfOpen} onClose={() => setCreateWfOpen(false)} title="Create New Workflow" width={460}>
-          <Box component="form" noValidate onSubmit={handleCreateWf} sx={{ display: 'grid', gap: 2.5 }}>
+        <Modal
+          open={wfModalOpen}
+          onClose={closeWfModal}
+          title={
+            cloningWf
+              ? 'Customize Workflow for Workspace'
+              : editingWf
+                ? 'Edit Workflow'
+                : 'Create New Workflow'
+          }
+          width={480}
+        >
+          <Box component="form" noValidate onSubmit={handleSaveWf} sx={{ display: 'grid', gap: 2.5 }}>
+            {wfError && <Alert severity="error">{wfError}</Alert>}
+
+            {cloningWf && (
+              <Alert severity="info">
+                Saving creates an editable copy of this workflow (with all its states & transitions) strictly for your workspace.
+              </Alert>
+            )}
+
             <TextField
               label="Workflow Name *"
               size="small"
@@ -270,20 +861,30 @@ export default function WorkflowsTab() {
               onChange={(e) => setWfForm((f) => ({ ...f, name: e.target.value }))}
             />
 
-            <FormControl size="small" fullWidth>
-              <InputLabel>Scope</InputLabel>
+            <FormControl size="small" fullWidth disabled={Boolean(editingWf || cloningWf)}>
+              <InputLabel>Entity Type</InputLabel>
               <Select
-                label="Scope"
-                value={wfForm.scope}
-                onChange={(e) => setWfForm((f) => ({ ...f, scope: e.target.value }))}
+                label="Entity Type"
+                value={wfForm.entity_type}
+                onChange={(e) => setWfForm((f) => ({ ...f, entity_type: e.target.value }))}
               >
-                {SCOPES.map((s) => (
-                  <MenuItem key={s} value={s}>
-                    {s}
+                {ENTITY_TYPES.map((t) => (
+                  <MenuItem key={t} value={t}>
+                    {t}
                   </MenuItem>
                 ))}
               </Select>
             </FormControl>
+
+            <TextField
+              label="Description (optional)"
+              size="small"
+              fullWidth
+              multiline
+              minRows={2}
+              value={wfForm.description}
+              onChange={(e) => setWfForm((f) => ({ ...f, description: e.target.value }))}
+            />
 
             <FormControlLabel
               control={
@@ -292,18 +893,35 @@ export default function WorkflowsTab() {
                   onChange={(e) => setWfForm((f) => ({ ...f, is_default: e.target.checked }))}
                 />
               }
-              label="Set as default workflow for this scope"
+              label="Set as default workflow for this entity type"
             />
 
-            <ModalActions onCancel={() => setCreateWfOpen(false)} submitLabel="Create Workflow" loading={createWfMutation.isPending} />
+            <ModalActions
+              onCancel={closeWfModal}
+              submitLabel={
+                cloningWf
+                  ? 'Create Custom Copy'
+                  : editingWf
+                    ? 'Save Changes'
+                    : 'Create Workflow'
+              }
+              loading={createWfMutation.isPending || cloneWfMutation.isPending || updateWfMutation.isPending}
+            />
           </Box>
         </Modal>
       )}
 
-      {/* Modal: Add State */}
+      {/* Modal: Add / Edit State */}
       {canManageWorkflows && (
-        <Modal open={addStateOpen} onClose={() => setAddStateOpen(false)} title="Add Workflow State" width={460}>
-          <Box component="form" noValidate onSubmit={handleAddState} sx={{ display: 'grid', gap: 2.5 }}>
+        <Modal
+          open={stateModalOpen}
+          onClose={closeStateModal}
+          title={editingState ? 'Edit Workflow State' : 'Add Workflow State'}
+          width={480}
+        >
+          <Box component="form" noValidate onSubmit={handleSaveState} sx={{ display: 'grid', gap: 2.5 }}>
+            {stateError && <Alert severity="error">{stateError}</Alert>}
+
             <TextField
               label="State Name *"
               size="small"
@@ -313,21 +931,46 @@ export default function WorkflowsTab() {
               onChange={(e) => setStateForm((f) => ({ ...f, name: e.target.value }))}
             />
 
-            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2 }}>
+            <FormControl size="small" fullWidth>
+              <InputLabel>State Category</InputLabel>
+              <Select
+                label="State Category"
+                value={stateForm.state_category}
+                onChange={(e) => setStateForm((f) => ({ ...f, state_category: e.target.value }))}
+              >
+                {STATE_CATEGORIES.map((cat) => (
+                  <MenuItem key={cat} value={cat}>
+                    {cat}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+
+            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2, alignItems: 'center' }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                <input
+                  type="color"
+                  aria-label="Pick state color"
+                  value={HEX_PATTERN.test(stateForm.color_hex) ? stateForm.color_hex : '#3B82F6'}
+                  onChange={(e) => setStateForm((f) => ({ ...f, color_hex: e.target.value.toUpperCase() }))}
+                  style={{ width: 38, height: 38, padding: 0, border: 'none', background: 'transparent', cursor: 'pointer' }}
+                />
+                <TextField
+                  label="Color Hex"
+                  size="small"
+                  fullWidth
+                  value={stateForm.color_hex}
+                  onChange={(e) => setStateForm((f) => ({ ...f, color_hex: e.target.value }))}
+                />
+              </Box>
               <TextField
-                label="Color Hex"
-                size="small"
-                fullWidth
-                value={stateForm.color}
-                onChange={(e) => setStateForm((f) => ({ ...f, color: e.target.value }))}
-              />
-              <TextField
-                label="Display Order"
+                label="Sort Order"
                 size="small"
                 type="number"
                 fullWidth
-                value={stateForm.display_order}
-                onChange={(e) => setStateForm((f) => ({ ...f, display_order: Number(e.target.value) }))}
+                slotProps={{ htmlInput: { min: 0 } }}
+                value={stateForm.sort_order}
+                onChange={(e) => setStateForm((f) => ({ ...f, sort_order: Number(e.target.value) }))}
               />
             </Box>
 
@@ -352,7 +995,82 @@ export default function WorkflowsTab() {
               />
             </Box>
 
-            <ModalActions onCancel={() => setAddStateOpen(false)} submitLabel="Add State" loading={addStateMutation.isPending} />
+            <ModalActions
+              onCancel={closeStateModal}
+              submitLabel={editingState ? 'Save State' : 'Add State'}
+              loading={addStateMutation.isPending || updateStateMutation.isPending}
+            />
+          </Box>
+        </Modal>
+      )}
+
+      {/* Modal: Add Transition */}
+      {canManageWorkflows && (
+        <Modal
+          open={transModalOpen}
+          onClose={closeTransModal}
+          title="Add Workflow Transition"
+          width={460}
+        >
+          <Box component="form" noValidate onSubmit={handleAddTransition} sx={{ display: 'grid', gap: 2.5 }}>
+            {transError && <Alert severity="error">{transError}</Alert>}
+
+            <TextField
+              label="Transition Name *"
+              size="small"
+              fullWidth
+              placeholder="e.g. Submit for Review"
+              value={transForm.name}
+              onChange={(e) => setTransForm((f) => ({ ...f, name: e.target.value }))}
+            />
+
+            <FormControl size="small" fullWidth>
+              <InputLabel>From State</InputLabel>
+              <Select
+                label="From State"
+                value={transForm.from_state_id}
+                onChange={(e) => setTransForm((f) => ({ ...f, from_state_id: e.target.value }))}
+              >
+                {stateRows.map((st) => (
+                  <MenuItem key={st.id} value={st.id}>
+                    {st.name}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+
+            <FormControl size="small" fullWidth>
+              <InputLabel>To State</InputLabel>
+              <Select
+                label="To State"
+                value={transForm.to_state_id}
+                onChange={(e) => setTransForm((f) => ({ ...f, to_state_id: e.target.value }))}
+              >
+                {stateRows
+                  .filter((st) => st.id !== transForm.from_state_id)
+                  .map((st) => (
+                    <MenuItem key={st.id} value={st.id}>
+                      {st.name}
+                    </MenuItem>
+                  ))}
+              </Select>
+            </FormControl>
+
+            <FormControlLabel
+              control={
+                <Switch
+                  checked={transForm.requires_approval}
+                  onChange={(e) => setTransForm((f) => ({ ...f, requires_approval: e.target.checked }))}
+                />
+              }
+              label="Requires Approval"
+            />
+
+            <ModalActions
+              onCancel={closeTransModal}
+              submitLabel="Add Transition"
+              loading={addTransitionMutation.isPending}
+            />
           </Box>
         </Modal>
       )}

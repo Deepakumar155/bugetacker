@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
+import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
-import Typography from '@mui/material/Typography';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
@@ -15,9 +15,11 @@ import IconButton from '@mui/material/IconButton';
 import MenuItem from '@mui/material/MenuItem';
 import Select from '@mui/material/Select';
 import FormControl from '@mui/material/FormControl';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import InputLabel from '@mui/material/InputLabel';
-import TextField from '@mui/material/TextField';
-import DeleteIcon from '@mui/icons-material/Delete';
+import Switch from '@mui/material/Switch';
+import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
+import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import AddIcon from '@mui/icons-material/Add';
 import Button from '@/components/ui/Button/Button';
 import Card from '@/components/ui/Card/Card';
@@ -28,56 +30,146 @@ import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
 import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
 import { PERMISSIONS } from '@/lib/permissions';
+import { useRoles } from '@/features/admin/roles/hooks/useRoles';
+import { useProjects } from '@/features/admin/projects/hooks/useProjects';
 import {
   useNotificationRulesList,
   useCreateNotificationRule,
+  useUpdateNotificationRule,
   useDeleteNotificationRule,
 } from '../hooks/useSettingsData';
 import type { NotificationRule } from '../types/settings.types';
 
 const EVENT_TYPES = [
   'ISSUE_CREATED',
-  'ISSUE_UPDATED',
   'ISSUE_ASSIGNED',
-  'TEST_RUN_COMPLETED',
+  'ISSUE_STATUS_CHANGED',
+  'COMMENT_ADDED',
+  'TEST_EXECUTION_FAILED',
   'APPROVAL_REQUESTED',
-];
+  'APPROVAL_DECIDED',
+] as const;
 
-const CHANNELS = ['EMAIL', 'IN_APP', 'SLACK', 'WEBHOOK'];
+const CHANNELS = ['EMAIL', 'IN_APP'] as const;
 
 export default function NotificationRulesTab() {
   const toast = useToast();
   const { canAny } = useTenantPermissions();
   const canManage = canAny(PERMISSIONS.notificationRulesManage);
+  const canViewRoles = canAny(PERMISSIONS.rolesView);
+  const canViewProjects = canAny(PERMISSIONS.projectsView);
 
-  const [addOpen, setAddOpen] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingRule, setEditingRule] = useState<NotificationRule | null>(null);
+  const [formError, setFormError] = useState('');
   const [form, setForm] = useState({
     event_type: 'ISSUE_CREATED',
-    channel: 'EMAIL',
-    role_filter: '',
+    target_channel: 'EMAIL',
+    project_id: '',
+    target_role_id: '',
+    is_active: true,
   });
 
-  const { data = [], isLoading } = useNotificationRulesList();
+  const { data: rows = [], isLoading, isError, error } = useNotificationRulesList();
+  const { data: roles = [] } = useRoles({ enabled: canViewRoles });
+  const { data: projectsData } = useProjects(
+    { page: 1, limit: 100, search: '', status: 'all' },
+    { enabled: canViewProjects },
+  );
+  const projects = projectsData?.items ?? [];
+
+  const roleNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    roles.forEach((r) => map.set(r.id, r.role_name));
+    return map;
+  }, [roles]);
+
+  const projectNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    projects.forEach((p) => map.set(p.id, p.name));
+    return map;
+  }, [projects]);
+
   const createMutation = useCreateNotificationRule();
+  const updateMutation = useUpdateNotificationRule();
   const deleteMutation = useDeleteNotificationRule();
 
-  const handleCreate = (e: React.FormEvent) => {
+  const openAddModal = () => {
+    setEditingRule(null);
+    setFormError('');
+    setForm({
+      event_type: 'ISSUE_CREATED',
+      target_channel: 'EMAIL',
+      project_id: '',
+      target_role_id: '',
+      is_active: true,
+    });
+    setModalOpen(true);
+  };
+
+  const openEditModal = (rule: NotificationRule) => {
+    setEditingRule(rule);
+    setFormError('');
+    setForm({
+      event_type: rule.event_type,
+      target_channel: rule.target_channel,
+      project_id: rule.project_id || '',
+      target_role_id: rule.target_role_id || '',
+      is_active: rule.is_active,
+    });
+    setModalOpen(true);
+  };
+
+  const closeModal = () => {
+    setModalOpen(false);
+    setEditingRule(null);
+    setFormError('');
+  };
+
+  const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    createMutation.mutate(
-      {
-        event_type: form.event_type,
-        channel: form.channel,
-        role_filter: form.role_filter.trim() || undefined,
-        is_active: true,
+    setFormError('');
+
+    const payload = {
+      event_type: form.event_type,
+      target_channel: form.target_channel,
+      project_id: form.project_id || null,
+      target_role_id: form.target_role_id || null,
+      is_active: form.is_active,
+    };
+
+    if (editingRule) {
+      updateMutation.mutate(
+        { id: editingRule.id, body: payload },
+        {
+          onSuccess: () => {
+            toast.success('Notification rule updated');
+            closeModal();
+          },
+          onError: (err) => setFormError(getErrorMessage(err)),
+        },
+      );
+      return;
+    }
+
+    createMutation.mutate(payload, {
+      onSuccess: () => {
+        toast.success('Notification rule configured');
+        closeModal();
       },
+      onError: (err) => setFormError(getErrorMessage(err)),
+    });
+  };
+
+  const handleToggleActive = (rule: NotificationRule) => {
+    updateMutation.mutate(
+      { id: rule.id, body: { is_active: !rule.is_active } },
       {
         onSuccess: () => {
-          toast.success('Notification rule configured');
-          setAddOpen(false);
-          setForm({ event_type: 'ISSUE_CREATED', channel: 'EMAIL', role_filter: '' });
+          toast.success(`Rule ${rule.is_active ? 'disabled' : 'enabled'}`);
         },
         onError: (err) => toast.error(getErrorMessage(err)),
-      }
+      },
     );
   };
 
@@ -88,45 +180,54 @@ export default function NotificationRulesTab() {
     });
   };
 
-  const rows = (data as NotificationRule[]) || [];
+  const saving = createMutation.isPending || updateMutation.isPending;
 
   return (
     <Box sx={{ display: 'grid', gap: 2.5 }}>
-      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 2 }}>
         <Box>
           <Box sx={{ fontWeight: 600, fontSize: 16 }}>Notification & Dispatch Rules</Box>
           <Box sx={{ fontSize: 13, color: 'text.secondary' }}>
-            Configure event dispatch channels, role recipients, and alert preferences
+            Configure event dispatch channels, project scope, and role recipients
           </Box>
         </Box>
         {canManage && (
-          <Button startIcon={<AddIcon />} size="small" onClick={() => setAddOpen(true)}>
+          <Button startIcon={<AddIcon />} size="small" onClick={openAddModal}>
             Add Rule
           </Button>
         )}
       </Box>
 
+      {isError && (
+        <Alert severity="error">
+          Failed to load notification rules: {getErrorMessage(error)}
+        </Alert>
+      )}
+
       <Card sx={{ position: 'relative', overflow: 'hidden' }}>
         {isLoading && <LinearProgress sx={{ position: 'absolute', top: 0, left: 0, right: 0, height: 2 }} />}
         <TableContainer>
-          <Table sx={{ minWidth: 650 }}>
+          <Table sx={{ minWidth: 740 }}>
             <TableHead>
               <TableRow>
                 <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary' }}>
                   Trigger Event
                 </TableCell>
-                <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 140 }}>
+                <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 120 }}>
                   Channel
                 </TableCell>
                 <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary' }}>
-                  Target Role Filter
+                  Project
                 </TableCell>
-                <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 100 }}>
+                <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary' }}>
+                  Target Role
+                </TableCell>
+                <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 110 }}>
                   Status
                 </TableCell>
                 {canManage && (
-                  <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 80 }}>
-                    Action
+                  <TableCell align="right" sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 100 }}>
+                    Actions
                   </TableCell>
                 )}
               </TableRow>
@@ -134,7 +235,7 @@ export default function NotificationRulesTab() {
             <TableBody>
               {rows.length === 0 && !isLoading ? (
                 <TableRow>
-                  <TableCell colSpan={canManage ? 5 : 4} sx={{ borderBottom: 0 }}>
+                  <TableCell colSpan={canManage ? 6 : 5} sx={{ borderBottom: 0 }}>
                     <EmptyState title="No notification rules" description="Configure alert rules for events" />
                   </TableCell>
                 </TableRow>
@@ -146,27 +247,63 @@ export default function NotificationRulesTab() {
                     </TableCell>
                     <TableCell sx={{ py: 1.5, fontSize: 13 }}>
                       <Chip
-                        label={row.channel}
+                        label={row.target_channel}
                         size="small"
-                        color={row.channel === 'EMAIL' ? 'primary' : 'default'}
+                        color={row.target_channel === 'EMAIL' ? 'primary' : 'default'}
                         sx={{ fontSize: 11, height: 22 }}
                       />
                     </TableCell>
                     <TableCell sx={{ py: 1.5, fontSize: 13, color: 'text.secondary' }}>
-                      {row.role_filter || 'All Members'}
+                      {row.project_id ? projectNameById.get(row.project_id) ?? row.project_id : 'All Projects'}
+                    </TableCell>
+                    <TableCell sx={{ py: 1.5, fontSize: 13, color: 'text.secondary' }}>
+                      {row.target_role_id
+                        ? roleNameById.get(row.target_role_id) ?? row.target_role_id
+                        : 'Tenant Admins (Default)'}
                     </TableCell>
                     <TableCell sx={{ py: 1.5 }}>
-                      <Chip
-                        label={row.is_active ? 'Active' : 'Disabled'}
-                        size="small"
-                        color={row.is_active ? 'success' : 'default'}
-                        sx={{ fontSize: 11, height: 22 }}
-                      />
+                      {canManage ? (
+                        <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}>
+                          <Switch
+                            size="small"
+                            checked={row.is_active}
+                            disabled={updateMutation.isPending}
+                            onChange={() => handleToggleActive(row)}
+                            slotProps={{ input: { 'aria-label': `Toggle rule ${row.event_type}` } }}
+                          />
+                          <Chip
+                            label={row.is_active ? 'Active' : 'Disabled'}
+                            size="small"
+                            color={row.is_active ? 'success' : 'default'}
+                            sx={{ fontSize: 10.5, height: 20 }}
+                          />
+                        </Box>
+                      ) : (
+                        <Chip
+                          label={row.is_active ? 'Active' : 'Disabled'}
+                          size="small"
+                          color={row.is_active ? 'success' : 'default'}
+                          sx={{ fontSize: 11, height: 22 }}
+                        />
+                      )}
                     </TableCell>
                     {canManage && (
-                      <TableCell sx={{ py: 1.5 }}>
-                        <IconButton size="small" color="error" onClick={() => handleDelete(row.id)}>
-                          <DeleteIcon fontSize="small" />
+                      <TableCell align="right" sx={{ py: 1.5 }}>
+                        <IconButton
+                          size="small"
+                          aria-label={`Edit rule ${row.event_type}`}
+                          onClick={() => openEditModal(row)}
+                        >
+                          <EditOutlinedIcon fontSize="small" />
+                        </IconButton>
+                        <IconButton
+                          size="small"
+                          color="error"
+                          aria-label={`Delete rule ${row.event_type}`}
+                          disabled={deleteMutation.isPending}
+                          onClick={() => handleDelete(row.id)}
+                        >
+                          <DeleteOutlinedIcon fontSize="small" />
                         </IconButton>
                       </TableCell>
                     )}
@@ -179,8 +316,15 @@ export default function NotificationRulesTab() {
       </Card>
 
       {canManage && (
-        <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Configure Notification Rule" width={460}>
-          <Box component="form" noValidate onSubmit={handleCreate} sx={{ display: 'grid', gap: 2.5 }}>
+        <Modal
+          open={modalOpen}
+          onClose={closeModal}
+          title={editingRule ? 'Edit Notification Rule' : 'Configure Notification Rule'}
+          width={480}
+        >
+          <Box component="form" noValidate onSubmit={handleSave} sx={{ display: 'grid', gap: 2.5 }}>
+            {formError && <Alert severity="error">{formError}</Alert>}
+
             <FormControl size="small" fullWidth>
               <InputLabel>Event Type</InputLabel>
               <Select
@@ -200,8 +344,8 @@ export default function NotificationRulesTab() {
               <InputLabel>Channel</InputLabel>
               <Select
                 label="Channel"
-                value={form.channel}
-                onChange={(e) => setForm((f) => ({ ...f, channel: e.target.value }))}
+                value={form.target_channel}
+                onChange={(e) => setForm((f) => ({ ...f, target_channel: e.target.value }))}
               >
                 {CHANNELS.map((ch) => (
                   <MenuItem key={ch} value={ch}>
@@ -211,16 +355,61 @@ export default function NotificationRulesTab() {
               </Select>
             </FormControl>
 
-            <TextField
-              label="Role Filter (optional)"
-              size="small"
-              fullWidth
-              placeholder="e.g. Developer, QA Lead (blank for all)"
-              value={form.role_filter}
-              onChange={(e) => setForm((f) => ({ ...f, role_filter: e.target.value }))}
+            <FormControl size="small" fullWidth>
+              <InputLabel shrink>Project Scope</InputLabel>
+              <Select
+                displayEmpty
+                notched
+                label="Project Scope"
+                value={form.project_id}
+                onChange={(e) => setForm((f) => ({ ...f, project_id: e.target.value }))}
+              >
+                <MenuItem value="">
+                  <em>All Projects</em>
+                </MenuItem>
+                {projects.map((proj) => (
+                  <MenuItem key={proj.id} value={proj.id}>
+                    {proj.name} {proj.key ? `(${proj.key})` : ''}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+
+            <FormControl size="small" fullWidth>
+              <InputLabel shrink>Target Role</InputLabel>
+              <Select
+                displayEmpty
+                notched
+                label="Target Role"
+                value={form.target_role_id}
+                onChange={(e) => setForm((f) => ({ ...f, target_role_id: e.target.value }))}
+              >
+                <MenuItem value="">
+                  <em>Tenant Admins (Default)</em>
+                </MenuItem>
+                {roles.map((role) => (
+                  <MenuItem key={role.id} value={role.id}>
+                    {role.role_name}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+
+            <FormControlLabel
+              control={
+                <Switch
+                  checked={form.is_active}
+                  onChange={(e) => setForm((f) => ({ ...f, is_active: e.target.checked }))}
+                />
+              }
+              label="Rule Active"
             />
 
-            <ModalActions onCancel={() => setAddOpen(false)} submitLabel="Save Rule" loading={createMutation.isPending} />
+            <ModalActions
+              onCancel={closeModal}
+              submitLabel={editingRule ? 'Save Changes' : 'Save Rule'}
+              loading={saving}
+            />
           </Box>
         </Modal>
       )}

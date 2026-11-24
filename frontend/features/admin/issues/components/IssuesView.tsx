@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import MuiButton from '@mui/material/Button';
@@ -17,6 +17,7 @@ import { usePagedList } from '@/hooks/usePagedList';
 import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
 import { PERMISSIONS } from '@/lib/permissions';
 import { useIssues } from '../hooks/useIssues';
+import { useIssueMetaOptions } from '../hooks/useIssueMetaOptions';
 import { useProjects } from '@/features/admin/projects/hooks/useProjects';
 import IssueStatusBadge from './IssueStatusBadge';
 import PriorityBadge from './PriorityBadge';
@@ -37,21 +38,23 @@ import { getInitials } from '@/lib/utils';
 
 const CATEGORY_OPTIONS = [
   { value: 'all', label: 'All Categories' },
-  { value: 'BUG', label: 'Bug' },
-  { value: 'TASK', label: 'Task' },
-  { value: 'STORY', label: 'Story' },
-  { value: 'EPIC', label: 'Epic' },
-];
-
-const PRIORITY_OPTIONS = [
-  { value: 'all', label: 'All Priorities' },
-  { value: 'critical', label: 'Critical' },
-  { value: 'high', label: 'High' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'low', label: 'Low' },
+  { value: 'BUG', label: 'Bug / Defect' },
+  { value: 'ISSUE', label: 'Issue / Task' },
 ];
 
 const COLUMNS = ['Issue / Defect', 'Status', 'Priority', 'Reported By (Created)', 'Assignee / Fixed By', 'Created Date'];
+
+function isResolvedIssue(row: Issue): boolean {
+  const cat = (row.status_category ?? '').toUpperCase();
+  const name = (row.status_name ?? '').toUpperCase();
+  return (
+    cat === 'RESOLVED' ||
+    cat === 'CLOSED' ||
+    name === 'VERIFIED' ||
+    name === 'RESOLVED' ||
+    name === 'CLOSED'
+  );
+}
 
 export default function IssuesView() {
   const { canAny } = useTenantPermissions();
@@ -60,7 +63,7 @@ export default function IssuesView() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedIssue, setSelectedIssue] = useState<Issue | null>(null);
-  const list = usePagedList({ project: 'all', category: 'all', priority: 'all' });
+  const list = usePagedList({ project: 'all', category: 'all', priority: 'all', assignee: 'all' });
 
   const { data: projectsData } = useProjects(
     { page: 1, limit: 100, search: '', status: 'all' },
@@ -71,6 +74,26 @@ export default function IssuesView() {
     { value: 'all', label: 'All Projects' },
     ...projects.map((p) => ({ value: p.id, label: `${p.name} (${p.key})` })),
   ];
+  const projectNameMap = useMemo(
+    () => new Map(projects.map((p) => [p.id, p.name])),
+    [projects],
+  );
+
+  const { priorities, users } = useIssueMetaOptions();
+  const priorityFilterOptions = useMemo(
+    () => [
+      { value: 'all', label: 'All Priorities' },
+      ...priorities.map((p) => ({ value: p.id, label: p.display_name })),
+    ],
+    [priorities],
+  );
+  const assigneeFilterOptions = useMemo(
+    () => [
+      { value: 'all', label: 'All Assignees' },
+      ...users.map((u) => ({ value: u.id, label: u.name })),
+    ],
+    [users],
+  );
 
   const { data, isFetching, isError, refetch } = useIssues({
     page: list.page,
@@ -78,7 +101,8 @@ export default function IssuesView() {
     search: list.debouncedSearch,
     project_id: list.filters.project !== 'all' ? list.filters.project : undefined,
     category: list.filters.category !== 'all' ? list.filters.category : undefined,
-    priority: list.filters.priority !== 'all' ? list.filters.priority : undefined,
+    priority_id: list.filters.priority !== 'all' ? list.filters.priority : undefined,
+    assignee_id: list.filters.assignee !== 'all' ? list.filters.assignee : undefined,
   });
 
   const rows = (data?.items ?? []) as Issue[];
@@ -87,7 +111,7 @@ export default function IssuesView() {
     <PageContainer>
       <PageHeader
         title="Issues & Bugs"
-        subtitle="Track and manage all issues, bugs, and tasks"
+        subtitle="Track, fix, verify, and close issues, bugs, and defects"
         action={
           canCreateIssue ? (
             <Button startIcon={<AddIcon />} onClick={() => setCreateOpen(true)} sx={{ py: 1, px: 2.5, fontSize: 14 }}>
@@ -105,7 +129,8 @@ export default function IssuesView() {
           filters={[
             { key: 'project', value: list.filters.project, onChange: (v) => list.setFilter('project', v), options: projectFilterOptions },
             { key: 'category', value: list.filters.category, onChange: (v) => list.setFilter('category', v), options: CATEGORY_OPTIONS },
-            { key: 'priority', value: list.filters.priority, onChange: (v) => list.setFilter('priority', v), options: PRIORITY_OPTIONS },
+            { key: 'priority', value: list.filters.priority, onChange: (v) => list.setFilter('priority', v), options: priorityFilterOptions },
+            { key: 'assignee', value: list.filters.assignee, onChange: (v) => list.setFilter('assignee', v), options: assigneeFilterOptions },
           ]}
         />
 
@@ -144,7 +169,7 @@ export default function IssuesView() {
                   >
                     <TableCell sx={{ py: 1.75, fontSize: 14, borderColor: 'divider' }}>
                       <Box sx={{ fontSize: 11, color: 'text.secondary', display: 'flex', gap: 0.75, alignItems: 'center', mb: 0.25, flexWrap: 'wrap' }}>
-                        <span style={{ fontWeight: 600 }}>{row.issue_number ?? row.category}</span>
+                        <span style={{ fontWeight: 600 }}>{row.issue_key ?? row.issue_number ?? row.category}</span>
                         {row.sprint_name && (
                           <Chip label={row.sprint_name} size="small" sx={{ height: 18, fontSize: 10, bgcolor: 'primary.light', color: 'primary.dark' }} />
                         )}
@@ -161,7 +186,7 @@ export default function IssuesView() {
                       <IssueStatusBadge statusName={row.status_name} statusColor={row.status_color} />
                     </TableCell>
                     <TableCell sx={{ py: 1.75, borderColor: 'divider' }}>
-                      <PriorityBadge priority={row.priority} />
+                      <PriorityBadge priority={row.priority_name || row.priority} colorHex={row.priority_color} />
                     </TableCell>
                     <TableCell sx={{ py: 1.75, borderColor: 'divider' }}>
                       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -184,7 +209,7 @@ export default function IssuesView() {
                           ? row.assignees
                           : (row.assignee_name ? [{ id: row.assignee_id || 'primary', name: row.assignee_name }] : []);
                         const teams = row.teams ?? [];
-                        const isResolved = row.status_name?.toUpperCase() === 'CLOSED' || row.status_name?.toUpperCase() === 'RESOLVED';
+                        const resolved = isResolvedIssue(row);
 
                         if (people.length === 0 && teams.length === 0) {
                           return (
@@ -196,7 +221,7 @@ export default function IssuesView() {
                                 <Typography sx={{ fontSize: 13, fontWeight: 500, lineHeight: 1.2 }}>
                                   Unassigned
                                 </Typography>
-                                {isResolved ? (
+                                {resolved ? (
                                   <Chip
                                     label="Fixed & Resolved"
                                     size="small"
@@ -234,7 +259,7 @@ export default function IssuesView() {
                                       />
                                     )}
                                   </Box>
-                                  {isResolved ? (
+                                  {resolved ? (
                                     <Chip
                                       label="Fixed & Resolved"
                                       size="small"
@@ -263,7 +288,7 @@ export default function IssuesView() {
                                     sx={{ height: 19, fontSize: 10.5, fontWeight: 600 }}
                                   />
                                 ))}
-                                {people.length === 0 && isResolved && (
+                                {people.length === 0 && resolved && (
                                   <Chip
                                     label="Fixed & Resolved"
                                     size="small"
@@ -304,7 +329,13 @@ export default function IssuesView() {
           defaultProjectId={list.filters.project !== 'all' ? list.filters.project : undefined}
         />
       )}
-      <IssueDetailDrawer issue={selectedIssue} open={!!selectedIssue} onClose={() => setSelectedIssue(null)} />
+      <IssueDetailDrawer
+        issue={selectedIssue}
+        projectName={selectedIssue?.project_id ? projectNameMap.get(selectedIssue.project_id) : undefined}
+        open={!!selectedIssue}
+        onClose={() => setSelectedIssue(null)}
+        onDeleted={() => setSelectedIssue(null)}
+      />
     </PageContainer>
   );
 }

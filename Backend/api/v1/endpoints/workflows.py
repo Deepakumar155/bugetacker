@@ -1,6 +1,6 @@
 from typing import Optional, List
 from uuid import UUID
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from core.database import get_db
@@ -15,6 +15,7 @@ from schemas.workflow import (
     WorkflowEntityType,
     WorkflowCreate,
     WorkflowUpdate,
+    WorkflowCloneRequest,
     WorkflowResponse,
     WorkflowStateCreate,
     WorkflowStateUpdate,
@@ -94,10 +95,33 @@ def list_workflows(
 def get_workflow(
     workflow_id: UUID,
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_any_permission("admin", "workflow:read", "workflow:manage")),
+    current_user: User = Depends(
+        require_any_permission(
+            "admin",
+            "workflow:read",
+            "workflow:manage",
+            "issue:read",
+            "issue:create",
+            "issue:update",
+            "issue:transition",
+            "issue:comment",
+            "issue:delete",
+            "issue:manage",
+            "test_runs:read",
+            "test_runs:execute",
+            "test:read",
+            "test:write",
+        )
+    ),
     db: Session = Depends(get_db),
 ):
-    return WorkflowService.get_workflow_by_id(db=db, workflow_id=workflow_id)
+    wf = WorkflowService.get_workflow_by_id(db=db, workflow_id=workflow_id)
+    if wf.tenant_id is not None and not current_user.is_platform_admin and wf.tenant_id != tenant_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cross-tenant access forbidden",
+        )
+    return wf
 
 
 @router.post(
@@ -157,6 +181,28 @@ def delete_workflow(
         current_user=current_user,
     )
     return None
+
+
+@router.post(
+    "/{workflow_id}/clone",
+    response_model=WorkflowResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Clone workflow (and its states & transitions) for current tenant"
+)
+def clone_workflow(
+    workflow_id: UUID,
+    data: WorkflowCloneRequest = WorkflowCloneRequest(),
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(require_any_permission("admin", "workflow:create", "workflow:manage")),
+    db: Session = Depends(get_db),
+):
+    return WorkflowService.clone_for_tenant(
+        db=db,
+        workflow_id=workflow_id,
+        data=data,
+        current_user=current_user,
+        tenant_id=tenant_id,
+    )
 
 
 # ==========================================

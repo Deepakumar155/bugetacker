@@ -2,6 +2,7 @@ from typing import Optional, List, Dict, Any
 from uuid import UUID, uuid4
 from datetime import datetime, timezone
 from fastapi import HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from models.user import User
@@ -14,6 +15,7 @@ from models.workflow import (
 from schemas.workflow import (
     WorkflowCreate,
     WorkflowUpdate,
+    WorkflowCloneRequest,
     WorkflowStateCreate,
     WorkflowStateUpdate,
     WorkflowTransitionCreate,
@@ -27,6 +29,19 @@ from repositories.workflow_repository import (
     WorkflowTransitionRepository,
     WorkflowApprovalRepository,
 )
+
+
+def _ensure_workflow_mutable(wf: Workflow, current_user: User) -> None:
+    if wf.tenant_id is None and not current_user.is_platform_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cannot modify a global workflow directly. Clone it for your workspace first.",
+        )
+    if wf.tenant_id is not None and not current_user.is_platform_admin and wf.tenant_id != current_user.tenant_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cross-tenant modification forbidden",
+        )
 
 
 class WorkflowService:
@@ -150,7 +165,99 @@ class WorkflowService:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Cross-tenant deletion forbidden"
             )
-        WorkflowRepository.delete_workflow(db, wf)
+        try:
+            WorkflowRepository.delete_workflow(db, wf)
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot delete workflow while it is referenced by existing issues, test cases, or test runs",
+            )
+
+    @staticmethod
+    def clone_for_tenant(
+        db: Session,
+        workflow_id: UUID,
+        data: WorkflowCloneRequest,
+        current_user: User,
+        tenant_id: UUID,
+    ) -> Workflow:
+        src = WorkflowService.get_workflow_by_id(db, workflow_id)
+
+        if src.tenant_id is not None and not current_user.is_platform_admin and src.tenant_id != tenant_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cross-tenant cloning forbidden",
+            )
+
+        target_name = (data.name or f"{src.name} (Custom)").strip()
+        conflict_q = db.query(Workflow).filter(
+            Workflow.tenant_id == tenant_id,
+            Workflow.name == target_name,
+        )
+        if data.project_id is None:
+            conflict_q = conflict_q.filter(Workflow.project_id.is_(None))
+        else:
+            conflict_q = conflict_q.filter(Workflow.project_id == data.project_id)
+
+        if conflict_q.first():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f'Workflow named "{target_name}" already exists in this scope',
+            )
+
+        cloned_wf = Workflow(
+            tenant_id=tenant_id,
+            project_id=data.project_id,
+            name=target_name,
+            entity_type=src.entity_type,
+            description=data.description if data.description is not None else src.description,
+            is_default=data.is_default,
+            is_active=False,
+        )
+        db.add(cloned_wf)
+        db.flush()
+
+        state_id_map: Dict[UUID, UUID] = {}
+        sorted_states = sorted(src.states or [], key=lambda s: s.sort_order)
+        for st in sorted_states:
+            new_state = WorkflowState(
+                workflow_id=cloned_wf.id,
+                name=st.name,
+                state_category=st.state_category,
+                color_hex=st.color_hex,
+                is_initial=st.is_initial,
+                is_terminal=st.is_terminal,
+                sort_order=st.sort_order,
+            )
+            db.add(new_state)
+            db.flush()
+            state_id_map[st.id] = new_state.id
+
+        for tr in src.transitions or []:
+            mapped_from = state_id_map.get(tr.from_state_id)
+            mapped_to = state_id_map.get(tr.to_state_id)
+            if mapped_from and mapped_to and mapped_from != mapped_to:
+                db.add(
+                    WorkflowTransition(
+                        workflow_id=cloned_wf.id,
+                        from_state_id=mapped_from,
+                        to_state_id=mapped_to,
+                        name=tr.name,
+                        allowed_roles=list(tr.allowed_roles or []),
+                        required_fields=list(tr.required_fields or []),
+                        requires_approval=tr.requires_approval,
+                        approval_rules=dict(tr.approval_rules or {}),
+                    )
+                )
+        db.flush()
+
+        initial_count = sum(1 for s in sorted_states if s.is_initial)
+        if initial_count == 1:
+            cloned_wf.is_active = True
+
+        db.commit()
+        return WorkflowService.get_workflow_by_id(db, cloned_wf.id)
 
 
 class WorkflowStateService:
@@ -162,8 +269,7 @@ class WorkflowStateService:
         current_user: User,
     ) -> WorkflowState:
         wf = WorkflowService.get_workflow_by_id(db, workflow_id)
-        if wf.tenant_id is not None and not current_user.is_platform_admin and wf.tenant_id != current_user.tenant_id:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-tenant modification forbidden")
+        _ensure_workflow_mutable(wf, current_user)
 
         if data.is_initial:
             existing_initial = WorkflowStateRepository.get_initial_state(db, workflow_id)
@@ -187,8 +293,7 @@ class WorkflowStateService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="State not found")
 
         wf = state.workflow
-        if wf.tenant_id is not None and not current_user.is_platform_admin and wf.tenant_id != current_user.tenant_id:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-tenant modification forbidden")
+        _ensure_workflow_mutable(wf, current_user)
 
         if wf.is_active and state.is_initial and data.is_initial is False:
             raise HTTPException(
@@ -209,8 +314,7 @@ class WorkflowStateService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="State not found")
 
         wf = state.workflow
-        if wf.tenant_id is not None and not current_user.is_platform_admin and wf.tenant_id != current_user.tenant_id:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-tenant modification forbidden")
+        _ensure_workflow_mutable(wf, current_user)
 
         if wf.is_active and state.is_initial:
             raise HTTPException(
@@ -230,8 +334,7 @@ class WorkflowTransitionService:
         current_user: User,
     ) -> WorkflowTransition:
         wf = WorkflowService.get_workflow_by_id(db, workflow_id)
-        if wf.tenant_id is not None and not current_user.is_platform_admin and wf.tenant_id != current_user.tenant_id:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-tenant modification forbidden")
+        _ensure_workflow_mutable(wf, current_user)
 
         from_state = WorkflowStateRepository.get_by_id(db, data.from_state_id)
         to_state = WorkflowStateRepository.get_by_id(db, data.to_state_id)
@@ -263,8 +366,7 @@ class WorkflowTransitionService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transition not found")
 
         wf = trans.workflow
-        if wf.tenant_id is not None and not current_user.is_platform_admin and wf.tenant_id != current_user.tenant_id:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-tenant modification forbidden")
+        _ensure_workflow_mutable(wf, current_user)
 
         return WorkflowTransitionRepository.update_transition(db, trans, data)
 
@@ -279,8 +381,7 @@ class WorkflowTransitionService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transition not found")
 
         wf = trans.workflow
-        if wf.tenant_id is not None and not current_user.is_platform_admin and wf.tenant_id != current_user.tenant_id:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-tenant modification forbidden")
+        _ensure_workflow_mutable(wf, current_user)
 
         WorkflowTransitionRepository.delete_transition(db, trans)
 
