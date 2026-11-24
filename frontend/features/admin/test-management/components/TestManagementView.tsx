@@ -17,6 +17,7 @@ import { PERMISSIONS } from '@/lib/permissions';
 import TestCasesPanel from './TestCasesPanel';
 import TestRunsPanel from './TestRunsPanel';
 import { useProjects } from '@/features/admin/projects/hooks/useProjects';
+import type { TestRun } from '../types/test-management.types';
 
 type TestTab = 'cases' | 'runs';
 
@@ -30,6 +31,7 @@ export default function TestManagementView() {
   const [selectedSprintId, setSelectedSprintId] = useState<string>('');
   const [selectedMilestoneId, setSelectedMilestoneId] = useState<string>('');
   const [selectedModuleId, setSelectedModuleId] = useState<string>('');
+  const [pendingOpenedRun, setPendingOpenedRun] = useState<TestRun | null>(null);
 
   const resolvedTab: TestTab =
     tab === 'cases' && !canViewCases && canViewRuns
@@ -77,6 +79,13 @@ export default function TestManagementView() {
     setSelectedSprintId('');
     setSelectedMilestoneId('');
     setSelectedModuleId('');
+  };
+
+  const handleRunCreatedFromCases = (run: TestRun) => {
+    if (canViewRuns) {
+      setPendingOpenedRun(run);
+      setTab('runs');
+    }
   };
 
   return (
@@ -141,10 +150,18 @@ export default function TestManagementView() {
           onMilestoneChange={handleSelectMilestone}
           onModuleChange={handleSelectModule}
           onClearScope={handleClearScope}
+          onRunCreated={handleRunCreatedFromCases}
         />
       )}
 
-      {resolvedTab === 'runs' && canViewRuns && <TestRunsPanel projectId={selectedProjectId || undefined} />}
+      {resolvedTab === 'runs' && canViewRuns && (
+        <TestRunsPanel
+          projects={projects}
+          projectId={selectedProjectId || undefined}
+          initialSelectedRun={pendingOpenedRun}
+          onConsumeInitialRun={() => setPendingOpenedRun(null)}
+        />
+      )}
     </PageContainer>
   );
 }

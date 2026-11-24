@@ -51,6 +51,7 @@ export const ENDPOINTS = {
   testRuns: {
     list: '/test-runs',
     detail: (id: string) => `/test-runs/${id}`,
+    cases: (id: string) => `/test-runs/${id}/cases`,
     transition: (id: string) => `/test-runs/${id}/transitions`,
     summary: (id: string) => `/test-runs/${id}/summary`,
     results: (id: string) => `/test-runs/${id}/results`,

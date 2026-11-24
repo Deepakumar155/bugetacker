@@ -1,6 +1,6 @@
 """
 Phase 6: Test Execution & Run Management Models
-Tables: test_runs, test_execution_results
+Tables: test_runs, test_run_cases, test_execution_results
 """
 import uuid
 from datetime import datetime, date
@@ -14,6 +14,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from core.database import Base
+from models.project import Sprint, Milestone, ProjectModule
 
 
 class TestRun(Base):
@@ -46,6 +47,12 @@ class TestRun(Base):
     )
     milestone_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), nullable=True
+    )
+    project_module_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("project_modules.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
     run_key: Mapped[str] = mapped_column(String(30), nullable=False)
     run_number: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -100,11 +107,49 @@ class TestRun(Base):
         primaryjoin="TestRun.current_state_id == WorkflowState.id",
         foreign_keys="[TestRun.current_state_id]",
     )
+    sprint = relationship(
+        "Sprint",
+        primaryjoin="TestRun.sprint_id == Sprint.id",
+        foreign_keys="[TestRun.sprint_id]",
+    )
+    milestone = relationship(
+        "Milestone",
+        primaryjoin="TestRun.milestone_id == Milestone.id",
+        foreign_keys="[TestRun.milestone_id]",
+    )
+    project_module = relationship(
+        "ProjectModule",
+        primaryjoin="TestRun.project_module_id == ProjectModule.id",
+        foreign_keys="[TestRun.project_module_id]",
+    )
     assigned_to_user = relationship("User", foreign_keys=[assigned_to_user_id])
     created_by_user = relationship("User", foreign_keys=[created_by_user_id])
+    run_cases = relationship(
+        "TestRunCase",
+        back_populates="test_run",
+        cascade="all, delete-orphan",
+        order_by="TestRunCase.sort_order",
+        overlaps="tenant",
+    )
     execution_results = relationship(
         "TestExecutionResult", back_populates="test_run", cascade="all, delete-orphan"
     )
+
+    @property
+    def sprint_name(self) -> Optional[str]:
+        return self.sprint.sprint_name if self.sprint else None
+
+    @property
+    def milestone_name(self) -> Optional[str]:
+        return self.milestone.milestone_name if self.milestone else None
+
+    @property
+    def module_name(self) -> Optional[str]:
+        return self.project_module.module_name if self.project_module else None
+
+    @property
+    def selected_case_count(self) -> int:
+        return len(self.run_cases) if self.run_cases else 0
 
     @property
     def created_by_name(self) -> Optional[str]:
@@ -273,4 +318,117 @@ class TestExecutionResult(Base):
         Index("idx_ter_lookup", "tenant_id", "test_run_id", "execution_status_id"),
         Index("idx_ter_defect", "defect_issue_id", "project_id", "tenant_id"),
         Index("idx_ter_case", "tenant_id", "test_case_id"),
+    )
+
+
+class TestRunCase(Base):
+    """
+    Snapshot link table capturing the exact test cases scoped to a TestRun.
+    """
+    __tablename__ = "test_run_cases"
+    __test__ = False
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        nullable=False,
+        index=True,
+    )
+    test_run_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        nullable=False,
+        index=True,
+    )
+    test_case_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        nullable=False,
+        index=True,
+    )
+    sort_order: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    added_by_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    test_run = relationship(
+        "TestRun",
+        back_populates="run_cases",
+        foreign_keys="[TestRunCase.test_run_id, TestRunCase.project_id, TestRunCase.tenant_id]",
+        overlaps="tenant,execution_results",
+    )
+    test_case = relationship(
+        "TestCase",
+        primaryjoin="TestRunCase.test_case_id == TestCase.id",
+        foreign_keys="[TestRunCase.test_case_id]",
+    )
+
+    @property
+    def case_key(self) -> Optional[str]:
+        return self.test_case.case_key if self.test_case else None
+
+    @property
+    def title(self) -> Optional[str]:
+        return self.test_case.title if self.test_case else None
+
+    @property
+    def priority_name(self) -> Optional[str]:
+        return self.test_case.priority_name if self.test_case else None
+
+    @property
+    def execution_type_name(self) -> Optional[str]:
+        return self.test_case.execution_type_name if self.test_case else None
+
+    @property
+    def sprint_id(self) -> Optional[uuid.UUID]:
+        return self.test_case.sprint_id if self.test_case else None
+
+    @property
+    def sprint_name(self) -> Optional[str]:
+        return self.test_case.sprint_name if self.test_case else None
+
+    @property
+    def milestone_id(self) -> Optional[uuid.UUID]:
+        return self.test_case.milestone_id if self.test_case else None
+
+    @property
+    def milestone_name(self) -> Optional[str]:
+        return self.test_case.milestone_name if self.test_case else None
+
+    @property
+    def project_module_id(self) -> Optional[uuid.UUID]:
+        return self.test_case.project_module_id if self.test_case else None
+
+    @property
+    def module_name(self) -> Optional[str]:
+        return self.test_case.module_name if self.test_case else None
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["test_run_id", "project_id", "tenant_id"],
+            ["test_runs.id", "test_runs.project_id", "test_runs.tenant_id"],
+            ondelete="CASCADE",
+            name="fk_trc_run",
+        ),
+        ForeignKeyConstraint(
+            ["test_case_id", "project_id", "tenant_id"],
+            ["test_cases.id", "test_cases.project_id", "test_cases.tenant_id"],
+            ondelete="CASCADE",
+            name="fk_trc_case",
+        ),
+        UniqueConstraint("test_run_id", "test_case_id", name="uq_trc_run_case"),
+        Index("idx_trc_run_tenant", "tenant_id", "test_run_id"),
     )

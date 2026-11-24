@@ -12,7 +12,7 @@ from sqlalchemy import text, or_, func
 
 from models.user import User
 from models.master_data import MasterDataOption
-from models.test_execution import TestRun, TestExecutionResult
+from models.test_execution import TestRun, TestRunCase, TestExecutionResult
 from models.workflow import WorkflowApproval
 from schemas.test_execution import (
     TestRunCreate,
@@ -24,6 +24,7 @@ from schemas.test_execution import (
 )
 from repositories.test_execution_repository import (
     TestRunRepository,
+    TestRunCaseRepository,
     TestExecutionResultRepository,
 )
 from repositories.workflow_repository import (
@@ -51,6 +52,108 @@ class TestRunService:
         return row[0]
 
     @staticmethod
+    def _validate_scope_links(
+        db: Session,
+        project_id: UUID,
+        sprint_id: Optional[UUID],
+        milestone_id: Optional[UUID],
+        project_module_id: Optional[UUID],
+    ) -> None:
+        if sprint_id is not None and milestone_id is not None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Test run cannot belong to both a sprint and a milestone",
+            )
+        if sprint_id is not None:
+            sp = db.execute(
+                text("SELECT id FROM sprints WHERE id = :s AND project_id = :p"),
+                {"s": str(sprint_id), "p": str(project_id)},
+            ).fetchone()
+            if not sp:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Sprint not found in the selected project",
+                )
+        if milestone_id is not None:
+            ms = db.execute(
+                text("SELECT id FROM milestones WHERE id = :m AND project_id = :p"),
+                {"m": str(milestone_id), "p": str(project_id)},
+            ).fetchone()
+            if not ms:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Milestone not found in the selected project",
+                )
+        if project_module_id is not None:
+            mod = db.execute(
+                text("SELECT id, sprint_id, milestone_id FROM project_modules WHERE id = :pm AND project_id = :p"),
+                {"pm": str(project_module_id), "p": str(project_id)},
+            ).fetchone()
+            if not mod:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Module not found in the selected project",
+                )
+            if sprint_id is not None and mod[1] is not None and str(mod[1]) != str(sprint_id):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Selected module belongs to a different sprint",
+                )
+            if milestone_id is not None and mod[2] is not None and str(mod[2]) != str(milestone_id):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Selected module belongs to a different milestone",
+                )
+
+    @staticmethod
+    def _validate_case_ids_for_project(
+        db: Session,
+        tenant_id: UUID,
+        project_id: UUID,
+        case_ids: List[UUID],
+    ) -> List[UUID]:
+        ordered_ids = list(dict.fromkeys(case_ids))
+        if not ordered_ids:
+            return []
+        valid_rows = db.execute(
+            text(
+                "SELECT id FROM test_cases "
+                "WHERE id = ANY(:ids) AND tenant_id = :t AND project_id = :p AND is_deleted = false"
+            ),
+            {"ids": ordered_ids, "t": str(tenant_id), "p": str(project_id)},
+        ).fetchall()
+        valid_set = {row[0] for row in valid_rows}
+        if len(valid_set) != len(ordered_ids):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="One or more selected test cases are invalid or belong to another project",
+            )
+        return ordered_ids
+
+    @staticmethod
+    def _resolve_initial_case_ids(
+        db: Session,
+        tenant_id: UUID,
+        project_id: UUID,
+        data: TestRunCreate,
+    ) -> List[UUID]:
+        if data.test_case_ids is not None and len(data.test_case_ids) > 0:
+            return TestRunService._validate_case_ids_for_project(
+                db, tenant_id, project_id, data.test_case_ids
+            )
+        if data.include_all_cases:
+            rows = db.execute(
+                text(
+                    "SELECT id FROM test_cases "
+                    "WHERE tenant_id = :t AND project_id = :p AND is_deleted = false "
+                    "ORDER BY case_number ASC, created_at ASC"
+                ),
+                {"t": str(tenant_id), "p": str(project_id)},
+            ).fetchall()
+            return [row[0] for row in rows]
+        return []
+
+    @staticmethod
     def create_test_run(
         db: Session,
         data: TestRunCreate,
@@ -72,6 +175,12 @@ class TestRunService:
             target_project_id = proj_row[0]
 
         slug = TestRunService._get_project_slug(db, target_project_id, tenant_id)
+        TestRunService._validate_scope_links(
+            db, target_project_id, data.sprint_id, data.milestone_id, data.project_module_id
+        )
+        initial_case_ids = TestRunService._resolve_initial_case_ids(
+            db, tenant_id, target_project_id, data
+        )
 
         # 2. Workflow resolution
         if data.workflow_id:
@@ -134,6 +243,7 @@ class TestRunService:
             project_id=target_project_id,
             sprint_id=data.sprint_id,
             milestone_id=data.milestone_id,
+            project_module_id=data.project_module_id,
             run_number=run_number,
             run_key=run_key,
             name=data.name,
@@ -147,7 +257,12 @@ class TestRunService:
             is_deleted=False,
             created_by_user_id=current_user.id,
         )
-        return TestRunRepository.create(db, run)
+        created = TestRunRepository.create(db, run)
+        if initial_case_ids:
+            TestRunCaseRepository.replace_cases(
+                db, created, initial_case_ids, added_by_user_id=current_user.id
+            )
+        return TestRunRepository.get_by_id(db, created.id, tenant_id=tenant_id) or created
 
     @staticmethod
     def get_test_run_by_id(
@@ -174,6 +289,9 @@ class TestRunService:
         db: Session,
         tenant_id: UUID,
         project_id: Optional[UUID] = None,
+        sprint_id: Optional[UUID] = None,
+        milestone_id: Optional[UUID] = None,
+        project_module_id: Optional[UUID] = None,
         current_state_id: Optional[UUID] = None,
         assigned_to_user_id: Optional[UUID] = None,
         search: Optional[str] = None,
@@ -185,6 +303,9 @@ class TestRunService:
             db=db,
             tenant_id=tenant_id,
             project_id=project_id,
+            sprint_id=sprint_id,
+            milestone_id=milestone_id,
+            project_module_id=project_module_id,
             current_state_id=current_state_id,
             assigned_to_user_id=assigned_to_user_id,
             search=search,
@@ -206,6 +327,13 @@ class TestRunService:
         if not update_dict:
             return run
 
+        eff_sprint = update_dict["sprint_id"] if "sprint_id" in update_dict else run.sprint_id
+        eff_milestone = update_dict["milestone_id"] if "milestone_id" in update_dict else run.milestone_id
+        eff_module = update_dict["project_module_id"] if "project_module_id" in update_dict else run.project_module_id
+        TestRunService._validate_scope_links(
+            db, run.project_id, eff_sprint, eff_milestone, eff_module
+        )
+
         # Assignee validation
         if "assigned_to_user_id" in update_dict and update_dict["assigned_to_user_id"]:
             assignee = db.execute(
@@ -222,7 +350,51 @@ class TestRunService:
                     detail="Assigned user does not belong to this tenant",
                 )
 
-        return TestRunRepository.update(db, run, update_dict)
+        updated = TestRunRepository.update(db, run, update_dict)
+        return TestRunRepository.get_by_id(db, updated.id, tenant_id=tenant_id) or updated
+
+    @staticmethod
+    def list_run_cases(
+        db: Session,
+        run_id: UUID,
+        tenant_id: UUID,
+    ) -> List[TestRunCase]:
+        run = TestRunService.get_test_run_by_id(db, run_id, tenant_id=tenant_id)
+        return TestRunCaseRepository.list_by_run(db, run.id, tenant_id)
+
+    @staticmethod
+    def update_run_cases(
+        db: Session,
+        run_id: UUID,
+        test_case_ids: List[UUID],
+        current_user: User,
+        tenant_id: UUID,
+    ) -> List[TestRunCase]:
+        run = TestRunService.get_test_run_by_id(db, run_id, tenant_id=tenant_id)
+        if run.current_state and run.current_state.is_terminal:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot modify test cases of a completed or closed test run",
+            )
+        ordered_ids = TestRunService._validate_case_ids_for_project(
+            db, tenant_id, run.project_id, test_case_ids
+        )
+        executed_rows = db.execute(
+            text(
+                "SELECT DISTINCT test_case_id FROM test_execution_results "
+                "WHERE test_run_id = :r AND tenant_id = :t"
+            ),
+            {"r": str(run.id), "t": str(tenant_id)},
+        ).fetchall()
+        executed_ids = {row[0] for row in executed_rows}
+        if not executed_ids.issubset(set(ordered_ids)):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot remove test cases that already have execution results",
+            )
+        return TestRunCaseRepository.replace_cases(
+            db, run, ordered_ids, added_by_user_id=current_user.id
+        )
 
     @staticmethod
     def transition_test_run(
@@ -470,6 +642,18 @@ class TestExecutionResultService:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Test case {data.test_case_id} not found in this project/tenant",
+            )
+
+        # Keep test_run_cases synchronized if this run already uses explicit case scoping
+        has_scoped = db.execute(
+            text(
+                "SELECT 1 FROM test_run_cases WHERE test_run_id = :r AND tenant_id = :t LIMIT 1"
+            ),
+            {"r": str(test_run_id), "t": str(tenant_id)},
+        ).fetchone()
+        if has_scoped:
+            TestRunCaseRepository.add_missing_case(
+                db, run, data.test_case_id, added_by_user_id=current_user.id
             )
 
         # 3. Resolve & validate execution status MDO

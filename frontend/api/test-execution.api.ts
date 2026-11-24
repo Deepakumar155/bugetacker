@@ -12,7 +12,7 @@ export async function getTestRun(id: string) {
 }
 
 export async function createTestRun(body: Record<string, unknown>) {
-  return api.post(ENDPOINTS.testRuns.list, body);
+  return api.post<unknown>(ENDPOINTS.testRuns.list, body);
 }
 
 export async function transitionTestRun(id: string, body: Record<string, unknown>) {
@@ -21,6 +21,14 @@ export async function transitionTestRun(id: string, body: Record<string, unknown
 
 export async function getTestRunSummary(id: string) {
   return api.get(ENDPOINTS.testRuns.summary(id));
+}
+
+export async function getTestRunCases(runId: string) {
+  return api.get(ENDPOINTS.testRuns.cases(runId));
+}
+
+export async function updateTestRunCases(runId: string, testCaseIds: string[]) {
+  return api.put(ENDPOINTS.testRuns.cases(runId), { test_case_ids: testCaseIds });
 }
 
 export async function getValidWorkflowTransitions(workflowId: string, fromStateId: string) {

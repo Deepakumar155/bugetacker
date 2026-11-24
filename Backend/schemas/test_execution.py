@@ -15,6 +15,7 @@ class TestRunBase(BaseModel):
     environment: str = Field("Staging", max_length=50)
     sprint_id: Optional[UUID] = None
     milestone_id: Optional[UUID] = None
+    project_module_id: Optional[UUID] = None
     assigned_to_user_id: Optional[UUID] = None
     planned_start_date: Optional[date] = None
     planned_end_date: Optional[date] = None
@@ -24,6 +25,8 @@ class TestRunCreate(TestRunBase):
     __test__ = False
     project_id: Optional[UUID] = None
     workflow_id: Optional[UUID] = None
+    test_case_ids: Optional[List[UUID]] = None
+    include_all_cases: bool = False
 
 
 class TestRunUpdate(BaseModel):
@@ -33,6 +36,7 @@ class TestRunUpdate(BaseModel):
     environment: Optional[str] = Field(None, max_length=50)
     sprint_id: Optional[UUID] = None
     milestone_id: Optional[UUID] = None
+    project_module_id: Optional[UUID] = None
     assigned_to_user_id: Optional[UUID] = None
     planned_start_date: Optional[date] = None
     planned_end_date: Optional[date] = None
@@ -64,7 +68,11 @@ class TestRunResponse(BaseModel):
     tenant_id: UUID
     project_id: UUID
     sprint_id: Optional[UUID] = None
+    sprint_name: Optional[str] = None
     milestone_id: Optional[UUID] = None
+    milestone_name: Optional[str] = None
+    project_module_id: Optional[UUID] = None
+    module_name: Optional[str] = None
     run_key: str
     run_number: int
     name: str
@@ -85,7 +93,33 @@ class TestRunResponse(BaseModel):
     assigned_to_name: Optional[str] = None
     created_at: datetime
     updated_at: datetime
+    selected_case_count: int = 0
     summary: Optional[TestRunSummary] = None
+
+
+class TestRunCasesUpdate(BaseModel):
+    __test__ = False
+    test_case_ids: List[UUID] = Field(default_factory=list)
+
+
+class TestRunCaseItem(BaseModel):
+    __test__ = False
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    test_run_id: UUID
+    test_case_id: UUID
+    sort_order: int = 0
+    case_key: Optional[str] = None
+    title: Optional[str] = None
+    priority_name: Optional[str] = None
+    execution_type_name: Optional[str] = None
+    sprint_id: Optional[UUID] = None
+    sprint_name: Optional[str] = None
+    milestone_id: Optional[UUID] = None
+    milestone_name: Optional[str] = None
+    project_module_id: Optional[UUID] = None
+    module_name: Optional[str] = None
 
 
 class PaginatedTestRunsResponse(BaseModel):

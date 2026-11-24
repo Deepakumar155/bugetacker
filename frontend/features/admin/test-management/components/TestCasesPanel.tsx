@@ -17,9 +17,12 @@ import InputLabel from '@mui/material/InputLabel';
 import Select from '@mui/material/Select';
 import MenuItem from '@mui/material/MenuItem';
 import MuiButton from '@mui/material/Button';
+import Checkbox from '@mui/material/Checkbox';
+import Tooltip from '@mui/material/Tooltip';
 import TextField from '@mui/material/TextField';
 import InputAdornment from '@mui/material/InputAdornment';
 import AddIcon from '@mui/icons-material/Add';
+import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import SearchIcon from '@mui/icons-material/Search';
 import FolderOpenOutlinedIcon from '@mui/icons-material/FolderOpenOutlined';
 import SprintOutlinedIcon from '@mui/icons-material/DirectionsRunOutlined';
@@ -34,9 +37,10 @@ import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermi
 import { PERMISSIONS } from '@/lib/permissions';
 import { useTestCases } from '../hooks/useTestCases';
 import { useProjectHierarchy, isWaterfallMethodology } from '../hooks/useProjectHierarchy';
-import type { TestCase } from '../types/test-management.types';
+import type { TestCase, TestRun } from '../types/test-management.types';
 import type { Project } from '@/features/admin/projects/types/projects.types';
 import CreateTestCaseModal from './CreateTestCaseModal';
+import CreateTestRunModal from './CreateTestRunModal';
 import TestCaseDetailDrawer from './TestCaseDetailDrawer';
 
 interface Props {
@@ -50,6 +54,7 @@ interface Props {
   onMilestoneChange?: (milestoneId: string) => void;
   onModuleChange?: (moduleId: string) => void;
   onClearScope?: () => void;
+  onRunCreated?: (run: TestRun) => void;
 }
 
 export default function TestCasesPanel({
@@ -63,12 +68,17 @@ export default function TestCasesPanel({
   onMilestoneChange,
   onModuleChange,
   onClearScope,
+  onRunCreated,
 }: Props) {
   const { canAny } = useTenantPermissions();
   const canCreateCase = canAny(PERMISSIONS.testCasesCreate);
+  const canCreateRun = canAny(PERMISSIONS.testRunsCreate);
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [runModalOpen, setRunModalOpen] = useState(false);
   const [selectedCase, setSelectedCase] = useState<TestCase | null>(null);
+  const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([]);
+  const [selectedCasesProjectId, setSelectedCasesProjectId] = useState('');
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
 
@@ -101,8 +111,67 @@ export default function TestCasesPanel({
     search: debouncedSearch || undefined,
   });
 
-  const testCases = (data?.items ?? []) as TestCase[];
+  const testCases = useMemo(() => (data?.items ?? []) as TestCase[], [data?.items]);
   const hasActiveFilters = Boolean(projectId || sprintId || milestoneId || moduleId || search.trim());
+
+  useEffect(() => {
+    if (projectId && selectedCasesProjectId && projectId !== selectedCasesProjectId) {
+      setSelectedCaseIds([]);
+      setSelectedCasesProjectId('');
+    }
+  }, [projectId, selectedCasesProjectId]);
+
+  const activeSelectionProjectId = selectedCasesProjectId || projectId || '';
+  const selectedSet = useMemo(() => new Set(selectedCaseIds), [selectedCaseIds]);
+
+  const eligibleVisibleCases = useMemo(() => {
+    const targetProj = activeSelectionProjectId || testCases[0]?.project_id || '';
+    return targetProj ? testCases.filter((tc) => !tc.project_id || tc.project_id === targetProj) : testCases;
+  }, [testCases, activeSelectionProjectId]);
+
+  const allEligibleSelected =
+    eligibleVisibleCases.length > 0 && eligibleVisibleCases.every((tc) => selectedSet.has(tc.id));
+  const someEligibleSelected =
+    eligibleVisibleCases.some((tc) => selectedSet.has(tc.id)) && !allEligibleSelected;
+
+  const handleToggleCase = (tc: TestCase) => {
+    const next = selectedSet.has(tc.id)
+      ? selectedCaseIds.filter((id) => id !== tc.id)
+      : [...selectedCaseIds, tc.id];
+    setSelectedCaseIds(next);
+    if (next.length === 0) {
+      setSelectedCasesProjectId('');
+    } else if (!selectedCasesProjectId && tc.project_id) {
+      setSelectedCasesProjectId(tc.project_id);
+    }
+  };
+
+  const handleToggleAllEligible = () => {
+    if (allEligibleSelected) {
+      const eligibleIds = new Set(eligibleVisibleCases.map((tc) => tc.id));
+      const next = selectedCaseIds.filter((id) => !eligibleIds.has(id));
+      setSelectedCaseIds(next);
+      if (next.length === 0) setSelectedCasesProjectId('');
+    } else {
+      const next = [...selectedCaseIds];
+      const nextSet = new Set(next);
+      let resolvedProj = selectedCasesProjectId;
+      for (const tc of eligibleVisibleCases) {
+        if (!resolvedProj && tc.project_id) resolvedProj = tc.project_id;
+        if (!nextSet.has(tc.id)) {
+          next.push(tc.id);
+          nextSet.add(tc.id);
+        }
+      }
+      setSelectedCaseIds(next);
+      if (resolvedProj) setSelectedCasesProjectId(resolvedProj);
+    }
+  };
+
+  const handleClearSelection = () => {
+    setSelectedCaseIds([]);
+    setSelectedCasesProjectId('');
+  };
 
   const handleClearAll = () => {
     setSearch('');
@@ -125,15 +194,38 @@ export default function TestCasesPanel({
             Filter by Project, Sprint/Milestone, or Module to organize test specifications
           </Typography>
         </Box>
-        {canCreateCase && (
-          <Button
-            startIcon={<AddIcon />}
-            onClick={() => setCreateOpen(true)}
-            sx={{ py: 0.75, px: 2, fontSize: 13 }}
-          >
-            New Case
-          </Button>
-        )}
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+          {canCreateRun && selectedCaseIds.length > 0 && (
+            <>
+              <MuiButton
+                size="small"
+                color="inherit"
+                onClick={handleClearSelection}
+                sx={{ textTransform: 'none', fontSize: 12.5 }}
+              >
+                Clear Selection
+              </MuiButton>
+              <Button
+                variant="contained"
+                color="success"
+                startIcon={<PlayArrowIcon />}
+                onClick={() => setRunModalOpen(true)}
+                sx={{ py: 0.75, px: 2, fontSize: 13 }}
+              >
+                {`Create Test Run (${selectedCaseIds.length})`}
+              </Button>
+            </>
+          )}
+          {canCreateCase && (
+            <Button
+              startIcon={<AddIcon />}
+              onClick={() => setCreateOpen(true)}
+              sx={{ py: 0.75, px: 2, fontSize: 13 }}
+            >
+              New Case
+            </Button>
+          )}
+        </Box>
       </Box>
 
       {/* Unified Filter Bar */}
@@ -259,6 +351,18 @@ export default function TestCasesPanel({
           <Table sx={{ minWidth: 760 }}>
             <TableHead>
               <TableRow>
+                {canCreateRun && (
+                  <TableCell sx={{ py: 1.5, width: 44, px: 1 }}>
+                    <Checkbox
+                      size="small"
+                      checked={allEligibleSelected}
+                      indeterminate={someEligibleSelected}
+                      disabled={eligibleVisibleCases.length === 0}
+                      onChange={handleToggleAllEligible}
+                      slotProps={{ input: { 'aria-label': 'Select all visible test cases' } }}
+                    />
+                  </TableCell>
+                )}
                 <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary' }}>
                   Title
                 </TableCell>
@@ -282,7 +386,7 @@ export default function TestCasesPanel({
             <TableBody>
               {testCases.length === 0 && !isLoading ? (
                 <TableRow>
-                  <TableCell colSpan={6} sx={{ borderBottom: 0 }}>
+                  <TableCell colSpan={canCreateRun ? 7 : 6} sx={{ borderBottom: 0 }}>
                     <EmptyState
                       title="No test cases found"
                       description="Create a test case or adjust your Project / Sprint / Module filter"
@@ -293,13 +397,43 @@ export default function TestCasesPanel({
                 testCases.map((tc) => {
                   const scopeContainer = tc.milestone_name || tc.sprint_name;
                   const isMs = Boolean(tc.milestone_name);
+                  const isChecked = selectedSet.has(tc.id);
+                  const isOtherProject = Boolean(
+                    canCreateRun &&
+                      activeSelectionProjectId &&
+                      tc.project_id &&
+                      tc.project_id !== activeSelectionProjectId,
+                  );
                   return (
                     <TableRow
                       key={tc.id}
                       hover
+                      selected={isChecked}
                       onClick={() => setSelectedCase(tc)}
                       sx={{ cursor: 'pointer', '&:last-child td': { borderBottom: 0 } }}
                     >
+                      {canCreateRun && (
+                        <TableCell
+                          sx={{ py: 1.5, px: 1 }}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {isOtherProject ? (
+                            <Tooltip title="Test runs can only include cases from one project">
+                              <span>
+                                <Checkbox size="small" disabled checked={false} />
+                              </span>
+                            </Tooltip>
+                          ) : (
+                            <Checkbox
+                              size="small"
+                              checked={isChecked}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={() => handleToggleCase(tc)}
+                              slotProps={{ input: { 'aria-label': `Select ${tc.case_key || tc.title}` } }}
+                            />
+                          )}
+                        </TableCell>
+                      )}
                       <TableCell sx={{ py: 1.5, fontSize: 14 }}>
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                           {tc.case_key && (
@@ -397,6 +531,22 @@ export default function TestCasesPanel({
           </Table>
         </TableContainer>
       </Card>
+
+      {canCreateRun && (
+        <CreateTestRunModal
+          projectId={selectedCasesProjectId || projectId}
+          initialSprintId={sprintId}
+          initialMilestoneId={milestoneId}
+          initialModuleId={moduleId}
+          initialSelectedCaseIds={selectedCaseIds}
+          open={runModalOpen}
+          onClose={() => setRunModalOpen(false)}
+          onCreated={(createdRun) => {
+            handleClearSelection();
+            onRunCreated?.(createdRun);
+          }}
+        />
+      )}
 
       {canCreateCase && (
         <CreateTestCaseModal

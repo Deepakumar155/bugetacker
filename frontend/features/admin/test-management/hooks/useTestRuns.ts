@@ -3,10 +3,12 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   getTestRuns,
   getTestRun,
+  getTestRunCases,
   getExecutionResults,
   getValidWorkflowTransitions,
 } from '@/api/test-execution.api';
 import { queryKeys } from '@/lib/query-keys';
+import type { TestRunCaseItem } from '../types/test-management.types';
 
 export function useTestRuns(params?: Record<string, unknown>) {
   return useQuery({
@@ -26,6 +28,17 @@ export function useTestRun(runId: string | null) {
   return useQuery({
     queryKey: queryKeys.testRuns.detail(runId ?? ''),
     queryFn: () => getTestRun(runId!),
+    enabled: !!runId,
+  });
+}
+
+export function useTestRunCases(runId: string | null) {
+  return useQuery({
+    queryKey: ['test-runs', runId ?? '', 'cases'] as const,
+    queryFn: async () => {
+      const data = await getTestRunCases(runId!);
+      return (Array.isArray(data) ? data : []) as TestRunCaseItem[];
+    },
     enabled: !!runId,
   });
 }

@@ -72,6 +72,13 @@ export interface TestRun {
   run_key?: string;
   name: string;
   project_id?: string;
+  sprint_id?: string | null;
+  sprint_name?: string | null;
+  milestone_id?: string | null;
+  milestone_name?: string | null;
+  project_module_id?: string | null;
+  module_name?: string | null;
+  selected_case_count?: number;
   workflow_id?: string;
   current_state_id?: string;
   status?: string;
@@ -85,6 +92,23 @@ export interface TestRun {
   assigned_to_name?: string;
   summary?: TestRunSummary | null;
   created_at: string;
+}
+
+export interface TestRunCaseItem {
+  id: string;
+  test_run_id: string;
+  test_case_id: string;
+  sort_order: number;
+  case_key?: string | null;
+  title?: string | null;
+  priority_name?: string | null;
+  execution_type_name?: string | null;
+  sprint_id?: string | null;
+  sprint_name?: string | null;
+  milestone_id?: string | null;
+  milestone_name?: string | null;
+  project_module_id?: string | null;
+  module_name?: string | null;
 }
 
 export interface ExecutionResult {

@@ -20,8 +20,12 @@ import DialogActions from '@mui/material/DialogActions';
 import Chip from '@mui/material/Chip';
 import Avatar from '@mui/material/Avatar';
 import Divider from '@mui/material/Divider';
+import ChecklistIcon from '@mui/icons-material/Checklist';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import ReplayIcon from '@mui/icons-material/Replay';
+import SprintOutlinedIcon from '@mui/icons-material/DirectionsRunOutlined';
+import FlagOutlinedIcon from '@mui/icons-material/FlagOutlined';
+import ViewModuleOutlinedIcon from '@mui/icons-material/ViewModuleOutlined';
 import Button from '@/components/ui/Button/Button';
 import Card from '@/components/ui/Card/Card';
 import EmptyState from '@/components/data-display/EmptyState/EmptyState';
@@ -30,17 +34,25 @@ import { getErrorMessage } from '@/lib/api-error';
 import { getInitials } from '@/lib/utils';
 import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
 import { PERMISSIONS } from '@/lib/permissions';
+import { useProjects } from '@/features/admin/projects/hooks/useProjects';
 import {
   useTestRun,
+  useTestRunCases,
   useExecutionResults,
   useValidRunTransitions,
 } from '../hooks/useTestRuns';
-import { useRecordExecution, useTransitionTestRun } from '../hooks/useRunMutations';
+import {
+  useRecordExecution,
+  useTransitionTestRun,
+  useUpdateTestRunCases,
+} from '../hooks/useRunMutations';
 import { useTestCases } from '../hooks/useTestCases';
 import { useTestSteps } from '../hooks/useTestSteps';
+import { useProjectHierarchy, isWaterfallMethodology } from '../hooks/useProjectHierarchy';
 import ExecutionStatusBadge from './ExecutionStatusBadge';
+import RunCasePicker from './RunCasePicker';
 import CreateIssueModal from '@/features/admin/issues/components/CreateIssueModal';
-import type { TestRun, TestCase, ExecutionResult, TestStep } from '../types/test-management.types';
+import type { TestRun, TestRunCaseItem, TestCase, ExecutionResult, TestStep } from '../types/test-management.types';
 
 interface Props {
   testRun: TestRun;
@@ -49,9 +61,12 @@ interface Props {
 
 interface UnifiedExecutionRow {
   test_case_id: string;
-  case_key?: string;
+  case_key?: string | null;
   title: string;
-  priority?: string;
+  priority?: string | null;
+  sprint_name?: string | null;
+  milestone_name?: string | null;
+  module_name?: string | null;
   latestResult?: ExecutionResult;
   status: string;
   attemptCount: number;
@@ -63,15 +78,17 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
   const canViewCases = canAny(PERMISSIONS.testCasesView);
   const canExecuteRun = canAny(PERMISSIONS.testRunsExecute);
   const canTransitionRun = canAny([...PERMISSIONS.testRunsExecute, ...PERMISSIONS.testRunsUpdate]);
+  const canUpdateRun = canAny([...PERMISSIONS.testRunsUpdate, ...PERMISSIONS.testRunsCreate]);
   const canCreateIssue = canAny(PERMISSIONS.issuesCreate);
 
   const { data: liveRun } = useTestRun(testRun.id);
   const activeRun = (liveRun as TestRun) ?? testRun;
 
   const { data: resultsData = [], isLoading: loadingResults } = useExecutionResults(activeRun.id);
+  const { data: runCases = [], isLoading: loadingRunCases } = useTestRunCases(activeRun.id);
   const { data: casesData, isLoading: loadingCases } = useTestCases(
     activeRun.project_id ? { project_id: activeRun.project_id, limit: 100 } : { limit: 100 },
-    { enabled: canViewCases },
+    { enabled: canViewCases && !loadingRunCases && runCases.length === 0 },
   );
   const { data: validTransitions = [] } = useValidRunTransitions(
     activeRun.workflow_id,
@@ -80,8 +97,11 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
 
   const recordMutation = useRecordExecution();
   const transitionMutation = useTransitionTestRun();
+  const updateCasesMutation = useUpdateTestRunCases();
 
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [manageOpen, setManageOpen] = useState(false);
+  const [draftManageIds, setDraftManageIds] = useState<string[]>([]);
   const [selectedRow, setSelectedRow] = useState<UnifiedExecutionRow | null>(null);
   const [statusVal, setStatusVal] = useState('PASSED');
   const [actualResult, setActualResult] = useState('');
@@ -89,14 +109,28 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
   const [logBugOpen, setLogBugOpen] = useState(false);
   const [bugDraft, setBugDraft] = useState<{ title: string; steps: string } | null>(null);
 
+  const { data: projectsData } = useProjects(
+    { page: 1, limit: 100, search: '', status: 'all' },
+    { enabled: manageOpen },
+  );
+  const activeProject = (projectsData?.items ?? []).find((p) => p.id === activeRun.project_id);
+  const isWaterfall = isWaterfallMethodology(activeProject?.methodology_name);
+  const hierarchy = useProjectHierarchy(activeRun.project_id || undefined, {
+    enabled: manageOpen && Boolean(activeRun.project_id),
+  });
+
   const { data: stepsData = [] } = useTestSteps(dialogOpen && selectedRow ? selectedRow.test_case_id : null);
   const testSteps = (stepsData as TestStep[]) || [];
 
-  const isLoading = loadingResults || loadingCases;
+  const isLoading = loadingResults || loadingRunCases || (runCases.length === 0 && loadingCases);
+
+  const executedCaseIds = useMemo(() => {
+    const results = (resultsData as ExecutionResult[]) || [];
+    return Array.from(new Set(results.map((r) => r.test_case_id)));
+  }, [resultsData]);
 
   const unifiedRows: UnifiedExecutionRow[] = useMemo(() => {
     const results = (resultsData as ExecutionResult[]) || [];
-    const cases = ((casesData?.items ?? []) as TestCase[]) || [];
 
     const resultMap = new Map<string, { latest: ExecutionResult; count: number }>();
     for (const r of results) {
@@ -116,18 +150,41 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
     const rows: UnifiedExecutionRow[] = [];
     const seenCaseIds = new Set<string>();
 
-    for (const tc of cases) {
-      seenCaseIds.add(tc.id);
-      const entry = resultMap.get(tc.id);
-      rows.push({
-        test_case_id: tc.id,
-        case_key: tc.case_key,
-        title: tc.title,
-        priority: tc.priority,
-        latestResult: entry?.latest,
-        status: entry?.latest.status || 'NOT_RUN',
-        attemptCount: entry?.count ?? 0,
-      });
+    if (runCases.length > 0) {
+      for (const rc of runCases as TestRunCaseItem[]) {
+        seenCaseIds.add(rc.test_case_id);
+        const entry = resultMap.get(rc.test_case_id);
+        rows.push({
+          test_case_id: rc.test_case_id,
+          case_key: rc.case_key,
+          title: rc.title || entry?.latest.test_case_title || rc.test_case_id,
+          priority: rc.priority_name,
+          sprint_name: rc.sprint_name,
+          milestone_name: rc.milestone_name,
+          module_name: rc.module_name,
+          latestResult: entry?.latest,
+          status: entry?.latest.status || 'NOT_RUN',
+          attemptCount: entry?.count ?? 0,
+        });
+      }
+    } else {
+      const cases = ((casesData?.items ?? []) as TestCase[]) || [];
+      for (const tc of cases) {
+        seenCaseIds.add(tc.id);
+        const entry = resultMap.get(tc.id);
+        rows.push({
+          test_case_id: tc.id,
+          case_key: tc.case_key,
+          title: tc.title,
+          priority: tc.priority_name || tc.priority,
+          sprint_name: tc.sprint_name,
+          milestone_name: tc.milestone_name,
+          module_name: tc.module_name,
+          latestResult: entry?.latest,
+          status: entry?.latest.status || 'NOT_RUN',
+          attemptCount: entry?.count ?? 0,
+        });
+      }
     }
 
     for (const [tcId, entry] of resultMap.entries()) {
@@ -144,7 +201,7 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
     }
 
     return rows;
-  }, [resultsData, casesData]);
+  }, [resultsData, runCases, casesData]);
 
   const counts = useMemo(() => {
     const summary = {
@@ -223,7 +280,38 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
     );
   };
 
+  const handleOpenManageCases = () => {
+    const initialIds =
+      runCases.length > 0
+        ? (runCases as TestRunCaseItem[]).map((rc) => rc.test_case_id)
+        : Array.from(new Set(unifiedRows.map((r) => r.test_case_id)));
+    setDraftManageIds(initialIds);
+    setManageOpen(true);
+  };
+
+  const handleSaveManageCases = () => {
+    if (draftManageIds.length === 0) {
+      toast.error('A test run must contain at least one test case');
+      return;
+    }
+    updateCasesMutation.mutate(
+      { runId: activeRun.id, testCaseIds: draftManageIds },
+      {
+        onSuccess: () => {
+          toast.success('Run test cases updated');
+          setManageOpen(false);
+        },
+        onError: (e) => toast.error(getErrorMessage(e)),
+      },
+    );
+  };
+
   const runStatusColor = activeRun.status_color || '#6366f1';
+  const scopeLabel = activeRun.milestone_name || activeRun.sprint_name;
+  const isScopeMilestone = Boolean(activeRun.milestone_name);
+  const isRunTerminal = ['completed', 'closed', 'aborted'].includes(
+    (activeRun.status || '').toLowerCase(),
+  );
 
   return (
     <Box sx={{ display: 'grid', gap: 2.5 }}>
@@ -249,6 +337,31 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
                 border: `1px solid ${runStatusColor}55`,
               }}
             />
+            {scopeLabel && (
+              <Chip
+                icon={
+                  isScopeMilestone ? (
+                    <FlagOutlinedIcon sx={{ fontSize: '13px !important' }} />
+                  ) : (
+                    <SprintOutlinedIcon sx={{ fontSize: '13px !important' }} />
+                  )
+                }
+                label={scopeLabel}
+                size="small"
+                color="primary"
+                variant="outlined"
+                sx={{ height: 22, fontSize: 11 }}
+              />
+            )}
+            {activeRun.module_name && (
+              <Chip
+                icon={<ViewModuleOutlinedIcon sx={{ fontSize: '13px !important' }} />}
+                label={activeRun.module_name}
+                size="small"
+                variant="outlined"
+                sx={{ height: 22, fontSize: 11 }}
+              />
+            )}
           </Box>
           <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>
             Environment: {activeRun.environment || 'Staging'}
@@ -257,23 +370,32 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
           </Typography>
         </Box>
 
-        {canTransitionRun && validTransitions.length > 0 && (
-          <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-            {validTransitions.map((t) => (
-              <Button
-                key={t.id}
-                size="small"
-                variant={t.name.toLowerCase().includes('abort') ? 'outlined' : 'contained'}
-                color={t.name.toLowerCase().includes('abort') ? 'error' : 'primary'}
-                loading={transitionMutation.isPending}
-                onClick={() => handleTransition(t.id, t.name)}
-                sx={{ py: 0.5, px: 1.5, fontSize: 12 }}
-              >
-                {t.name}
-              </Button>
-            ))}
-          </Box>
-        )}
+        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
+          {canUpdateRun && activeRun.project_id && !isRunTerminal && (
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<ChecklistIcon />}
+              onClick={handleOpenManageCases}
+              sx={{ py: 0.5, px: 1.5, fontSize: 12 }}
+            >
+              Manage Cases
+            </Button>
+          )}
+          {canTransitionRun && validTransitions.length > 0 && validTransitions.map((t) => (
+            <Button
+              key={t.id}
+              size="small"
+              variant={t.name.toLowerCase().includes('abort') ? 'outlined' : 'contained'}
+              color={t.name.toLowerCase().includes('abort') ? 'error' : 'primary'}
+              loading={transitionMutation.isPending}
+              onClick={() => handleTransition(t.id, t.name)}
+              sx={{ py: 0.5, px: 1.5, fontSize: 12 }}
+            >
+              {t.name}
+            </Button>
+          ))}
+        </Box>
       </Box>
 
       {/* Execution Summary Bar */}
@@ -329,14 +451,15 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
                 <TableRow>
                   <TableCell colSpan={canExecuteRun ? 5 : 4} sx={{ borderBottom: 0 }}>
                     <EmptyState
-                      title="No test cases in this project"
-                      description="Create test cases in the Test Cases tab to execute them here"
+                      title="No test cases in this run"
+                      description="Use Manage Cases above or create test cases in the Test Cases tab to execute them here"
                     />
                   </TableCell>
                 </TableRow>
               ) : (
                 unifiedRows.map((row) => {
                   const isExecuted = !!row.latestResult;
+                  const rowScopeTag = row.milestone_name || row.sprint_name;
                   return (
                     <TableRow key={row.test_case_id} hover sx={{ '&:last-child td': { borderBottom: 0 } }}>
                       <TableCell sx={{ py: 1.5, fontSize: 14, fontWeight: 500 }}>
@@ -351,6 +474,27 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
                           )}
                           <Typography sx={{ fontSize: 14, fontWeight: 500 }}>{row.title}</Typography>
                         </Box>
+                        {(rowScopeTag || row.module_name) && (
+                          <Box sx={{ display: 'flex', gap: 0.5, mt: 0.4, flexWrap: 'wrap' }}>
+                            {rowScopeTag && (
+                              <Chip
+                                label={rowScopeTag}
+                                size="small"
+                                color="primary"
+                                variant="outlined"
+                                sx={{ height: 18, fontSize: 10 }}
+                              />
+                            )}
+                            {row.module_name && (
+                              <Chip
+                                label={row.module_name}
+                                size="small"
+                                variant="outlined"
+                                sx={{ height: 18, fontSize: 10 }}
+                              />
+                            )}
+                          </Box>
+                        )}
                       </TableCell>
                       <TableCell sx={{ py: 1.5 }}>
                         <ExecutionStatusBadge status={row.status} />
@@ -501,6 +645,45 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
           </Button>
           <Button onClick={() => handleSaveResult(false)} loading={recordMutation.isPending} size="small">
             Save Result
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Manage Scoped Test Cases Dialog */}
+      <Dialog open={manageOpen} onClose={() => setManageOpen(false)} fullWidth maxWidth="md">
+        <DialogTitle sx={{ fontSize: 16, fontWeight: 600 }}>
+          Manage Test Cases — {activeRun.name}
+          <Typography sx={{ fontSize: 12.5, color: 'text.secondary', fontWeight: 400, mt: 0.25 }}>
+            Add or remove test cases in this run. Cases with recorded execution results remain locked.
+          </Typography>
+        </DialogTitle>
+        <DialogContent sx={{ pt: '12px !important' }}>
+          {activeRun.project_id && (
+            <RunCasePicker
+              projectId={activeRun.project_id}
+              isWaterfall={isWaterfall}
+              sprints={hierarchy.sprints}
+              milestones={hierarchy.milestones}
+              modules={hierarchy.modules}
+              selectedIds={draftManageIds}
+              lockedIds={executedCaseIds}
+              initialSprintFilter={activeRun.sprint_id || ''}
+              initialMilestoneFilter={activeRun.milestone_id || ''}
+              initialModuleFilter={activeRun.project_module_id || ''}
+              onChange={setDraftManageIds}
+            />
+          )}
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button variant="outlined" onClick={() => setManageOpen(false)} size="small">
+            Cancel
+          </Button>
+          <Button
+            onClick={handleSaveManageCases}
+            loading={updateCasesMutation.isPending}
+            size="small"
+          >
+            Save Cases ({draftManageIds.length})
           </Button>
         </DialogActions>
       </Dialog>

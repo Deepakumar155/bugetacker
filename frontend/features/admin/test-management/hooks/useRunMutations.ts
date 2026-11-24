@@ -4,6 +4,7 @@ import {
   createTestRun,
   recordExecutionResult,
   transitionTestRun,
+  updateTestRunCases,
 } from '@/api/test-execution.api';
 import { queryKeys } from '@/lib/query-keys';
 
@@ -12,6 +13,19 @@ export function useCreateTestRun() {
   return useMutation({
     mutationFn: (body: Record<string, unknown>) => createTestRun(body),
     onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.testRuns.all });
+    },
+  });
+}
+
+export function useUpdateTestRunCases() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ runId, testCaseIds }: { runId: string; testCaseIds: string[] }) =>
+      updateTestRunCases(runId, testCaseIds),
+    onSuccess: (_, variables) => {
+      qc.invalidateQueries({ queryKey: ['test-runs', variables.runId, 'cases'] });
+      qc.invalidateQueries({ queryKey: queryKeys.testRuns.detail(variables.runId) });
       qc.invalidateQueries({ queryKey: queryKeys.testRuns.all });
     },
   });

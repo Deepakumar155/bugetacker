@@ -14,6 +14,8 @@ from models.user import User
 from schemas.test_execution import (
     TestRunCreate,
     TestRunUpdate,
+    TestRunCasesUpdate,
+    TestRunCaseItem,
     TestRunTransitionRequest,
     TestRunResponse,
     TestRunSummary,
@@ -45,7 +47,10 @@ def create_test_run(
     current_user: User = Depends(require_any_permission("test_runs:create", "test:write", "admin")),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
-    return TestRunService.create_test_run(db, data, current_user, tenant_id)
+    run = TestRunService.create_test_run(db, data, current_user, tenant_id)
+    return TestRunResponse.model_validate(run).model_copy(
+        update={"summary": TestRunService.get_run_summary(db, run.id, tenant_id)}
+    )
 
 
 @router.get(
@@ -56,6 +61,9 @@ def create_test_run(
 )
 def list_test_runs(
     project_id: Optional[UUID] = Query(None),
+    sprint_id: Optional[UUID] = Query(None),
+    milestone_id: Optional[UUID] = Query(None),
+    project_module_id: Optional[UUID] = Query(None),
     current_state_id: Optional[UUID] = Query(None),
     assigned_to_user_id: Optional[UUID] = Query(None),
     search: Optional[str] = Query(None),
@@ -70,6 +78,9 @@ def list_test_runs(
         db=db,
         tenant_id=tenant_id,
         project_id=project_id,
+        sprint_id=sprint_id,
+        milestone_id=milestone_id,
+        project_module_id=project_module_id,
         current_state_id=current_state_id,
         assigned_to_user_id=assigned_to_user_id,
         search=search,
@@ -132,7 +143,47 @@ def update_test_run(
     current_user: User = Depends(require_any_permission("test_runs:update", "test:write", "admin")),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
-    return TestRunService.update_test_run(db, run_id, data, current_user, tenant_id)
+    run = TestRunService.update_test_run(db, run_id, data, current_user, tenant_id)
+    return TestRunResponse.model_validate(run).model_copy(
+        update={"summary": TestRunService.get_run_summary(db, run.id, tenant_id)}
+    )
+
+
+@router.get(
+    "/test-runs/{run_id}/cases",
+    response_model=List[TestRunCaseItem],
+    tags=["Test Execution & Run Management"],
+    summary="List test cases scoped to a test run",
+)
+def list_test_run_cases(
+    run_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_any_permission("test_runs:read", "test_runs:execute", "test:read", "admin")),
+    tenant_id: UUID = Depends(get_current_tenant_id),
+):
+    return TestRunService.list_run_cases(db, run_id, tenant_id)
+
+
+@router.put(
+    "/test-runs/{run_id}/cases",
+    response_model=List[TestRunCaseItem],
+    tags=["Test Execution & Run Management"],
+    summary="Update test cases scoped to a test run",
+)
+def update_test_run_cases(
+    run_id: UUID,
+    data: TestRunCasesUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_any_permission("test_runs:update", "test_runs:create", "test:write", "admin")),
+    tenant_id: UUID = Depends(get_current_tenant_id),
+):
+    return TestRunService.update_run_cases(
+        db=db,
+        run_id=run_id,
+        test_case_ids=data.test_case_ids,
+        current_user=current_user,
+        tenant_id=tenant_id,
+    )
 
 
 @router.post(
