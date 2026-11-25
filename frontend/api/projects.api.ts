@@ -103,8 +103,21 @@ export async function getProjects(params: ProjectListParams): Promise<ProjectLis
   return { items: list.map(toProject), total: data.total ?? data.total_count ?? list.length };
 }
 
+export async function getProject(projectId: string): Promise<Project> {
+  const res = await api.get<RawProject>(ENDPOINTS.projects.detail(projectId));
+  return toProject(res);
+}
+
 export async function getProjectMetaOptions(): Promise<ProjectMetaOptions> {
   return api.get<ProjectMetaOptions>(`${ENDPOINTS.projects.list}/meta/options`);
+}
+
+export async function assignProjectTeam(projectId: string, teamId: string): Promise<ProjectTeamItem> {
+  return api.post<ProjectTeamItem>(`${ENDPOINTS.projects.list}/${projectId}/teams/${teamId}`);
+}
+
+export async function removeProjectTeam(projectId: string, teamId: string): Promise<void> {
+  await api.delete(`${ENDPOINTS.projects.list}/${projectId}/teams/${teamId}`);
 }
 
 export async function createProject(v: CreateProjectFullValues | Record<string, unknown>): Promise<void> {

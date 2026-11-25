@@ -1,30 +1,52 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { useRouter, useParams } from 'next/navigation';
-import Box from '@mui/material/Box';
-import Typography from '@mui/material/Typography';
-import TextField from '@mui/material/TextField';
-import MenuItem from '@mui/material/MenuItem';
-import FormControl from '@mui/material/FormControl';
-import InputLabel from '@mui/material/InputLabel';
-import Select from '@mui/material/Select';
-import OutlinedInput from '@mui/material/OutlinedInput';
-import Chip from '@mui/material/Chip';
-import IconButton from '@mui/material/IconButton';
+import { useState, useEffect, useMemo } from 'react';
+import { useRouter } from 'next/navigation';
 import Alert from '@mui/material/Alert';
+import Avatar from '@mui/material/Avatar';
+import Box from '@mui/material/Box';
+import Checkbox from '@mui/material/Checkbox';
+import Chip from '@mui/material/Chip';
 import CircularProgress from '@mui/material/CircularProgress';
+import FormControl from '@mui/material/FormControl';
+import IconButton from '@mui/material/IconButton';
+import InputAdornment from '@mui/material/InputAdornment';
+import MenuItem from '@mui/material/MenuItem';
+import OutlinedInput from '@mui/material/OutlinedInput';
+import Select from '@mui/material/Select';
+import Table from '@mui/material/Table';
+import TableBody from '@mui/material/TableBody';
+import TableCell from '@mui/material/TableCell';
+import TableContainer from '@mui/material/TableContainer';
+import TableHead from '@mui/material/TableHead';
+import TableRow from '@mui/material/TableRow';
+import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
-import Card from '@/components/ui/Card/Card';
+import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
+import SearchIcon from '@mui/icons-material/Search';
 import Button from '@/components/ui/Button/Button';
+import Card from '@/components/ui/Card/Card';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
+import { getInitials } from '@/lib/utils';
+import { tenantRoute } from '@/lib/tenant-path';
+import { useTenantCurrentUser } from '@/features/admin/auth/hooks/useTenantCurrentUser';
+import { useUsers } from '@/features/admin/users/hooks/useUsers';
+import type { TenantUser } from '@/features/admin/users/types/users.types';
 import { useCreateProject } from '../hooks/useCreateProject';
 import { useUpdateProject } from '../hooks/useUpdateProject';
 import { useProjectMetaOptions } from '../hooks/useProjectMetaOptions';
 import type { Project } from '../types/projects.types';
-import { tenantRoute } from '@/lib/tenant-path';
-import { useTenantCurrentUser } from '@/features/admin/auth/hooks/useTenantCurrentUser';
+
+const EMPTY_USERS: TenantUser[] = [];
+const AVATAR_COLORS = ['#5B45F5', '#0EA5E9', '#10B981', '#F59E0B', '#E11D48', '#8B5CF6'];
+
+function avatarColorFor(id: string): string {
+  let sum = 0;
+  for (const ch of id) sum += ch.charCodeAt(0);
+  return AVATAR_COLORS[sum % AVATAR_COLORS.length];
+}
 
 interface Props {
   project?: Project | null;
@@ -81,11 +103,13 @@ export default function NewProjectForm({ project, onCancel, onSuccess, isModal =
 
   const isEdit = Boolean(project);
   const { data: meta, isLoading: metaLoading } = useProjectMetaOptions();
+  const { data: usersData } = useUsers({ page: 1, limit: 100, search: '', role: 'all', status: 'all' });
   const createMutation = useCreateProject();
   const updateMutation = useUpdateProject();
   const isPending = isEdit ? updateMutation.isPending : createMutation.isPending;
 
   const [form, setForm] = useState(() => buildInitialForm(project));
+  const [memberSearch, setMemberSearch] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -95,21 +119,23 @@ export default function NewProjectForm({ project, onCancel, onSuccess, isModal =
     }
   }, [project]);
 
-  // Auto-select defaults when meta loads (create mode only)
   useEffect(() => {
     if (meta && !isEdit) {
       setForm((prev) => ({
         ...prev,
         methodology_id: prev.methodology_id || meta.methodologies[0]?.id || '',
         status_id: prev.status_id || meta.statuses[0]?.id || '',
-        priority_id: prev.priority_id || meta.priorities.find((p) => p.name.toLowerCase() === 'medium')?.id || meta.priorities[0]?.id || '',
+        priority_id:
+          prev.priority_id ||
+          meta.priorities.find((p) => p.name.toLowerCase() === 'medium')?.id ||
+          meta.priorities[0]?.id ||
+          '',
         project_type_id: prev.project_type_id || meta.types[0]?.id || '',
         project_owner_id: prev.project_owner_id || user?.id || meta.users[0]?.id || '',
       }));
     }
   }, [meta, user, isEdit]);
 
-  // Align case of saved health_status with loaded options in edit mode
   useEffect(() => {
     if (!meta || !isEdit || !form.health_status) return;
     const match = meta.health_statuses.find(
@@ -119,6 +145,43 @@ export default function NewProjectForm({ project, onCancel, onSuccess, isModal =
       setForm((prev) => ({ ...prev, health_status: match }));
     }
   }, [meta, isEdit, form.health_status]);
+
+  const directoryMembers = useMemo(() => {
+    const richUsers = usersData?.items ?? EMPTY_USERS;
+    if (richUsers.length > 0) {
+      return richUsers.map((u) => ({
+        id: u.id,
+        name: u.name,
+        email: u.email,
+        role: u.role || 'Member',
+      }));
+    }
+    return (meta?.users ?? []).map((u) => ({
+      id: u.id,
+      name: u.name,
+      email: u.email,
+      role: 'Member',
+    }));
+  }, [usersData?.items, meta?.users]);
+
+  const filteredMembers = useMemo(() => {
+    const q = memberSearch.trim().toLowerCase();
+    if (!q) return directoryMembers;
+    return directoryMembers.filter((m) =>
+      `${m.name} ${m.email} ${m.role}`.toLowerCase().includes(q),
+    );
+  }, [directoryMembers, memberSearch]);
+
+  const selectedMemberSet = useMemo(() => new Set(form.team_member_ids), [form.team_member_ids]);
+
+  const toggleMember = (id: string) => {
+    setForm((prev) => ({
+      ...prev,
+      team_member_ids: selectedMemberSet.has(id)
+        ? prev.team_member_ids.filter((x) => x !== id)
+        : [...prev.team_member_ids, id],
+    }));
+  };
 
   const handleCancel = () => {
     if (onCancel) {
@@ -177,7 +240,7 @@ export default function NewProjectForm({ project, onCancel, onSuccess, isModal =
             if (onSuccess) {
               onSuccess(updatedProject);
             } else {
-              router.push(tenantRoute(slug, 'projects'));
+              router.push(tenantRoute(slug, `projects/${project.id}`));
             }
           },
           onError: (err) => {
@@ -219,10 +282,11 @@ export default function NewProjectForm({ project, onCancel, onSuccess, isModal =
           }
         },
         onError: (err) => {
-          setError(getErrorMessage(err));
-          toast.error(getErrorMessage(err));
+          const msg = getErrorMessage(err);
+          setError(msg);
+          toast.error(msg);
         },
-      }
+      },
     );
   };
 
@@ -235,99 +299,106 @@ export default function NewProjectForm({ project, onCancel, onSuccess, isModal =
   }
 
   return (
-    <Box component="form" noValidate onSubmit={handleSubmit} sx={{ display: 'grid', gap: 3.5, width: '100%' }}>
-      {/* Top Header Bar matching screenshot */}
+    <Box component="form" noValidate onSubmit={handleSubmit} sx={{ display: 'grid', gap: 2.5, width: '100%' }}>
+      {/* Page Title Bar (full-page mode) */}
       {!isModal && (
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-            <IconButton onClick={handleCancel} size="small" sx={{ border: '1px solid', borderColor: 'divider' }}>
-              <ArrowBackIcon fontSize="small" />
-            </IconButton>
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 2 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.75 }}>
+            <Box
+              sx={{
+                width: 44,
+                height: 44,
+                borderRadius: '12px',
+                bgcolor: 'rgba(91, 69, 245, 0.12)',
+                color: '#5B45F5',
+                border: '1px solid rgba(91, 69, 245, 0.25)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <FolderOutlinedIcon />
+            </Box>
             <Box>
-              <Typography sx={{ fontSize: 24, fontWeight: 700, lineHeight: 1.2 }}>
-                {isEdit ? 'Edit project' : 'New project'}
+              <Typography sx={{ fontSize: 22, fontWeight: 700, lineHeight: 1.2 }}>
+                {isEdit ? 'Edit Project' : 'Create Project'}
               </Typography>
-              <Typography sx={{ fontSize: 13, color: 'text.secondary', mt: 0.25 }}>
-                {isEdit ? 'Update project details, methodology, and team assignments.' : 'Create a project in your tenant.'}
+              <Typography sx={{ fontSize: 13.5, color: 'text.secondary', mt: 0.25 }}>
+                {isEdit
+                  ? 'Update project details, timeline, and team members.'
+                  : 'Add a new project and assign the initial team members.'}
               </Typography>
             </Box>
           </Box>
-          <Box sx={{ display: 'flex', gap: 1.5 }}>
-            <Button variant="outlined" onClick={handleCancel} sx={{ px: 2.5, py: 0.75 }}>
-              Cancel
-            </Button>
-            <Button type="submit" loading={isPending} sx={{ px: 2.5, py: 0.75 }}>
-              {isEdit ? 'Save Changes' : 'Create project'}
-            </Button>
-          </Box>
+          <Button
+            variant="outlined"
+            startIcon={<ArrowBackIcon sx={{ fontSize: 16 }} />}
+            onClick={handleCancel}
+            sx={{ py: 0.75, px: 2, fontSize: 13 }}
+          >
+            Back to Projects
+          </Button>
         </Box>
       )}
 
       {error && <Alert severity="error">{error}</Alert>}
 
-      <Card sx={{ p: isModal ? 1 : 4, display: 'grid', gap: 3 }}>
-        {/* Row 1: Project code & Project name */}
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 3 }}>
+      {/* Card 1: Project Details */}
+      <Card sx={{ p: isModal ? 2 : 3, display: 'grid', gap: 2.25, borderRadius: '12px' }}>
+        <Typography sx={{ fontSize: 16, fontWeight: 700 }}>Project Details</Typography>
+
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
           <Box>
-            <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>Project code</Typography>
+            <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>Project Code</Typography>
             <TextField
               fullWidth
               size="small"
-              placeholder="e.g. TECH-001"
+              placeholder="e.g. PR-009"
               value={form.project_code}
               onChange={(e) => setForm((f) => ({ ...f, project_code: e.target.value.toUpperCase() }))}
             />
           </Box>
+
           <Box>
-            <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>Project name *</Typography>
+            <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>Project Name *</Typography>
             <TextField
               fullWidth
               size="small"
-              placeholder="e.g. Mobile Banking App"
+              placeholder="e.g. Employee Portal Enhancements"
               value={form.project_name}
               onChange={(e) => setForm((f) => ({ ...f, project_name: e.target.value }))}
             />
           </Box>
-        </Box>
 
-        {/* Row 2: Methodology */}
-        <Box>
-          <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75, color: 'primary.main' }}>
-            Methodology
-          </Typography>
-          <FormControl size="small" fullWidth>
-            <Select
-              value={form.methodology_id}
-              onChange={(e) => setForm((f) => ({ ...f, methodology_id: e.target.value }))}
-              displayEmpty
-            >
-              {(meta?.methodologies ?? []).map((m) => (
-                <MenuItem key={m.id} value={m.id}>
-                  {m.name}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-          <Typography sx={{ fontSize: 12, color: 'text.secondary', mt: 0.5 }}>
-            Agile (epics/sprints) or Waterfall (phases/milestones)
-          </Typography>
-        </Box>
+          <Box>
+            <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>Project Owner *</Typography>
+            <FormControl size="small" fullWidth>
+              <Select
+                value={form.project_owner_id}
+                onChange={(e) => setForm((f) => ({ ...f, project_owner_id: e.target.value }))}
+                displayEmpty
+                renderValue={(selected) => {
+                  const owner = (meta?.users ?? []).find((u) => u.id === selected);
+                  if (!owner) return <em>Select Owner</em>;
+                  return (
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                      <Avatar sx={{ width: 22, height: 22, fontSize: 10, bgcolor: avatarColorFor(owner.id) }}>
+                        {getInitials(owner.name)}
+                      </Avatar>
+                      <Typography sx={{ fontSize: 13.5, fontWeight: 500 }}>{owner.name}</Typography>
+                    </Box>
+                  );
+                }}
+              >
+                {(meta?.users ?? []).map((u) => (
+                  <MenuItem key={u.id} value={u.id}>
+                    {u.name} ({u.email})
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          </Box>
 
-        {/* Row 3: Description */}
-        <Box>
-          <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>Description</Typography>
-          <TextField
-            fullWidth
-            multiline
-            minRows={3}
-            placeholder="Detailed description of the project scope and deliverables..."
-            value={form.description}
-            onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
-          />
-        </Box>
-
-        {/* Row 4: Project Type, Status *, Priority */}
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr 1fr' }, gap: 3 }}>
           <Box>
             <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>Project Type</Typography>
             <FormControl size="small" fullWidth>
@@ -339,6 +410,23 @@ export default function NewProjectForm({ project, onCancel, onSuccess, isModal =
                 {(meta?.types ?? []).map((t) => (
                   <MenuItem key={t.id} value={t.id}>
                     {t.name}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          </Box>
+
+          <Box>
+            <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>Methodology *</Typography>
+            <FormControl size="small" fullWidth>
+              <Select
+                value={form.methodology_id}
+                onChange={(e) => setForm((f) => ({ ...f, methodology_id: e.target.value }))}
+                displayEmpty
+              >
+                {(meta?.methodologies ?? []).map((m) => (
+                  <MenuItem key={m.id} value={m.id}>
+                    {m.name}
                   </MenuItem>
                 ))}
               </Select>
@@ -363,7 +451,7 @@ export default function NewProjectForm({ project, onCancel, onSuccess, isModal =
           </Box>
 
           <Box>
-            <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>Priority</Typography>
+            <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>Priority *</Typography>
             <FormControl size="small" fullWidth>
               <Select
                 value={form.priority_id}
@@ -378,10 +466,7 @@ export default function NewProjectForm({ project, onCancel, onSuccess, isModal =
               </Select>
             </FormControl>
           </Box>
-        </Box>
 
-        {/* Row 5: Health Status, Start Date *, End Date */}
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr 1fr' }, gap: 3 }}>
           <Box>
             <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>Health Status</Typography>
             <FormControl size="small" fullWidth>
@@ -398,118 +483,6 @@ export default function NewProjectForm({ project, onCancel, onSuccess, isModal =
             </FormControl>
           </Box>
 
-          <Box>
-            <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>Start Date *</Typography>
-            <TextField
-              fullWidth
-              size="small"
-              type="date"
-              value={form.start_date}
-              onChange={(e) => setForm((f) => ({ ...f, start_date: e.target.value }))}
-              slotProps={{ inputLabel: { shrink: true } }}
-            />
-          </Box>
-
-          <Box>
-            <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>End Date</Typography>
-            <TextField
-              fullWidth
-              size="small"
-              type="date"
-              value={form.end_date}
-              onChange={(e) => setForm((f) => ({ ...f, end_date: e.target.value }))}
-              slotProps={{ inputLabel: { shrink: true } }}
-            />
-          </Box>
-        </Box>
-
-        {/* Row 6: Manager / Owner * & Team Members */}
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 3 }}>
-          <Box>
-            <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>Manager / Owner *</Typography>
-            <FormControl size="small" fullWidth>
-              <Select
-                value={form.project_owner_id}
-                onChange={(e) => setForm((f) => ({ ...f, project_owner_id: e.target.value }))}
-                displayEmpty
-              >
-                {(meta?.users ?? []).map((u) => (
-                  <MenuItem key={u.id} value={u.id}>
-                    {u.name} ({u.email})
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-          </Box>
-
-          <Box>
-            <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>Team Members</Typography>
-            <FormControl size="small" fullWidth>
-              <Select
-                multiple
-                value={form.team_member_ids}
-                onChange={(e) => {
-                  const val = typeof e.target.value === 'string' ? e.target.value.split(',') : e.target.value;
-                  setForm((f) => ({ ...f, team_member_ids: val }));
-                }}
-                input={<OutlinedInput />}
-                renderValue={(selected) => (
-                  <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
-                    {selected.map((val) => {
-                      const userObj = meta?.users.find((u) => u.id === val);
-                      return <Chip key={val} label={userObj?.name || val} size="small" sx={{ height: 22, fontSize: 11 }} />;
-                    })}
-                  </Box>
-                )}
-              >
-                {(meta?.users ?? []).map((u) => (
-                  <MenuItem key={u.id} value={u.id}>
-                    {u.name} ({u.email})
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-          </Box>
-        </Box>
-
-        {/* Row 6.5: Assigned Teams / Squads */}
-        <Box>
-          <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>Assigned Teams / Squads</Typography>
-          <FormControl size="small" fullWidth>
-            <Select
-              multiple
-              value={form.team_ids}
-              onChange={(e) => {
-                const val = typeof e.target.value === 'string' ? e.target.value.split(',') : e.target.value;
-                setForm((f) => ({ ...f, team_ids: val }));
-              }}
-              input={<OutlinedInput />}
-              displayEmpty
-              renderValue={(selected) => {
-                if (selected.length === 0) {
-                  return <Typography sx={{ color: 'text.secondary', fontSize: 13 }}>Select teams (e.g. Frontend, Backend, QA)...</Typography>;
-                }
-                return (
-                  <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
-                    {selected.map((val) => {
-                      const teamObj = meta?.teams?.find((t) => t.id === val);
-                      return <Chip key={val} label={teamObj?.name || val} size="small" color="primary" variant="outlined" sx={{ height: 22, fontSize: 11 }} />;
-                    })}
-                  </Box>
-                );
-              }}
-            >
-              {(meta?.teams ?? []).map((t) => (
-                <MenuItem key={t.id} value={t.id}>
-                  {t.name}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-        </Box>
-
-        {/* Row 7: Budget & Billing Type */}
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 3 }}>
           <Box>
             <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>Budget</Typography>
             <TextField
@@ -538,17 +511,222 @@ export default function NewProjectForm({ project, onCancel, onSuccess, isModal =
           </Box>
         </Box>
 
-        {isModal && (
-          <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1.5, mt: 2 }}>
-            <Button variant="outlined" onClick={onCancel}>
-              Cancel
-            </Button>
-            <Button type="submit" loading={isPending}>
-              {isEdit ? 'Save Changes' : 'Create Project'}
-            </Button>
-          </Box>
-        )}
+        <Box>
+          <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>Description</Typography>
+          <TextField
+            fullWidth
+            multiline
+            minRows={3}
+            placeholder="Detailed description of project scope and deliverables..."
+            value={form.description}
+            onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
+          />
+        </Box>
       </Card>
+
+      {/* Card 2: Project Timeline */}
+      <Card sx={{ p: isModal ? 2 : 3, display: 'grid', gap: 2, borderRadius: '12px' }}>
+        <Typography sx={{ fontSize: 16, fontWeight: 700 }}>Project Timeline</Typography>
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
+          <Box>
+            <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>Start Date *</Typography>
+            <TextField
+              fullWidth
+              size="small"
+              type="date"
+              value={form.start_date}
+              onChange={(e) => setForm((f) => ({ ...f, start_date: e.target.value }))}
+              slotProps={{ inputLabel: { shrink: true } }}
+            />
+          </Box>
+          <Box>
+            <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>End Date</Typography>
+            <TextField
+              fullWidth
+              size="small"
+              type="date"
+              value={form.end_date}
+              onChange={(e) => setForm((f) => ({ ...f, end_date: e.target.value }))}
+              slotProps={{ inputLabel: { shrink: true } }}
+            />
+          </Box>
+        </Box>
+      </Card>
+
+      {/* Card 3: Assign Team Members */}
+      <Card sx={{ p: isModal ? 2 : 3, display: 'grid', gap: 2, borderRadius: '12px' }}>
+        <Typography sx={{ fontSize: 16, fontWeight: 700 }}>Assign Team Members</Typography>
+
+        <Box sx={{ display: 'grid', gap: 1.5 }}>
+          <Typography sx={{ fontSize: 13, fontWeight: 600 }}>Team Members</Typography>
+          <TextField
+            size="small"
+            fullWidth
+            placeholder="Search employee by name or email..."
+            value={memberSearch}
+            onChange={(e) => setMemberSearch(e.target.value)}
+            slotProps={{
+              input: {
+                startAdornment: (
+                  <InputAdornment position="start">
+                    <SearchIcon sx={{ fontSize: 18, color: 'text.secondary' }} />
+                  </InputAdornment>
+                ),
+              },
+            }}
+          />
+
+          {form.team_member_ids.length > 0 && (
+            <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
+              {form.team_member_ids.map((id) => {
+                const m = directoryMembers.find((u) => u.id === id);
+                const label = m?.name || id;
+                return (
+                  <Chip
+                    key={id}
+                    size="small"
+                    avatar={
+                      <Avatar sx={{ bgcolor: `${avatarColorFor(id)} !important`, color: '#fff !important' }}>
+                        {getInitials(label)}
+                      </Avatar>
+                    }
+                    label={label}
+                    onDelete={() => toggleMember(id)}
+                    variant="outlined"
+                    sx={{ fontWeight: 500 }}
+                  />
+                );
+              })}
+            </Box>
+          )}
+
+          <TableContainer
+            sx={{
+              border: '1px solid',
+              borderColor: 'divider',
+              borderRadius: '10px',
+              maxHeight: 240,
+            }}
+          >
+            <Table size="small" stickyHeader>
+              <TableBody>
+                {filteredMembers.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={4} sx={{ py: 3, textAlign: 'center', color: 'text.secondary' }}>
+                      No matching employees found.
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  filteredMembers.map((m) => {
+                    const checked = selectedMemberSet.has(m.id);
+                    return (
+                      <TableRow
+                        key={m.id}
+                        hover
+                        onClick={() => toggleMember(m.id)}
+                        sx={{
+                          cursor: 'pointer',
+                          bgcolor: checked ? 'rgba(91, 69, 245, 0.08)' : 'transparent',
+                        }}
+                      >
+                        <TableCell padding="checkbox">
+                          <Checkbox
+                            size="small"
+                            checked={checked}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={() => toggleMember(m.id)}
+                            slotProps={{ input: { 'aria-label': `Select ${m.name}` } }}
+                          />
+                        </TableCell>
+                        <TableCell>
+                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+                            <Avatar sx={{ width: 28, height: 28, fontSize: 11, bgcolor: avatarColorFor(m.id) }}>
+                              {getInitials(m.name)}
+                            </Avatar>
+                            <Typography sx={{ fontSize: 13.5, fontWeight: 600 }}>{m.name}</Typography>
+                          </Box>
+                        </TableCell>
+                        <TableCell sx={{ fontSize: 13, color: 'text.secondary' }}>{m.email}</TableCell>
+                        <TableCell sx={{ fontSize: 12.5, color: 'text.secondary' }} align="right">
+                          {m.role}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })
+                )}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        </Box>
+
+        <Box>
+          <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>Assigned Teams / Squads</Typography>
+          <FormControl size="small" fullWidth>
+            <Select
+              multiple
+              value={form.team_ids}
+              onChange={(e) => {
+                const val = typeof e.target.value === 'string' ? e.target.value.split(',') : e.target.value;
+                setForm((f) => ({ ...f, team_ids: val }));
+              }}
+              input={<OutlinedInput />}
+              displayEmpty
+              renderValue={(selected) => {
+                if (selected.length === 0) {
+                  return (
+                    <Typography sx={{ color: 'text.secondary', fontSize: 13 }}>
+                      Select teams (optional)...
+                    </Typography>
+                  );
+                }
+                return (
+                  <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+                    {selected.map((val) => {
+                      const teamObj = meta?.teams?.find((t) => t.id === val);
+                      return (
+                        <Chip
+                          key={val}
+                          label={teamObj?.name || val}
+                          size="small"
+                          color="primary"
+                          variant="outlined"
+                          sx={{ height: 22, fontSize: 11 }}
+                        />
+                      );
+                    })}
+                  </Box>
+                );
+              }}
+            >
+              {(meta?.teams ?? []).map((t) => (
+                <MenuItem key={t.id} value={t.id}>
+                  {t.name}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        </Box>
+      </Card>
+
+      {/* Bottom Footer Actions */}
+      <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1.5, pt: 0.5 }}>
+        <Button variant="outlined" onClick={handleCancel} sx={{ py: 0.9, px: 2.5, fontSize: 13.5 }}>
+          Cancel
+        </Button>
+        <Button
+          type="submit"
+          loading={isPending}
+          sx={{
+            py: 0.9,
+            px: 3,
+            fontSize: 13.5,
+            bgcolor: '#5B45F5',
+            '&:hover': { bgcolor: '#4C38DC' },
+          }}
+        >
+          {isEdit ? 'Save Changes' : 'Create Project'}
+        </Button>
+      </Box>
     </Box>
   );
 }

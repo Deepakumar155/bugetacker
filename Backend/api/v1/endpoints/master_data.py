@@ -26,12 +26,20 @@ from schemas.master_data import (
     MasterDataRestoreResponse,
     FieldDefinitionDeleteResponse,
 )
+from scripts.seed_baseline_data import ensure_default_master_data
 from services.master_data_service import (
     MasterDataService,
     FieldDefinitionService,
 )
 
 router = APIRouter()
+
+
+def _resolve_with_baseline_fallback(db: Session, fetch_fn):
+    items = fetch_fn()
+    if not items and ensure_default_master_data(db):
+        items = fetch_fn()
+    return items
 
 
 # ==========================================
@@ -55,12 +63,15 @@ def resolve_master_data_options(
     Returns resolved master data options applying the 3-tier hierarchy:
     Project Override > Tenant Config > Global Default.
     """
-    return MasterDataService.resolve_options(
-        db=db,
-        category=category.value,
-        tenant_id=tenant_id,
-        project_id=project_id,
-        include_inactive=include_inactive,
+    return _resolve_with_baseline_fallback(
+        db,
+        lambda: MasterDataService.resolve_options(
+            db=db,
+            category=category.value,
+            tenant_id=tenant_id,
+            project_id=project_id,
+            include_inactive=include_inactive,
+        ),
     )
 
 
@@ -79,12 +90,15 @@ def list_raw_master_data_options(
     """
     Returns raw configuration rows for administrative settings management.
     """
-    return MasterDataService.list_raw_options(
-        db=db,
-        category=category.value if category else None,
-        tenant_id=tenant_id,
-        project_id=project_id,
-        current_user=current_user,
+    return _resolve_with_baseline_fallback(
+        db,
+        lambda: MasterDataService.list_raw_options(
+            db=db,
+            category=category.value if category else None,
+            tenant_id=tenant_id,
+            project_id=project_id,
+            current_user=current_user,
+        ),
     )
 
 
@@ -101,12 +115,15 @@ def list_effective_master_data_options(
     current_user: User = Depends(require_any_permission("admin", "master_data:read", "master_data:manage")),
     db: Session = Depends(get_db),
 ):
-    return MasterDataService.resolve_effective_options(
-        db=db,
-        tenant_id=tenant_id,
-        category=category.value if category else None,
-        project_id=project_id,
-        include_inactive=include_inactive,
+    return _resolve_with_baseline_fallback(
+        db,
+        lambda: MasterDataService.resolve_effective_options(
+            db=db,
+            tenant_id=tenant_id,
+            category=category.value if category else None,
+            project_id=project_id,
+            include_inactive=include_inactive,
+        ),
     )
 
 

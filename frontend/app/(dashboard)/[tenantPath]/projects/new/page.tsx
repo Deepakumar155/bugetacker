@@ -5,7 +5,7 @@ import PageContainer from '@/components/layout/PageContainer/PageContainer';
 import NewProjectForm from '@/features/admin/projects/components/NewProjectForm';
 
 export const metadata: Metadata = {
-  title: 'New Project | INAI Bug Tracer',
+  title: 'Create Project | INAI Bug Tracer',
 };
 
 export default function NewProjectPage() {
@@ -13,7 +13,10 @@ export default function NewProjectPage() {
     <PageContainer>
       <Box sx={{ mb: 2 }}>
         <Typography sx={{ fontSize: 13, color: 'text.secondary', fontWeight: 500 }}>
-          Home &rsaquo; Projects &rsaquo; <span style={{ color: '#6366F1' }}>New</span>
+          Projects &rsaquo; Project Management &rsaquo;{' '}
+          <Box component="span" sx={{ color: 'primary.main', fontWeight: 600 }}>
+            Create Project
+          </Box>
         </Typography>
       </Box>
       <NewProjectForm />

@@ -30,6 +30,7 @@ from schemas.workflow import (
     WorkflowApprovalResponse,
     WorkflowApprovalListItem,
 )
+from scripts.seed_baseline_data import ensure_default_workflows
 from services.workflow_service import (
     WorkflowService,
     WorkflowStateService,
@@ -90,11 +91,18 @@ def get_effective_default_workflows(
     db: Session = Depends(get_db),
 ):
     effective_tenant = None if (current_user.is_platform_admin and not tenant_id) else tenant_id
-    return WorkflowService.get_effective_defaults(
+    defaults = WorkflowService.get_effective_defaults(
         db=db,
         tenant_id=effective_tenant,
         project_id=project_id,
     )
+    if len(defaults) < 4 and ensure_default_workflows(db):
+        defaults = WorkflowService.get_effective_defaults(
+            db=db,
+            tenant_id=effective_tenant,
+            project_id=project_id,
+        )
+    return defaults
 
 
 @router.get(
@@ -109,13 +117,22 @@ def list_workflows(
     current_user: User = Depends(require_any_permission("admin", "workflow:read", "workflow:manage")),
     db: Session = Depends(get_db),
 ):
-    return WorkflowService.list_workflows(
+    items = WorkflowService.list_workflows(
         db=db,
         entity_type=entity_type.value if entity_type else None,
         tenant_id=tenant_id,
         project_id=project_id,
         current_user=current_user,
     )
+    if not items and ensure_default_workflows(db):
+        items = WorkflowService.list_workflows(
+            db=db,
+            entity_type=entity_type.value if entity_type else None,
+            tenant_id=tenant_id,
+            project_id=project_id,
+            current_user=current_user,
+        )
+    return items
 
 
 @router.get(

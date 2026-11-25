@@ -7,9 +7,10 @@ from sqlalchemy import text
 
 from api.v1.router import api_router
 from core.config import settings
-from core.database import engine, get_db_pool_status
+from core.database import engine, SessionLocal, get_db_pool_status
 from core.redis import redis_client, redis_pool, get_redis_pool_status
 from middleware import RateLimitMiddleware
+from scripts.seed_baseline_data import safe_seed_all_baseline_data
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +24,12 @@ async def lifespan(app: FastAPI):
         logger.info("Database connection pool initialized and verified.")
     except Exception as exc:
         logger.error("Database connection pool verification failed: %s", exc)
+
+    db = SessionLocal()
+    try:
+        safe_seed_all_baseline_data(db)
+    finally:
+        db.close()
 
     try:
         redis_client.ping()

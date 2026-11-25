@@ -13,6 +13,7 @@ from sqlalchemy import func, or_, text
 
 from core.database import get_db
 from core.dependencies import get_current_user, get_current_tenant_id, require_any_permission
+from scripts.seed_baseline_data import ensure_default_project_lookups
 from models.user import User
 from models.team import Team
 from models.project import (
@@ -178,25 +179,31 @@ def get_project_meta_options(
     current_user: User = Depends(get_current_user),
 ):
     """Returns all master data options, team members and tenant teams to populate the New Project form."""
-    methodologies = db.query(ProjectMethodology).filter(
-        or_(ProjectMethodology.tenant_id == tenant_id, ProjectMethodology.tenant_id.is_(None)),
-        ProjectMethodology.is_active.is_(True)
-    ).all()
+    def _fetch_active_options(model):
+        return (
+            db.query(model)
+            .filter(
+                or_(model.tenant_id == tenant_id, model.tenant_id.is_(None)),
+                model.is_active.is_(True),
+            )
+            .all()
+        )
 
-    types = db.query(ProjectType).filter(
-        or_(ProjectType.tenant_id == tenant_id, ProjectType.tenant_id.is_(None)),
-        ProjectType.is_active.is_(True)
-    ).all()
+    methodologies = _fetch_active_options(ProjectMethodology)
+    types = _fetch_active_options(ProjectType)
+    statuses = _fetch_active_options(ProjectStatus)
+    priorities = _fetch_active_options(ProjectPriority)
 
-    statuses = db.query(ProjectStatus).filter(
-        or_(ProjectStatus.tenant_id == tenant_id, ProjectStatus.tenant_id.is_(None)),
-        ProjectStatus.is_active.is_(True)
-    ).all()
-
-    priorities = db.query(ProjectPriority).filter(
-        or_(ProjectPriority.tenant_id == tenant_id, ProjectPriority.tenant_id.is_(None)),
-        ProjectPriority.is_active.is_(True)
-    ).all()
+    if not methodologies or not types or not statuses or not priorities:
+        if ensure_default_project_lookups(db, tenant_id=tenant_id):
+            if not methodologies:
+                methodologies = _fetch_active_options(ProjectMethodology)
+            if not types:
+                types = _fetch_active_options(ProjectType)
+            if not statuses:
+                statuses = _fetch_active_options(ProjectStatus)
+            if not priorities:
+                priorities = _fetch_active_options(ProjectPriority)
 
     users = db.query(User).filter(
         User.tenant_id == tenant_id,

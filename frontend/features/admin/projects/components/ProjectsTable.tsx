@@ -2,148 +2,162 @@
 
 import { useMemo } from 'react';
 import Box from '@mui/material/Box';
-import Typography from '@mui/material/Typography';
-import Button from '@mui/material/Button';
-import Chip from '@mui/material/Chip';
 import IconButton from '@mui/material/IconButton';
 import Tooltip from '@mui/material/Tooltip';
-import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
+import Typography from '@mui/material/Typography';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
-import Badge from '@/components/ui/Badge/Badge';
+import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
+import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import DataTable, { type Column } from '@/components/data-display/DataTable/DataTable';
-import { formatDate } from '@/lib/utils';
 import type { Project, ProjectStatus } from '../types/projects.types';
+import {
+  MethodologyPill,
+  PriorityPill,
+  StatusPill,
+  formatShortDate,
+} from '../utils/project-ui';
 
-const STATUS: Record<ProjectStatus, { label: string; tone: 'green' | 'amber' | 'blue' }> = {
-  active: { label: 'Active', tone: 'green' },
-  on_hold: { label: 'On Hold', tone: 'amber' },
-  completed: { label: 'Completed', tone: 'blue' },
+const STATUS_FALLBACK: Record<ProjectStatus, string> = {
+  active: 'Active',
+  on_hold: 'On Hold',
+  completed: 'Completed',
 };
-
-function isWaterfallProject(methodologyName?: string): boolean {
-  const lower = (methodologyName ?? '').toLowerCase();
-  return lower.includes('waterfall') || lower.includes('milestone') || lower.includes('phase');
-}
 
 interface ProjectsTableProps {
   projects: Project[];
   loading: boolean;
+  startIndex?: number;
   onSelectProject?: (p: Project) => void;
   onEditProject?: (p: Project) => void;
   onDeleteProject?: (p: Project) => void;
-  showBugsCount?: boolean;
-  showTestsCount?: boolean;
 }
 
 export default function ProjectsTable({
   projects,
   loading,
+  startIndex = 1,
   onSelectProject,
   onEditProject,
   onDeleteProject,
-  showBugsCount = true,
-  showTestsCount = true,
 }: ProjectsTableProps) {
-  const columns = useMemo<Column<Project>[]>(() => {
-    const baseCols: Column<Project>[] = [
+  const indexedRows = useMemo(
+    () => projects.map((p, idx) => ({ ...p, _rowNum: startIndex + idx })),
+    [projects, startIndex],
+  );
+
+  const columns = useMemo<Column<Project & { _rowNum: number }>[]>(
+    () => [
       {
-        key: 'project',
-        header: 'Project',
-        width: '26%',
+        key: 'rowNum',
+        header: '#',
+        width: 48,
+        render: (p) => (
+          <Typography sx={{ fontSize: 13, color: 'text.secondary', fontWeight: 500 }}>
+            {p._rowNum}
+          </Typography>
+        ),
+      },
+      {
+        key: 'code',
+        header: 'Project Code',
+        width: 120,
+        render: (p) => (
+          <Typography sx={{ fontSize: 13, fontWeight: 600, fontFamily: 'monospace' }}>
+            {p.key || '—'}
+          </Typography>
+        ),
+      },
+      {
+        key: 'name',
+        header: 'Project Name',
         render: (p) => (
           <Box
             onClick={() => onSelectProject?.(p)}
-            sx={{ cursor: onSelectProject ? 'pointer' : 'default', '&:hover': onSelectProject ? { opacity: 0.8 } : {} }}
+            sx={{
+              cursor: onSelectProject ? 'pointer' : 'default',
+              '&:hover': onSelectProject ? { textDecoration: 'underline', color: 'primary.main' } : {},
+            }}
           >
-            <Typography noWrap sx={{ maxWidth: 260, fontSize: 14, fontWeight: 600, color: onSelectProject ? 'primary.main' : 'inherit' }}>
+            <Typography sx={{ fontSize: 13.5, fontWeight: 600, maxWidth: 230 }} noWrap title={p.name}>
               {p.name}
             </Typography>
-            <Typography sx={{ fontSize: 12, color: 'text.secondary', fontFamily: 'monospace' }}>{p.key}</Typography>
           </Box>
+        ),
+      },
+      {
+        key: 'type',
+        header: 'Type',
+        width: 110,
+        render: (p) => (
+          <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>
+            {p.project_type_name || '—'}
+          </Typography>
         ),
       },
       {
         key: 'methodology',
         header: 'Methodology',
-        width: '14%',
-        render: (p) => (
-          <Chip
-            label={p.methodology_name || 'Agile'}
-            size="small"
-            variant="outlined"
-            color={isWaterfallProject(p.methodology_name) ? 'secondary' : 'primary'}
-            sx={{ fontSize: 11, height: 22 }}
-          />
-        ),
+        width: 145,
+        render: (p) => <MethodologyPill name={p.methodology_name} />,
       },
       {
-        key: 'description',
-        header: 'Description',
-        render: (p) => (
-          <Typography noWrap title={p.description} sx={{ maxWidth: 240, fontSize: 13, color: 'text.secondary' }}>
-            {p.description || '-'}
-          </Typography>
-        ),
+        key: 'priority',
+        header: 'Priority',
+        width: 115,
+        render: (p) => <PriorityPill name={p.priority_name} />,
       },
       {
         key: 'status',
         header: 'Status',
+        width: 135,
         render: (p) => (
-          <Badge
-            label={p.status_name || (STATUS[p.status]?.label ?? 'Active')}
-            tone={STATUS[p.status]?.tone ?? 'green'}
-            dot
+          <StatusPill
+            name={p.status_name}
+            fallback={STATUS_FALLBACK[p.status] ?? 'Active'}
           />
         ),
       },
-    ];
-
-    if (showBugsCount || showTestsCount) {
-      baseCols.push({
-        key: 'connected_work',
-        header: 'Connected Work',
+      {
+        key: 'startDate',
+        header: 'Start Date',
+        width: 120,
         render: (p) => (
-          <Box sx={{ display: 'flex', gap: 0.75, alignItems: 'center' }}>
-            {showBugsCount && (
-              <Chip
-                label={`${p.bugs_count ?? 0} Bugs`}
-                size="small"
-                color={p.bugs_count ? 'error' : 'default'}
-                variant={p.bugs_count ? 'filled' : 'outlined'}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSelectProject?.(p);
-                }}
-                sx={{ fontSize: 11, height: 22, cursor: 'pointer', fontWeight: 500 }}
-              />
-            )}
-            {showTestsCount && (
-              <Chip
-                label={`${p.test_cases_count ?? 0} Tests`}
-                size="small"
-                color={p.test_cases_count ? 'primary' : 'default'}
-                variant={p.test_cases_count ? 'filled' : 'outlined'}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSelectProject?.(p);
-                }}
-                sx={{ fontSize: 11, height: 22, cursor: 'pointer', fontWeight: 500 }}
-              />
-            )}
-          </Box>
+          <Typography sx={{ fontSize: 13, color: 'text.secondary', whiteSpace: 'nowrap' }}>
+            {formatShortDate(p.start_date)}
+          </Typography>
         ),
-      });
-    }
-
-    baseCols.push(
-      { key: 'members', header: 'Members', render: (p) => <Typography sx={{ fontSize: 13 }}>{p.membersCount}</Typography> },
-      { key: 'created', header: 'Created', render: (p) => <Typography sx={{ fontSize: 13 }}>{formatDate(p.createdAt)}</Typography> },
+      },
+      {
+        key: 'endDate',
+        header: 'End Date',
+        width: 120,
+        render: (p) => (
+          <Typography sx={{ fontSize: 13, color: 'text.secondary', whiteSpace: 'nowrap' }}>
+            {formatShortDate(p.end_date)}
+          </Typography>
+        ),
+      },
       {
         key: 'actions',
-        header: '',
+        header: 'Actions',
         align: 'right',
+        width: 120,
         render: (p) => (
-          <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
+          <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.25 }}>
+            {onSelectProject && (
+              <Tooltip title="View Project">
+                <IconButton
+                  size="small"
+                  aria-label={`View ${p.name}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectProject(p);
+                  }}
+                >
+                  <VisibilityOutlinedIcon sx={{ fontSize: 18 }} />
+                </IconButton>
+              </Tooltip>
+            )}
             {onEditProject && (
               <Tooltip title="Edit Project">
                 <IconButton
@@ -154,7 +168,7 @@ export default function ProjectsTable({
                     onEditProject(p);
                   }}
                 >
-                  <EditOutlinedIcon fontSize="small" />
+                  <EditOutlinedIcon sx={{ fontSize: 18 }} />
                 </IconButton>
               </Tooltip>
             )}
@@ -169,34 +183,25 @@ export default function ProjectsTable({
                     onDeleteProject(p);
                   }}
                 >
-                  <DeleteOutlinedIcon fontSize="small" />
+                  <DeleteOutlinedIcon sx={{ fontSize: 18 }} />
                 </IconButton>
               </Tooltip>
             )}
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={() => onSelectProject?.(p)}
-              sx={{ fontSize: 11, py: 0.25, px: 1, minWidth: 'auto', textTransform: 'none' }}
-            >
-              {isWaterfallProject(p.methodology_name) ? 'Details & Milestones' : 'Details & Sprints'}
-            </Button>
           </Box>
         ),
       },
-    );
-
-    return baseCols;
-  }, [onSelectProject, onEditProject, onDeleteProject, showBugsCount, showTestsCount]);
+    ],
+    [onSelectProject, onEditProject, onDeleteProject],
+  );
 
   return (
     <DataTable
       columns={columns}
-      rows={projects}
+      rows={indexedRows}
       getRowId={(p) => p.id}
       loading={loading}
-      emptyTitle="No projects yet"
-      emptyDescription="Create your first project to start tracking bugs."
+      emptyTitle="No projects found"
+      emptyDescription="Create your first project or adjust filters to get started."
     />
   );
 }
