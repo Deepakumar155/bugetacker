@@ -32,11 +32,20 @@ from repositories.workflow_repository import (
     WorkflowTransitionRepository,
     WorkflowApprovalRepository,
 )
-from services.workflow_service import WorkflowService
+from core.access_scope import ensure_project_access, get_accessible_project_ids
+from services.workflow_service import WorkflowService, is_user_allowed_for_transition
 from services.master_data_service import MasterDataService
 
 
 class TestRunService:
+
+    @staticmethod
+    def _is_run_terminal(state) -> bool:
+        return bool(state and (state.is_terminal or state.state_category in ("RESOLVED", "CLOSED")))
+
+    @staticmethod
+    def _is_run_paused(state) -> bool:
+        return bool(state and (state.name or "").strip().lower() == "paused")
 
     @staticmethod
     def _get_project_slug(db: Session, project_id: UUID, tenant_id: UUID) -> str:
@@ -117,8 +126,9 @@ class TestRunService:
             return []
         valid_rows = db.execute(
             text(
-                "SELECT id FROM test_cases "
-                "WHERE id = ANY(:ids) AND tenant_id = :t AND project_id = :p AND is_deleted = false"
+                "SELECT tc.id, ws.is_terminal, ws.state_category FROM test_cases tc "
+                "JOIN workflow_states ws ON ws.id = tc.current_state_id "
+                "WHERE tc.id = ANY(:ids) AND tc.tenant_id = :t AND tc.project_id = :p AND tc.is_deleted = false"
             ),
             {"ids": ordered_ids, "t": str(tenant_id), "p": str(project_id)},
         ).fetchall()
@@ -127,6 +137,11 @@ class TestRunService:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="One or more selected test cases are invalid or belong to another project",
+            )
+        if any(row[1] or row[2] == "CLOSED" for row in valid_rows):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Deprecated test cases cannot be added to a test run",
             )
         return ordered_ids
 
@@ -144,9 +159,11 @@ class TestRunService:
         if data.include_all_cases:
             rows = db.execute(
                 text(
-                    "SELECT id FROM test_cases "
-                    "WHERE tenant_id = :t AND project_id = :p AND is_deleted = false "
-                    "ORDER BY case_number ASC, created_at ASC"
+                    "SELECT tc.id FROM test_cases tc "
+                    "JOIN workflow_states ws ON ws.id = tc.current_state_id "
+                    "WHERE tc.tenant_id = :t AND tc.project_id = :p AND tc.is_deleted = false "
+                    "AND ws.is_terminal = false AND ws.state_category != 'CLOSED' "
+                    "ORDER BY tc.case_number ASC, tc.created_at ASC"
                 ),
                 {"t": str(tenant_id), "p": str(project_id)},
             ).fetchall()
@@ -162,17 +179,35 @@ class TestRunService:
     ) -> TestRun:
         # 1. Resolve & validate project + get slug
         target_project_id = data.project_id
+        allowed_projects = get_accessible_project_ids(db, current_user, tenant_id)
         if target_project_id is None:
-            proj_row = db.execute(
-                text("SELECT id FROM projects WHERE tenant_id = :t AND is_active = true ORDER BY created_at ASC LIMIT 1"),
-                {"t": str(tenant_id)},
-            ).fetchone()
+            if allowed_projects is not None:
+                if not allowed_projects:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Access denied: You are not assigned to any active project.",
+                    )
+                proj_row = db.execute(
+                    text(
+                        "SELECT id FROM projects "
+                        "WHERE tenant_id = :t AND is_active = true AND id = ANY(:pids) "
+                        "ORDER BY created_at ASC LIMIT 1"
+                    ),
+                    {"t": str(tenant_id), "pids": [str(pid) for pid in allowed_projects]},
+                ).fetchone()
+            else:
+                proj_row = db.execute(
+                    text("SELECT id FROM projects WHERE tenant_id = :t AND is_active = true ORDER BY created_at ASC LIMIT 1"),
+                    {"t": str(tenant_id)},
+                ).fetchone()
             if not proj_row:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="No active project found for this tenant",
                 )
             target_project_id = proj_row[0]
+
+        ensure_project_access(db, current_user, tenant_id, target_project_id)
 
         slug = TestRunService._get_project_slug(db, target_project_id, tenant_id)
         TestRunService._validate_scope_links(
@@ -270,6 +305,7 @@ class TestRunService:
         run_id: UUID,
         tenant_id: UUID,
         include_deleted: bool = False,
+        current_user: Optional[User] = None,
     ) -> TestRun:
         run = TestRunRepository.get_by_id(db, run_id, tenant_id=tenant_id)
         if not run:
@@ -282,6 +318,8 @@ class TestRunService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Test run has been deleted",
             )
+        if current_user is not None:
+            ensure_project_access(db, current_user, tenant_id, run.project_id)
         return run
 
     @staticmethod
@@ -298,7 +336,16 @@ class TestRunService:
         include_deleted: bool = False,
         limit: int = 50,
         offset: int = 0,
+        current_user: Optional[User] = None,
     ) -> Tuple[List[TestRun], int]:
+        allowed_project_ids = None
+        if current_user is not None:
+            allowed_project_ids = get_accessible_project_ids(db, current_user, tenant_id)
+            if project_id is not None and allowed_project_ids is not None and project_id not in allowed_project_ids:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Access denied: You are not assigned to this project.",
+                )
         return TestRunRepository.list_runs(
             db=db,
             tenant_id=tenant_id,
@@ -312,6 +359,7 @@ class TestRunService:
             include_deleted=include_deleted,
             limit=limit,
             offset=offset,
+            allowed_project_ids=allowed_project_ids,
         )
 
     @staticmethod
@@ -322,7 +370,13 @@ class TestRunService:
         current_user: User,
         tenant_id: UUID,
     ) -> TestRun:
-        run = TestRunService.get_test_run_by_id(db, run_id, tenant_id=tenant_id)
+        run = TestRunService.get_test_run_by_id(db, run_id, tenant_id=tenant_id, current_user=current_user)
+        run_state = WorkflowStateRepository.get_by_id(db, run.current_state_id)
+        if TestRunService._is_run_terminal(run_state):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot modify a {run_state.name} test run",
+            )
         update_dict = data.model_dump(exclude_unset=True)
         if not update_dict:
             return run
@@ -358,8 +412,9 @@ class TestRunService:
         db: Session,
         run_id: UUID,
         tenant_id: UUID,
+        current_user: Optional[User] = None,
     ) -> List[TestRunCase]:
-        run = TestRunService.get_test_run_by_id(db, run_id, tenant_id=tenant_id)
+        run = TestRunService.get_test_run_by_id(db, run_id, tenant_id=tenant_id, current_user=current_user)
         return TestRunCaseRepository.list_by_run(db, run.id, tenant_id)
 
     @staticmethod
@@ -370,11 +425,12 @@ class TestRunService:
         current_user: User,
         tenant_id: UUID,
     ) -> List[TestRunCase]:
-        run = TestRunService.get_test_run_by_id(db, run_id, tenant_id=tenant_id)
-        if run.current_state and run.current_state.is_terminal:
+        run = TestRunService.get_test_run_by_id(db, run_id, tenant_id=tenant_id, current_user=current_user)
+        run_state = WorkflowStateRepository.get_by_id(db, run.current_state_id)
+        if TestRunService._is_run_terminal(run_state):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Cannot modify test cases of a completed or closed test run",
+                detail=f"Cannot modify test cases of a {run_state.name} test run",
             )
         ordered_ids = TestRunService._validate_case_ids_for_project(
             db, tenant_id, run.project_id, test_case_ids
@@ -404,7 +460,7 @@ class TestRunService:
         current_user: User,
         tenant_id: UUID,
     ) -> TestRun:
-        run = TestRunService.get_test_run_by_id(db, run_id, tenant_id=tenant_id)
+        run = TestRunService.get_test_run_by_id(db, run_id, tenant_id=tenant_id, current_user=current_user)
 
         # 1. Fetch transition
         trans = WorkflowTransitionRepository.get_by_id(db, data.transition_id)
@@ -426,21 +482,11 @@ class TestRunService:
             )
 
         # 3. Check allowed roles
-        if trans.allowed_roles:
-            user_role = current_user.role
-            role_name = user_role.role_name if user_role else ""
-            role_id_str = str(user_role.id) if user_role else ""
-            is_authorized = (
-                current_user.is_platform_admin
-                or (user_role and user_role.permissions and user_role.permissions.get("admin") is True)
-                or role_name in trans.allowed_roles
-                or role_id_str in trans.allowed_roles
+        if not is_user_allowed_for_transition(current_user, trans):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your role is not authorized to execute this transition",
             )
-            if not is_authorized:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Your role is not authorized to execute this transition",
-                )
 
         # 4. Approval gate check
         if trans.requires_approval:
@@ -478,20 +524,21 @@ class TestRunService:
 
         db.commit()
         db.refresh(run)
+        db.expire(run, ["current_state"])
         return run
 
     @staticmethod
     def soft_delete_test_run(
         db: Session, run_id: UUID, current_user: User, tenant_id: UUID
     ) -> None:
-        run = TestRunService.get_test_run_by_id(db, run_id, tenant_id=tenant_id)
+        run = TestRunService.get_test_run_by_id(db, run_id, tenant_id=tenant_id, current_user=current_user)
         TestRunRepository.soft_delete(db, run)
 
     @staticmethod
     def get_run_summary(
-        db: Session, run_id: UUID, tenant_id: UUID
+        db: Session, run_id: UUID, tenant_id: UUID, current_user: Optional[User] = None
     ) -> TestRunSummary:
-        run = TestRunService.get_test_run_by_id(db, run_id, tenant_id=tenant_id)
+        run = TestRunService.get_test_run_by_id(db, run_id, tenant_id=tenant_id, current_user=current_user)
         raw = TestExecutionResultRepository.get_run_summary(db, run.id, tenant_id)
         return TestRunSummary(
             total=raw.get("total", 0),
@@ -623,8 +670,38 @@ class TestExecutionResultService:
         current_user: User,
         tenant_id: UUID,
     ) -> TestExecutionResult:
-        # 1. Validate the test run exists and belongs to this tenant
-        run = TestRunService.get_test_run_by_id(db, test_run_id, tenant_id=tenant_id)
+        # 1. Validate the test run exists, belongs to this tenant, and can accept results
+        run = TestRunService.get_test_run_by_id(db, test_run_id, tenant_id=tenant_id, current_user=current_user)
+        run_state = WorkflowStateRepository.get_by_id(db, run.current_state_id)
+        if TestRunService._is_run_terminal(run_state):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot record results on a {run_state.name} test run",
+            )
+        if TestRunService._is_run_paused(run_state):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Test run is Paused. Resume the run before recording results.",
+            )
+        if run_state and run_state.state_category == "OPEN":
+            outgoing = WorkflowTransitionRepository.get_valid_transitions(
+                db, run.workflow_id, run.current_state_id
+            )
+            next_trans = next(
+                (
+                    t
+                    for t in outgoing
+                    if t.to_state
+                    and t.to_state.state_category == "IN_PROGRESS"
+                    and (t.to_state.name or "").strip().lower() != "paused"
+                ),
+                None,
+            )
+            if next_trans:
+                run.current_state_id = next_trans.to_state_id
+                if not run.actual_start_at:
+                    run.actual_start_at = datetime.now(timezone.utc)
+                db.flush()
 
         # 2. Validate test case exists in the same project + tenant
         tc_row = db.execute(
@@ -694,7 +771,7 @@ class TestExecutionResultService:
 
     @staticmethod
     def get_result_by_id(
-        db: Session, result_id: UUID, tenant_id: UUID
+        db: Session, result_id: UUID, tenant_id: UUID, current_user: Optional[User] = None
     ) -> TestExecutionResult:
         r = TestExecutionResultRepository.get_by_id(db, result_id, tenant_id=tenant_id)
         if not r:
@@ -702,6 +779,8 @@ class TestExecutionResultService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Execution result {result_id} not found",
             )
+        if current_user is not None:
+            ensure_project_access(db, current_user, tenant_id, r.project_id)
         return r
 
     @staticmethod
@@ -713,9 +792,10 @@ class TestExecutionResultService:
         execution_status_id: Optional[UUID] = None,
         limit: int = 100,
         offset: int = 0,
+        current_user: Optional[User] = None,
     ) -> Tuple[List[TestExecutionResult], int]:
         # Verify run exists
-        TestRunService.get_test_run_by_id(db, test_run_id, tenant_id=tenant_id)
+        TestRunService.get_test_run_by_id(db, test_run_id, tenant_id=tenant_id, current_user=current_user)
         return TestExecutionResultRepository.list_by_run(
             db=db,
             test_run_id=test_run_id,
@@ -734,7 +814,7 @@ class TestExecutionResultService:
         current_user: User,
         tenant_id: UUID,
     ) -> TestExecutionResult:
-        result = TestExecutionResultService.get_result_by_id(db, result_id, tenant_id)
+        result = TestExecutionResultService.get_result_by_id(db, result_id, tenant_id, current_user=current_user)
         update_dict = data.model_dump(exclude_unset=True)
         if not update_dict:
             return result

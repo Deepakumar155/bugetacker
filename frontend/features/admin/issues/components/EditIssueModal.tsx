@@ -309,7 +309,7 @@ export default function EditIssueModal({ open, issue, onClose }: Props) {
           options={assignmentOptions}
           value={selectedAssignments}
           groupBy={(opt) => opt.group}
-          getOptionLabel={(opt) => opt.label}
+          getOptionLabel={(opt) => opt?.label ?? ''}
           isOptionEqualToValue={(opt, val) => opt.key === val.key}
           filterOptions={(opts, state) => {
             const q = state.inputValue.trim().toLowerCase();
@@ -392,6 +392,7 @@ export default function EditIssueModal({ open, issue, onClose }: Props) {
               {...params}
               label="Assigned To"
               placeholder={selectedAssignments.length === 0 ? 'Assign developers and/or teams...' : 'Add more people or teams...'}
+              helperText="Only assigned people/teams, the reporter, project owner, and admins can see or act on this issue."
             />
           )}
         />

@@ -10,13 +10,14 @@ from core.dependencies import get_current_user, get_current_tenant_id
 from models.user import User
 from models.role import Role
 from models.tenant import Tenant
-from models.project import Project
-from models.issue import Issue, IssueComment, IssueHistory
-from models.workflow import Workflow, WorkflowState
+from models.project import Project, ProjectMember
+from models.issue import Issue, IssueAssignee, IssueComment, IssueHistory
+from models.workflow import Workflow, WorkflowState, WorkflowTransition
 from models.master_data import MasterDataOption
 from models.approval_config import ApprovalConfig
 from models.team import Team, TeamMember
 from models.time_log import TimeLog, Timesheet
+from models.test_execution import TestRun
 
 
 def _make_client(user: User, tenant_id: uuid.UUID) -> TestClient:
@@ -407,6 +408,12 @@ def test_rbac_enforcement_across_roles():
         reporter_id=admin_user.id,
     )
     db.add(issue)
+    db.add_all([
+        ProjectMember(id=uuid.uuid4(), tenant_id=tenant_id, project_id=project.id, user_id=emp_user.id, project_role="Member", is_active=True),
+        ProjectMember(id=uuid.uuid4(), tenant_id=tenant_id, project_id=project.id, user_id=ts_worker_user.id, project_role="Member", is_active=True),
+        IssueAssignee(id=uuid.uuid4(), tenant_id=tenant_id, issue_id=issue.id, user_id=emp_user.id),
+        IssueAssignee(id=uuid.uuid4(), tenant_id=tenant_id, issue_id=issue.id, user_id=ts_worker_user.id),
+    ])
     db.commit()
 
     # Load relationship eagerly on all user objects
@@ -608,16 +615,419 @@ def test_rbac_enforcement_across_roles():
         db.query(Timesheet).filter(Timesheet.tenant_id == tenant_id).delete(synchronize_session=False)
         db.query(IssueComment).filter(IssueComment.tenant_id == tenant_id).delete(synchronize_session=False)
         db.query(IssueHistory).filter(IssueHistory.tenant_id == tenant_id).delete(synchronize_session=False)
+        db.query(IssueAssignee).filter(IssueAssignee.tenant_id == tenant_id).delete(synchronize_session=False)
         db.query(Issue).filter(Issue.tenant_id == tenant_id).delete(synchronize_session=False)
         db.query(ApprovalConfig).filter(ApprovalConfig.tenant_id == tenant_id).delete(synchronize_session=False)
         team_ids = [t.id for t in db.query(Team.id).filter(Team.tenant_id == tenant_id).all()]
         if team_ids:
             db.query(TeamMember).filter(TeamMember.team_id.in_(team_ids)).delete(synchronize_session=False)
         db.query(Team).filter(Team.tenant_id == tenant_id).delete(synchronize_session=False)
+        db.query(ProjectMember).filter(ProjectMember.project_id == project.id).delete(synchronize_session=False)
         db.query(Project).filter(Project.tenant_id == tenant_id).delete(synchronize_session=False)
         db.query(Workflow).filter(Workflow.tenant_id == tenant_id).update({"is_active": False}, synchronize_session=False)
         db.flush()
         db.query(WorkflowState).filter(WorkflowState.workflow_id == wf.id).delete(synchronize_session=False)
+        db.query(Workflow).filter(Workflow.tenant_id == tenant_id).delete(synchronize_session=False)
+        db.query(MasterDataOption).filter(MasterDataOption.tenant_id == tenant_id).delete(synchronize_session=False)
+        db.query(User).filter(User.tenant_id == tenant_id).delete(synchronize_session=False)
+        db.query(Role).filter(Role.tenant_id == tenant_id).delete(synchronize_session=False)
+        db.query(Tenant).filter(Tenant.id == tenant_id).delete(synchronize_session=False)
+        db.commit()
+        db.close()
+
+
+def test_rbac_granular_permissions_and_workflow_allowed_roles():
+    db: Session = SessionLocal()
+    tenant_id = uuid.uuid4()
+    tenant = Tenant(
+        id=tenant_id,
+        tenant_name=f"RBAC Granular {tenant_id.hex[:6]}",
+        slug=f"rbac-g-{tenant_id.hex[:6]}",
+        is_active=True,
+    )
+    db.add(tenant)
+
+    tc_create_role = Role(
+        id=uuid.uuid4(),
+        role_name="Case Creator",
+        tenant_id=tenant_id,
+        permissions={"test_case:create": True},
+        is_active=True,
+    )
+    run_exec_role = Role(
+        id=uuid.uuid4(),
+        role_name="Run Executor",
+        tenant_id=tenant_id,
+        permissions={"test_runs:execute": True},
+        is_active=True,
+    )
+    run_upd_role = Role(
+        id=uuid.uuid4(),
+        role_name="Run Maintainer",
+        tenant_id=tenant_id,
+        permissions={"test_runs:update": True},
+        is_active=True,
+    )
+    notif_role = Role(
+        id=uuid.uuid4(),
+        role_name="Notification Admin",
+        tenant_id=tenant_id,
+        permissions={"notification_rules:manage": True},
+        is_active=True,
+    )
+    approval_role = Role(
+        id=uuid.uuid4(),
+        role_name="Approval Coord",
+        tenant_id=tenant_id,
+        permissions={"approval:manage": True},
+        is_active=True,
+    )
+    inactive_role = Role(
+        id=uuid.uuid4(),
+        role_name="Disabled Role",
+        tenant_id=tenant_id,
+        permissions={"admin": True, "issue:read": True, "project:read": True},
+        is_active=False,
+    )
+    dev_role = Role(
+        id=uuid.uuid4(),
+        role_name="Developer",
+        tenant_id=tenant_id,
+        permissions={"issue:read": True, "issue:transition": True},
+        is_active=True,
+    )
+    qa_role = Role(
+        id=uuid.uuid4(),
+        role_name="QA Specialist",
+        tenant_id=tenant_id,
+        permissions={"issue:read": True, "issue:transition": True},
+        is_active=True,
+    )
+    named_admin_role = Role(
+        id=uuid.uuid4(),
+        role_name="Tenant Admin",
+        tenant_id=tenant_id,
+        permissions={},
+        is_active=True,
+    )
+    db.add_all([
+        tc_create_role,
+        run_exec_role,
+        run_upd_role,
+        notif_role,
+        approval_role,
+        inactive_role,
+        dev_role,
+        qa_role,
+        named_admin_role,
+    ])
+    db.flush()
+
+    def _mk_user(prefix: str, role: Role) -> User:
+        return User(
+            id=uuid.uuid4(),
+            email=f"{prefix}-{tenant_id.hex[:5]}@example.com",
+            first_name=prefix.title(),
+            last_name="User",
+            password_hash="hashed",
+            tenant_id=tenant_id,
+            role_id=role.id,
+            is_active=True,
+        )
+
+    tc_user = _mk_user("tc", tc_create_role)
+    exec_user = _mk_user("exec", run_exec_role)
+    upd_user = _mk_user("upd", run_upd_role)
+    notif_user = _mk_user("notif", notif_role)
+    app_user = _mk_user("app", approval_role)
+    inactive_user = _mk_user("inact", inactive_role)
+    dev_user = _mk_user("dev", dev_role)
+    qa_user = _mk_user("qa", qa_role)
+    named_admin_user = _mk_user("tadmin", named_admin_role)
+    db.add_all([
+        tc_user,
+        exec_user,
+        upd_user,
+        notif_user,
+        app_user,
+        inactive_user,
+        dev_user,
+        qa_user,
+        named_admin_user,
+    ])
+    db.flush()
+
+    issue_wf = Workflow(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        name="RBAC Transition Workflow",
+        entity_type="ISSUE",
+        is_default=True,
+        is_active=False,
+    )
+    run_wf = Workflow(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        name="RBAC Run Workflow",
+        entity_type="TEST_RUN",
+        is_default=True,
+        is_active=False,
+    )
+    db.add_all([issue_wf, run_wf])
+    db.flush()
+
+    st_open = WorkflowState(
+        id=uuid.uuid4(),
+        workflow_id=issue_wf.id,
+        name="Open",
+        state_category="OPEN",
+        is_initial=True,
+        sort_order=1,
+    )
+    st_qa = WorkflowState(
+        id=uuid.uuid4(),
+        workflow_id=issue_wf.id,
+        name="QA Verified",
+        state_category="UNDER_REVIEW",
+        is_initial=False,
+        sort_order=2,
+    )
+    st_run_planned = WorkflowState(
+        id=uuid.uuid4(),
+        workflow_id=run_wf.id,
+        name="Planned",
+        state_category="OPEN",
+        is_initial=True,
+        sort_order=1,
+    )
+    db.add_all([st_open, st_qa, st_run_planned])
+    db.flush()
+
+    issue_wf.is_active = True
+    run_wf.is_active = True
+
+    tr_qa_only = WorkflowTransition(
+        id=uuid.uuid4(),
+        workflow_id=issue_wf.id,
+        from_state_id=st_open.id,
+        to_state_id=st_qa.id,
+        name="Verify QA",
+        allowed_roles=["qa specialist"],
+        required_fields=[],
+        requires_approval=False,
+        approval_rules={},
+    )
+    db.add(tr_qa_only)
+
+    issue_type = MasterDataOption(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        category="ISSUE_TYPE",
+        code="TASK",
+        display_name="Task",
+        is_active=True,
+    )
+    priority = MasterDataOption(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        category="PRIORITY",
+        code="MEDIUM",
+        display_name="Medium",
+        is_active=True,
+    )
+    db.add_all([issue_type, priority])
+    db.flush()
+
+    project = Project(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        name="Granular RBAC Project",
+        project_name="Granular RBAC Project",
+        project_code="GRBAC",
+        slug="grbac",
+        is_active=True,
+        created_by=qa_user.id,
+    )
+    db.add(project)
+    db.flush()
+
+    issue = Issue(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        project_id=project.id,
+        issue_key="GRBAC-1",
+        issue_number=1,
+        issue_category="ISSUE",
+        title="Allowed Roles Verification Issue",
+        issue_type_id=issue_type.id,
+        priority_id=priority.id,
+        workflow_id=issue_wf.id,
+        current_state_id=st_open.id,
+        reporter_id=qa_user.id,
+    )
+    test_run = TestRun(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        project_id=project.id,
+        run_key="TR-1",
+        run_number=1,
+        name="Granular RBAC Run",
+        workflow_id=run_wf.id,
+        current_state_id=st_run_planned.id,
+        created_by_user_id=exec_user.id,
+    )
+    db.add_all([issue, test_run])
+    db.add_all([
+        ProjectMember(id=uuid.uuid4(), tenant_id=tenant_id, project_id=project.id, user_id=exec_user.id, project_role="Member", is_active=True),
+        ProjectMember(id=uuid.uuid4(), tenant_id=tenant_id, project_id=project.id, user_id=dev_user.id, project_role="Member", is_active=True),
+        IssueAssignee(id=uuid.uuid4(), tenant_id=tenant_id, issue_id=issue.id, user_id=dev_user.id),
+    ])
+    db.commit()
+
+    for u in (
+        tc_user,
+        exec_user,
+        upd_user,
+        notif_user,
+        app_user,
+        inactive_user,
+        dev_user,
+        qa_user,
+        named_admin_user,
+    ):
+        db.refresh(u)
+        _ = u.role
+
+    try:
+        # 1. test_case:create without test_case:read can view test cases, suites, and attachments
+        tc_client = _make_client(tc_user, tenant_id)
+        assert tc_client.get("/api/v1/test-cases").status_code == 200
+        assert tc_client.get("/api/v1/test-suites").status_code == 200
+        assert tc_client.get("/api/v1/attachments").status_code == 200
+
+        # 2. test_runs:execute without test_runs:read can read test runs & summaries
+        exec_client = _make_client(exec_user, tenant_id)
+        assert exec_client.get("/api/v1/test-runs").status_code == 200
+        assert exec_client.get(f"/api/v1/test-runs/{test_run.id}").status_code == 200
+        assert exec_client.get(f"/api/v1/test-runs/{test_run.id}/summary").status_code == 200
+
+        # 2b. test_runs:update without test_runs:execute can read test runs but gets 403 on POST results
+        upd_client = _make_client(upd_user, tenant_id)
+        assert upd_client.get("/api/v1/test-runs").status_code == 200
+        assert upd_client.post(
+            f"/api/v1/test-runs/{test_run.id}/results",
+            json={"test_case_id": str(uuid.uuid4()), "status": "PASSED"},
+        ).status_code == 403
+
+        # 3. approval:manage can list users; notification_rules:manage can list roles & projects
+        app_client = _make_client(app_user, tenant_id)
+        assert app_client.get("/api/v1/users").status_code == 200
+
+        notif_client = _make_client(notif_user, tenant_id)
+        assert notif_client.get("/api/v1/roles").status_code == 200
+        assert notif_client.get("/api/v1/projects").status_code == 200
+
+        # 4. Inactive role returns empty permissions on /auth/me and 403 on protected endpoints
+        inactive_client = _make_client(inactive_user, tenant_id)
+        me_resp = inactive_client.get("/api/v1/auth/me")
+        assert me_resp.status_code == 200
+        assert me_resp.json()["permissions"] == {}
+        inact_issues = inactive_client.get("/api/v1/issues")
+        assert inact_issues.status_code == 403
+        assert "Permission denied" in inact_issues.json()["detail"]
+        assert "['" not in inact_issues.json()["detail"]
+        assert inactive_client.get("/api/v1/projects").status_code == 403
+        assert inactive_client.get("/api/v1/projects/meta/options").status_code == 403
+        assert inactive_client.get("/api/v1/workflows/approvals").status_code == 403
+
+        # 4b. Timesheet approval config allows designated role on pending-approvals without timesheet:approve
+        ts_cfg = ApprovalConfig(
+            tenant_id=tenant_id,
+            entity_type="TIMESHEET",
+            event_name="submit",
+            approver_role_ids=[str(dev_role.id)],
+            is_active=True,
+        )
+        db.add(ts_cfg)
+        db.commit()
+        dev_client_ts = _make_client(dev_user, tenant_id)
+        assert dev_client_ts.get("/api/v1/timesheets/pending-approvals").status_code == 200
+        tc_client_ts = _make_client(tc_user, tenant_id)
+        assert tc_client_ts.get("/api/v1/timesheets/pending-approvals").status_code == 403
+
+        # 5. Workflow transition allowed_roles & is_allowed flag
+        # 5a. Developer sees is_allowed == False and gets 403 on transition
+        dev_client = _make_client(dev_user, tenant_id)
+        issue_valid_dev = dev_client.get(f"/api/v1/issues/{issue.id}/transitions/valid")
+        assert issue_valid_dev.status_code == 200
+        assert issue_valid_dev.json()[0]["is_allowed"] is False
+
+        wf_valid_dev = dev_client.get(
+            f"/api/v1/workflows/{issue_wf.id}/transitions/valid",
+            params={"from_state_id": str(st_open.id)},
+        )
+        assert wf_valid_dev.status_code == 200
+        assert wf_valid_dev.json()[0]["is_allowed"] is False
+
+        assert dev_client.post(
+            f"/api/v1/issues/{issue.id}/transitions",
+            json={"transition_id": str(tr_qa_only.id)},
+        ).status_code == 403
+
+        # 5b. QA Specialist matches "qa specialist" case-insensitively and succeeds
+        qa_client = _make_client(qa_user, tenant_id)
+        issue_valid_qa = qa_client.get(f"/api/v1/issues/{issue.id}/transitions/valid")
+        assert issue_valid_qa.status_code == 200
+        assert issue_valid_qa.json()[0]["is_allowed"] is True
+
+        wf_valid_qa = qa_client.get(
+            f"/api/v1/workflows/{issue_wf.id}/transitions/valid",
+            params={"from_state_id": str(st_open.id)},
+        )
+        assert wf_valid_qa.status_code == 200
+        assert wf_valid_qa.json()[0]["is_allowed"] is True
+
+        trans_res = qa_client.post(
+            f"/api/v1/issues/{issue.id}/transitions",
+            json={"transition_id": str(tr_qa_only.id)},
+        )
+        assert trans_res.status_code == 200, trans_res.text
+
+        # Reset issue back to Open so Tenant Admin can also execute the restricted transition
+        db.query(Issue).filter(Issue.id == issue.id).update(
+            {"current_state_id": st_open.id}, synchronize_session=False
+        )
+        db.commit()
+
+        # 5c. Tenant Admin role (permissions={}, matched by TENANT_ADMIN_ROLE_NAMES) sees is_allowed == True & succeeds
+        named_admin_client = _make_client(named_admin_user, tenant_id)
+        issue_valid_admin = named_admin_client.get(f"/api/v1/issues/{issue.id}/transitions/valid")
+        assert issue_valid_admin.status_code == 200
+        assert issue_valid_admin.json()[0]["is_allowed"] is True
+        assert named_admin_client.post(
+            f"/api/v1/issues/{issue.id}/transitions",
+            json={"transition_id": str(tr_qa_only.id)},
+        ).status_code == 200
+
+    finally:
+        app.dependency_overrides.clear()
+        db.rollback()
+        db.query(IssueComment).filter(IssueComment.tenant_id == tenant_id).delete(synchronize_session=False)
+        db.query(IssueHistory).filter(IssueHistory.tenant_id == tenant_id).delete(synchronize_session=False)
+        db.query(IssueAssignee).filter(IssueAssignee.tenant_id == tenant_id).delete(synchronize_session=False)
+        db.query(Issue).filter(Issue.tenant_id == tenant_id).delete(synchronize_session=False)
+        db.query(ApprovalConfig).filter(ApprovalConfig.tenant_id == tenant_id).delete(synchronize_session=False)
+        db.query(TestRun).filter(TestRun.tenant_id == tenant_id).delete(synchronize_session=False)
+        db.query(ProjectMember).filter(ProjectMember.project_id == project.id).delete(synchronize_session=False)
+        db.query(Project).filter(Project.tenant_id == tenant_id).delete(synchronize_session=False)
+        db.query(Workflow).filter(Workflow.tenant_id == tenant_id).update(
+            {"is_active": False}, synchronize_session=False
+        )
+        db.flush()
+        db.query(WorkflowTransition).filter(WorkflowTransition.workflow_id == issue_wf.id).delete(synchronize_session=False)
+        db.query(WorkflowState).filter(
+            WorkflowState.workflow_id.in_([issue_wf.id, run_wf.id])
+        ).delete(synchronize_session=False)
         db.query(Workflow).filter(Workflow.tenant_id == tenant_id).delete(synchronize_session=False)
         db.query(MasterDataOption).filter(MasterDataOption.tenant_id == tenant_id).delete(synchronize_session=False)
         db.query(User).filter(User.tenant_id == tenant_id).delete(synchronize_session=False)

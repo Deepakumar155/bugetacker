@@ -54,6 +54,7 @@ export function useTransitionTestRun() {
     onSuccess: (_, variables) => {
       qc.invalidateQueries({ queryKey: queryKeys.testRuns.all });
       qc.invalidateQueries({ queryKey: queryKeys.testRuns.detail(variables.id) });
+      qc.invalidateQueries({ queryKey: queryKeys.workflows.all });
     },
   });
 }

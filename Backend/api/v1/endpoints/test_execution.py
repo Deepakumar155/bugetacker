@@ -11,6 +11,17 @@ from core.dependencies import (
     require_any_permission,
 )
 from models.user import User
+
+TEST_RUN_READ_PERMISSIONS = (
+    "admin",
+    "test_runs:read",
+    "test_runs:create",
+    "test_runs:update",
+    "test_runs:execute",
+    "test_runs:delete",
+    "test:read",
+    "test:write",
+)
 from schemas.test_execution import (
     TestRunCreate,
     TestRunUpdate,
@@ -71,7 +82,7 @@ def list_test_runs(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_any_permission("test_runs:read", "test:read", "admin")),
+    current_user: User = Depends(require_any_permission(*TEST_RUN_READ_PERMISSIONS)),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
     items, total = TestRunService.list_test_runs(
@@ -87,10 +98,11 @@ def list_test_runs(
         include_deleted=include_deleted,
         limit=limit,
         offset=offset,
+        current_user=current_user,
     )
     enriched_items = [
         TestRunResponse.model_validate(r).model_copy(
-            update={"summary": TestRunService.get_run_summary(db, r.id, tenant_id)}
+            update={"summary": TestRunService.get_run_summary(db, r.id, tenant_id, current_user=current_user)}
         )
         for r in items
     ]
@@ -106,12 +118,12 @@ def list_test_runs(
 def get_test_run(
     run_id: UUID,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_any_permission("test_runs:read", "test:read", "admin")),
+    current_user: User = Depends(require_any_permission(*TEST_RUN_READ_PERMISSIONS)),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
-    run = TestRunService.get_test_run_by_id(db, run_id, tenant_id=tenant_id)
+    run = TestRunService.get_test_run_by_id(db, run_id, tenant_id=tenant_id, current_user=current_user)
     return TestRunResponse.model_validate(run).model_copy(
-        update={"summary": TestRunService.get_run_summary(db, run.id, tenant_id)}
+        update={"summary": TestRunService.get_run_summary(db, run.id, tenant_id, current_user=current_user)}
     )
 
 
@@ -124,10 +136,10 @@ def get_test_run(
 def get_run_summary(
     run_id: UUID,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_any_permission("test_runs:read", "test:read", "admin")),
+    current_user: User = Depends(require_any_permission(*TEST_RUN_READ_PERMISSIONS)),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
-    return TestRunService.get_run_summary(db, run_id, tenant_id)
+    return TestRunService.get_run_summary(db, run_id, tenant_id, current_user=current_user)
 
 
 @router.put(
@@ -145,7 +157,7 @@ def update_test_run(
 ):
     run = TestRunService.update_test_run(db, run_id, data, current_user, tenant_id)
     return TestRunResponse.model_validate(run).model_copy(
-        update={"summary": TestRunService.get_run_summary(db, run.id, tenant_id)}
+        update={"summary": TestRunService.get_run_summary(db, run.id, tenant_id, current_user=current_user)}
     )
 
 
@@ -158,10 +170,10 @@ def update_test_run(
 def list_test_run_cases(
     run_id: UUID,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_any_permission("test_runs:read", "test_runs:execute", "test:read", "admin")),
+    current_user: User = Depends(require_any_permission(*TEST_RUN_READ_PERMISSIONS)),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
-    return TestRunService.list_run_cases(db, run_id, tenant_id)
+    return TestRunService.list_run_cases(db, run_id, tenant_id, current_user=current_user)
 
 
 @router.put(
@@ -251,7 +263,7 @@ def list_execution_results(
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_any_permission("test_runs:read", "test_runs:execute", "test_results:read", "test:read", "admin")),
+    current_user: User = Depends(require_any_permission(*TEST_RUN_READ_PERMISSIONS, "test_results:read")),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
     items, total = TestExecutionResultService.list_results(
@@ -262,6 +274,7 @@ def list_execution_results(
         execution_status_id=execution_status_id,
         limit=limit,
         offset=offset,
+        current_user=current_user,
     )
     return PaginatedExecutionResultsResponse(total=total, limit=limit, offset=offset, items=items)
 
@@ -276,10 +289,10 @@ def get_execution_result(
     run_id: UUID,
     result_id: UUID,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_any_permission("test_runs:read", "test_runs:execute", "test_results:read", "test:read", "admin")),
+    current_user: User = Depends(require_any_permission(*TEST_RUN_READ_PERMISSIONS, "test_results:read")),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
-    return TestExecutionResultService.get_result_by_id(db, result_id, tenant_id)
+    return TestExecutionResultService.get_result_by_id(db, result_id, tenant_id, current_user=current_user)
 
 
 @router.put(

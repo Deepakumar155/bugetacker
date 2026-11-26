@@ -121,6 +121,10 @@ export async function addWorkflowTransition(id: string, body: Record<string, unk
   return api.post<unknown>(ENDPOINTS.workflows.transitions(id), body);
 }
 
+export async function updateWorkflowTransition(transitionId: string, body: Record<string, unknown>) {
+  return api.put<unknown>(ENDPOINTS.workflows.transitionDetail(transitionId), body);
+}
+
 export async function deleteWorkflowTransition(transitionId: string) {
   return api.delete(ENDPOINTS.workflows.transitionDetail(transitionId));
 }

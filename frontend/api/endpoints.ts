@@ -45,6 +45,7 @@ export const ENDPOINTS = {
   testCases: {
     list: '/test-cases',
     detail: (id: string) => `/test-cases/${id}`,
+    transition: (id: string) => `/test-cases/${id}/transitions`,
     steps: (id: string) => `/test-cases/${id}/steps`,
     step: (id: string, stepId: string) => `/test-cases/${id}/steps/${stepId}`,
   },

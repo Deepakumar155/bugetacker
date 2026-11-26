@@ -26,6 +26,7 @@ import {
   updateWorkflowState,
   deleteWorkflowState,
   addWorkflowTransition,
+  updateWorkflowTransition,
   deleteWorkflowTransition,
   getNotificationRules,
   createNotificationRule,
@@ -300,6 +301,17 @@ export function useAddWorkflowTransition(workflowId: string) {
   return useMutation({
     mutationFn: (body: Record<string, unknown>) =>
       addWorkflowTransition(workflowId, { ...body, workflow_id: workflowId }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.workflows.all });
+    },
+  });
+}
+
+export function useUpdateWorkflowTransition() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ transitionId, body }: { transitionId: string; body: Record<string, unknown> }) =>
+      updateWorkflowTransition(transitionId, body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.workflows.all });
     },

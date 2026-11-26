@@ -248,6 +248,7 @@ def _create_issue_direct(
         severity_id=overrides.get("severity_id", None),
         steps_to_reproduce=overrides.get("steps_to_reproduce", None),
         parent_issue_id=overrides.get("parent_issue_id", None),
+        assignee_id=overrides.get("assignee_id", None),
     )
     return IssueService.create_issue(
         db=db,
@@ -795,6 +796,7 @@ class TestIssueComments:
             db_session, test_tenant.id, test_project["id"],
             roles_and_users["admin_user"], global_master_data, issue_workflow,
             title="Comment Author Update",
+            assignee_id=roles_and_users["dev_user"].id,
         )
         comment = IssueCommentService.create_comment(
             db=db_session,
@@ -821,6 +823,7 @@ class TestIssueComments:
             db_session, test_tenant.id, test_project["id"],
             roles_and_users["admin_user"], global_master_data, issue_workflow,
             title="Comment Non-Author Rejected",
+            assignee_id=roles_and_users["dev_user"].id,
         )
         comment = IssueCommentService.create_comment(
             db=db_session,
@@ -847,6 +850,7 @@ class TestIssueComments:
             db_session, test_tenant.id, test_project["id"],
             roles_and_users["admin_user"], global_master_data, issue_workflow,
             title="Comment Delete Test",
+            assignee_id=roles_and_users["dev_user"].id,
         )
         comment = IssueCommentService.create_comment(
             db=db_session,
@@ -1010,6 +1014,7 @@ class TestIssueAPI:
             db_session, test_tenant.id, test_project["id"],
             roles_and_users["admin_user"], global_master_data, issue_workflow,
             title="GET Endpoint Issue",
+            assignee_id=roles_and_users["dev_user"].id,
         )
         client = _make_client(roles_and_users["dev_user"], test_tenant.id)
         response = client.get(f"/api/v1/issues/{issue.id}")
@@ -1313,6 +1318,7 @@ class TestIssueAPI:
                     "steps_to_reproduce": "Steps",
                     "project_id": str(test_project["id"]),
                     "workflow_id": str(bug_workflow.id),
+                    "assignee_id": str(dev_user.id),
                 },
             )
             assert create_resp.status_code == 201

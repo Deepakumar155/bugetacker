@@ -1,11 +1,16 @@
 import uuid
 from datetime import date
 from typing import Optional, List
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from core.database import get_db
-from core.dependencies import get_current_user, get_current_tenant_id, require_any_permission
+from core.dependencies import (
+    get_current_user,
+    get_current_tenant_id,
+    require_active_role,
+    require_any_permission,
+)
 from models.user import User
 from schemas.time_log import (
     TimesheetGenerateRequest,
@@ -92,9 +97,14 @@ def list_timesheets(
 )
 def list_pending_approvals(
     tenant_id: uuid.UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_any_permission(*TIMESHEET_APPROVE_PERMISSIONS)),
+    current_user: User = Depends(require_active_role),
     db: Session = Depends(get_db),
 ):
+    if not TimesheetService._is_timesheet_approver(current_user, tenant_id, db):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Permission denied: You need 'Approve & Reject Timesheets' permission or an assigned timesheet approval rule to view pending approvals.",
+        )
     return TimesheetService.list_pending_approvals(tenant_id, current_user, db)
 
 
@@ -136,7 +146,7 @@ def submit_timesheet(
 def approve_timesheet(
     timesheet_id: uuid.UUID,
     tenant_id: uuid.UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_any_permission(*TIMESHEET_APPROVE_PERMISSIONS)),
+    current_user: User = Depends(require_active_role),
     db: Session = Depends(get_db),
 ):
     return TimesheetService.approve_timesheet(timesheet_id, tenant_id, current_user, db)
@@ -151,7 +161,7 @@ def reject_timesheet(
     timesheet_id: uuid.UUID,
     data: TimesheetRejectRequest,
     tenant_id: uuid.UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_any_permission(*TIMESHEET_APPROVE_PERMISSIONS)),
+    current_user: User = Depends(require_active_role),
     db: Session = Depends(get_db),
 ):
     return TimesheetService.reject_timesheet(timesheet_id, tenant_id, current_user, data.reason, db)

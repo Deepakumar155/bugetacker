@@ -5,10 +5,11 @@ Provides real-time KPIs, defect density, velocity, test execution metrics, and t
 import uuid
 from typing import Optional, List, Dict, Any
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from sqlalchemy import func, text, and_
 
+from core.access_scope import apply_issue_visibility_filter, get_accessible_project_ids
 from core.database import get_db
 from core.dependencies import get_current_tenant_id, require_any_permission
 from models.user import User
@@ -39,6 +40,12 @@ def get_analytics_overview(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
+    allowed_project_ids = get_accessible_project_ids(db, current_user, tenant_id)
+    if allowed_project_ids is not None and project_id is not None and project_id not in allowed_project_ids:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: You are not assigned to this project.",
+        )
 
     # 1. Base Issue Query
     issue_query = db.query(Issue).filter(
@@ -47,6 +54,8 @@ def get_analytics_overview(
     )
     if project_id:
         issue_query = issue_query.filter(Issue.project_id == project_id)
+    if allowed_project_ids is not None:
+        issue_query = apply_issue_visibility_filter(issue_query, db, current_user, tenant_id)
 
     total_issues = issue_query.count()
 
@@ -105,18 +114,31 @@ def get_analytics_overview(
     reopen_rate = round((reopened_count / closed_count * 100), 1) if closed_count > 0 else 0.0
 
     # 2. Test Execution Runs & Results
-    run_query = db.query(TestRun).filter(
-        TestRun.tenant_id == tenant_id,
-        TestRun.created_at >= cutoff_date
-    )
-    if project_id:
-        run_query = run_query.filter(TestRun.project_id == project_id)
-    total_runs = run_query.count()
+    if allowed_project_ids is not None and not allowed_project_ids:
+        total_runs = 0
+        results = []
+    else:
+        run_query = db.query(TestRun).filter(
+            TestRun.tenant_id == tenant_id,
+            TestRun.created_at >= cutoff_date
+        )
+        if project_id:
+            run_query = run_query.filter(TestRun.project_id == project_id)
+        elif allowed_project_ids is not None:
+            run_query = run_query.filter(TestRun.project_id.in_(allowed_project_ids))
+        total_runs = run_query.count()
 
-    results = db.query(TestExecutionResult).filter(
-        TestExecutionResult.tenant_id == tenant_id,
-        TestExecutionResult.created_at >= cutoff_date
-    ).all()
+        exec_query = db.query(TestExecutionResult).join(
+            TestRun, TestExecutionResult.test_run_id == TestRun.id
+        ).filter(
+            TestExecutionResult.tenant_id == tenant_id,
+            TestExecutionResult.created_at >= cutoff_date
+        )
+        if project_id:
+            exec_query = exec_query.filter(TestRun.project_id == project_id)
+        elif allowed_project_ids is not None:
+            exec_query = exec_query.filter(TestRun.project_id.in_(allowed_project_ids))
+        results = exec_query.all()
     total_executions = len(results)
     passed_executions = sum(1 for r in results if "PASS" in mdo_dict.get(r.execution_status_id, "").upper())
     failed_executions = sum(1 for r in results if "FAIL" in mdo_dict.get(r.execution_status_id, "").upper())
@@ -124,14 +146,35 @@ def get_analytics_overview(
     test_pass_rate = round((passed_executions / total_executions * 100), 1) if total_executions > 0 else 0.0
 
     # 3. Time Logs Analytics
-    tlog_query = db.query(TimeLog).filter(
-        TimeLog.tenant_id == tenant_id,
-        TimeLog.spent_date >= cutoff_date.date()
-    )
-    if project_id:
-        tlog_query = tlog_query.filter(TimeLog.project_id == project_id)
+    if allowed_project_ids is not None and not allowed_project_ids:
+        time_logs = []
+    else:
+        tlog_query = db.query(TimeLog).filter(
+            TimeLog.tenant_id == tenant_id,
+            TimeLog.spent_date >= cutoff_date.date()
+        )
+        if project_id:
+            tlog_query = tlog_query.filter(TimeLog.project_id == project_id)
+        elif allowed_project_ids is not None:
+            tlog_query = tlog_query.filter(TimeLog.project_id.in_(allowed_project_ids))
 
-    time_logs = tlog_query.all()
+        time_logs = tlog_query.all()
+        if allowed_project_ids is not None and time_logs:
+            tl_issue_ids = {tl.issue_id for tl in time_logs if tl.issue_id}
+            visible_tl_issue_ids = (
+                {
+                    row[0]
+                    for row in apply_issue_visibility_filter(
+                        db.query(Issue.id).filter(Issue.tenant_id == tenant_id, Issue.id.in_(tl_issue_ids)),
+                        db,
+                        current_user,
+                        tenant_id,
+                    ).all()
+                }
+                if tl_issue_ids
+                else set()
+            )
+            time_logs = [tl for tl in time_logs if not tl.issue_id or tl.issue_id in visible_tl_issue_ids]
     total_logged_hours = sum((float(tl.hours) for tl in time_logs), 0.0)
 
     # Activity breakdown
@@ -146,10 +189,15 @@ def get_analytics_overview(
     ]
 
     # 4. Project Health Breakdown
-    projects_query = db.query(Project).filter(Project.tenant_id == tenant_id, Project.is_active == True)
-    if project_id:
-        projects_query = projects_query.filter(Project.id == project_id)
-    projects_list = projects_query.all()
+    if allowed_project_ids is not None and not allowed_project_ids:
+        projects_list = []
+    else:
+        projects_query = db.query(Project).filter(Project.tenant_id == tenant_id, Project.is_active == True)
+        if project_id:
+            projects_query = projects_query.filter(Project.id == project_id)
+        elif allowed_project_ids is not None:
+            projects_query = projects_query.filter(Project.id.in_(allowed_project_ids))
+        projects_list = projects_query.all()
 
     project_health = []
     for p in projects_list:

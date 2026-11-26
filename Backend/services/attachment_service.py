@@ -18,6 +18,14 @@ from core.s3 import (
     generate_presigned_download_url,
     delete_s3_object,
 )
+from core.access_scope import (
+    can_access_issue,
+    ensure_issue_access,
+    ensure_project_access,
+    get_accessible_project_ids,
+    is_workspace_admin,
+)
+from models.issue import Issue
 from models.user import User
 from models.attachment import Attachment
 from schemas.attachment import (
@@ -63,20 +71,24 @@ class AttachmentService:
         tenant_id: UUID,
         issue_id: Optional[UUID] = None,
         test_execution_result_id: Optional[UUID] = None,
+        current_user: Optional[User] = None,
     ):
         if issue_id:
-            row = db.execute(
-                text("SELECT id FROM issues WHERE id = :i AND tenant_id = :t AND is_deleted = false"),
-                {"i": str(issue_id), "t": str(tenant_id)},
-            ).fetchone()
-            if not row:
+            issue = (
+                db.query(Issue)
+                .filter(Issue.id == issue_id, Issue.tenant_id == tenant_id, Issue.is_deleted == False)
+                .first()
+            )
+            if not issue:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail=f"Issue {issue_id} not found in this tenant",
                 )
+            if current_user is not None:
+                ensure_issue_access(db, current_user, tenant_id, issue)
         elif test_execution_result_id:
             row = db.execute(
-                text("SELECT id FROM test_execution_results WHERE id = :r AND tenant_id = :t"),
+                text("SELECT id, project_id FROM test_execution_results WHERE id = :r AND tenant_id = :t"),
                 {"r": str(test_execution_result_id), "t": str(tenant_id)},
             ).fetchone()
             if not row:
@@ -84,6 +96,8 @@ class AttachmentService:
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail=f"Test execution result {test_execution_result_id} not found in this tenant",
                 )
+            if current_user is not None:
+                ensure_project_access(db, current_user, tenant_id, row[1])
         else:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -111,9 +125,9 @@ class AttachmentService:
                 detail=f"MIME type '{data.mime_type}' is not permitted for attachments",
             )
 
-        # 3. Validate target entity exists in tenant
+        # 3. Validate target entity exists in tenant & user has record-level access
         AttachmentService._validate_target(
-            db, tenant_id, data.issue_id, data.test_execution_result_id
+            db, tenant_id, data.issue_id, data.test_execution_result_id, current_user=current_user
         )
 
         # 4. Generate S3 key
@@ -159,12 +173,22 @@ class AttachmentService:
         db: Session,
         attachment_id: UUID,
         tenant_id: UUID,
+        current_user: Optional[User] = None,
     ) -> AttachmentResponse:
         attachment = AttachmentRepository.get_by_id(db, attachment_id, tenant_id=tenant_id)
         if not attachment:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Attachment {attachment_id} not found",
+            )
+
+        if current_user is not None:
+            AttachmentService._validate_target(
+                db,
+                tenant_id,
+                issue_id=attachment.issue_id,
+                test_execution_result_id=attachment.test_execution_result_id,
+                current_user=current_user,
             )
 
         # Generate presigned download URL
@@ -187,15 +211,60 @@ class AttachmentService:
         test_execution_result_id: Optional[UUID] = None,
         limit: int = 50,
         offset: int = 0,
+        current_user: Optional[User] = None,
     ) -> Tuple[List[AttachmentResponse], int]:
-        items, total = AttachmentRepository.list_by_target(
-            db=db,
-            tenant_id=tenant_id,
-            issue_id=issue_id,
-            test_execution_result_id=test_execution_result_id,
-            limit=limit,
-            offset=offset,
-        )
+        if current_user is not None and (issue_id is not None or test_execution_result_id is not None):
+            AttachmentService._validate_target(
+                db,
+                tenant_id,
+                issue_id=issue_id,
+                test_execution_result_id=test_execution_result_id,
+                current_user=current_user,
+            )
+            items, total = AttachmentRepository.list_by_target(
+                db=db,
+                tenant_id=tenant_id,
+                issue_id=issue_id,
+                test_execution_result_id=test_execution_result_id,
+                limit=limit,
+                offset=offset,
+            )
+        elif current_user is not None and not is_workspace_admin(current_user):
+            all_items, _ = AttachmentRepository.list_by_target(
+                db=db,
+                tenant_id=tenant_id,
+                limit=1000,
+                offset=0,
+            )
+            allowed_projects = get_accessible_project_ids(db, current_user, tenant_id)
+            accessible_items = []
+            for att in all_items:
+                if att.issue_id:
+                    iss = (
+                        db.query(Issue)
+                        .filter(Issue.id == att.issue_id, Issue.tenant_id == tenant_id, Issue.is_deleted == False)
+                        .first()
+                    )
+                    if iss and can_access_issue(db, current_user, tenant_id, iss):
+                        accessible_items.append(att)
+                elif att.test_execution_result_id and allowed_projects:
+                    row = db.execute(
+                        text("SELECT project_id FROM test_execution_results WHERE id = :r AND tenant_id = :t"),
+                        {"r": str(att.test_execution_result_id), "t": str(tenant_id)},
+                    ).fetchone()
+                    if row and row[0] in allowed_projects:
+                        accessible_items.append(att)
+            total = len(accessible_items)
+            items = accessible_items[offset:offset + limit]
+        else:
+            items, total = AttachmentRepository.list_by_target(
+                db=db,
+                tenant_id=tenant_id,
+                issue_id=issue_id,
+                test_execution_result_id=test_execution_result_id,
+                limit=limit,
+                offset=offset,
+            )
         response_items: List[AttachmentResponse] = []
         for att in items:
             download_url = generate_presigned_download_url(

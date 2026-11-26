@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import Alert from '@mui/material/Alert';
 import Avatar from '@mui/material/Avatar';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -370,6 +371,11 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
 
   const resolvedProjectName = displayIssue?.project_name || projectName;
   const resolved = isIssueResolved(displayIssue);
+  const isClosed = Boolean(
+    displayIssue &&
+      ((displayIssue.status_category ?? '').toUpperCase() === 'CLOSED' ||
+        (displayIssue.status_name ?? '').toUpperCase() === 'CLOSED'),
+  );
 
   return (
     <>
@@ -421,7 +427,7 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
             </Box>
           </Box>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}>
-            {canUpdate && displayIssue && (
+            {canUpdate && displayIssue && !isClosed && (
               <Button
                 size="small"
                 variant="outlined"
@@ -463,6 +469,11 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
               gap: 1.25,
             }}
           >
+            {isClosed && (
+              <Alert severity="info" sx={{ py: 0.5 }}>
+                This item is Closed (read-only). Reopen it within the grace period to edit details or log time.
+              </Alert>
+            )}
             {/* Visual Workflow Stepper */}
             {sortedStates.length > 0 && (
               <Box>
@@ -547,15 +558,21 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
                       const isTerminalSuccess =
                         toState?.state_category === 'RESOLVED' || toState?.state_category === 'CLOSED';
                       const isPendingThisApproval = Boolean(t.requires_approval && t.has_pending_approval);
+                      const isRoleRestricted = t.is_allowed === false;
                       const stepChainSummary =
                         t.approval_steps && t.approval_steps.length > 0
                           ? ` — Requires approval: ${t.approval_steps
-                              .map((s) => `Step ${s.step_order} (${s.approver_roles.join(', ')})`)
+                              .map((s) => {
+                                const targets = [...(s.approver_roles ?? []), ...(s.approver_users ?? [])];
+                                return `Step ${s.step_order} (${targets.join(', ')})`;
+                              })
                               .join(' → ')}`
                           : t.requires_approval
                           ? ' — Requires approval'
                           : '';
-                      const tooltipTitle = `Move from "${currentStateObj?.name ?? displayIssue.status_name ?? 'current'}" to "${toState?.name ?? 'next stage'}"${stepChainSummary}${isPendingThisApproval ? ' (Approval pending)' : ''}`;
+                      const tooltipTitle = isRoleRestricted
+                        ? `Restricted to role(s): ${t.allowed_roles?.join(', ') || 'Authorized roles'}`
+                        : `Move from "${currentStateObj?.name ?? displayIssue.status_name ?? 'current'}" to "${toState?.name ?? 'next stage'}"${stepChainSummary}${isPendingThisApproval ? ' (Approval pending)' : ''}`;
                       return (
                         <Tooltip key={t.id} title={tooltipTitle}>
                           <span>
@@ -564,12 +581,13 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
                               variant={isBackward ? 'outlined' : 'contained'}
                               color={isBackward ? 'warning' : isTerminalSuccess ? 'success' : 'primary'}
                               disabled={
+                                isRoleRestricted ||
                                 transitionMutation.isPending ||
                                 requestApprovalMutation.isPending ||
                                 isPendingThisApproval
                               }
                               startIcon={
-                                t.requires_approval ? (
+                                isRoleRestricted || t.requires_approval ? (
                                   <LockOutlinedIcon sx={{ fontSize: 14 }} />
                                 ) : isBackward ? (
                                   <ReplayIcon sx={{ fontSize: 15 }} />
@@ -1150,7 +1168,7 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
                       </Typography>
                     </Typography>
                   </Box>
-                  {canLogTime && (
+                  {canLogTime && !isClosed && (
                     <Button
                       variant="contained"
                       size="small"
@@ -1160,6 +1178,11 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
                     >
                       Log Time
                     </Button>
+                  )}
+                  {canLogTime && isClosed && (
+                    <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
+                      Reopen item to log time
+                    </Typography>
                   )}
                 </Box>
 
@@ -1178,7 +1201,7 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
                 <Box sx={{ textAlign: 'center', py: 4 }}>
                   <AccessTimeOutlinedIcon sx={{ fontSize: 32, color: 'text.disabled', mb: 1 }} />
                   <Typography sx={{ fontSize: 13.5, color: 'text.secondary' }}>No work time logged on this bug yet.</Typography>
-                  {canLogTime && (
+                  {canLogTime && !isClosed && (
                     <Button
                       variant="outlined"
                       size="small"

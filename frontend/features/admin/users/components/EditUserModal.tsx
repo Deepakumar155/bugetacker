@@ -24,7 +24,7 @@ interface Props {
 export default function EditUserModal({ user, open, onClose }: Props) {
   const toast = useToast();
   const queryClient = useQueryClient();
-  const { data: roles = [] } = useRoles();
+  const { data: roles = [] } = useRoles({ enabled: open });
 
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
@@ -90,7 +90,7 @@ export default function EditUserModal({ user, open, onClose }: Props) {
         <Autocomplete
           size="small"
           options={roles}
-          getOptionLabel={(r) => r.role_name}
+          getOptionLabel={(r) => r?.role_name ?? ''}
           value={selectedRole}
           onChange={(_, val) => setSelectedRole(val)}
           renderInput={(params) => <TextField {...params} label="Role" />}

@@ -126,7 +126,11 @@ export default function TestCasesPanel({
 
   const eligibleVisibleCases = useMemo(() => {
     const targetProj = activeSelectionProjectId || testCases[0]?.project_id || '';
-    return targetProj ? testCases.filter((tc) => !tc.project_id || tc.project_id === targetProj) : testCases;
+    return testCases.filter(
+      (tc) =>
+        tc.state_category !== 'CLOSED' &&
+        (targetProj ? !tc.project_id || tc.project_id === targetProj : true),
+    );
   }, [testCases, activeSelectionProjectId]);
 
   const allEligibleSelected =
@@ -366,6 +370,9 @@ export default function TestCasesPanel({
                 <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary' }}>
                   Title
                 </TableCell>
+                <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 130 }}>
+                  Status
+                </TableCell>
                 <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', minWidth: 220 }}>
                   Project / Sprint / Module
                 </TableCell>
@@ -386,7 +393,7 @@ export default function TestCasesPanel({
             <TableBody>
               {testCases.length === 0 && !isLoading ? (
                 <TableRow>
-                  <TableCell colSpan={canCreateRun ? 7 : 6} sx={{ borderBottom: 0 }}>
+                  <TableCell colSpan={canCreateRun ? 8 : 7} sx={{ borderBottom: 0 }}>
                     <EmptyState
                       title="No test cases found"
                       description="Create a test case or adjust your Project / Sprint / Module filter"
@@ -417,7 +424,13 @@ export default function TestCasesPanel({
                           sx={{ py: 1.5, px: 1 }}
                           onClick={(e) => e.stopPropagation()}
                         >
-                          {isOtherProject ? (
+                          {tc.state_category === 'CLOSED' ? (
+                            <Tooltip title="Deprecated test cases cannot be added to a test run">
+                              <span>
+                                <Checkbox size="small" disabled checked={false} />
+                              </span>
+                            </Tooltip>
+                          ) : isOtherProject ? (
                             <Tooltip title="Test runs can only include cases from one project">
                               <span>
                                 <Checkbox size="small" disabled checked={false} />
@@ -452,6 +465,33 @@ export default function TestCasesPanel({
                             {tc.description}
                           </Typography>
                         )}
+                      </TableCell>
+                      <TableCell sx={{ py: 1.5 }}>
+                        <Chip
+                          size="small"
+                          variant="outlined"
+                          label={
+                            <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
+                              <Box
+                                sx={{
+                                  width: 7,
+                                  height: 7,
+                                  borderRadius: '50%',
+                                  bgcolor: tc.state_color || '#6B7280',
+                                  flexShrink: 0,
+                                }}
+                              />
+                              <span>{tc.state_name || 'Draft'}</span>
+                            </Box>
+                          }
+                          sx={{
+                            fontSize: 11.5,
+                            fontWeight: 600,
+                            height: 24,
+                            borderColor: tc.state_color || 'divider',
+                            color: 'text.primary',
+                          }}
+                        />
                       </TableCell>
                       <TableCell sx={{ py: 1.5 }}>
                         <Box sx={{ display: 'grid', gap: 0.5 }}>

@@ -20,6 +20,7 @@ import MuiButton from '@mui/material/Button';
 import AddIcon from '@mui/icons-material/Add';
 import ClearIcon from '@mui/icons-material/Clear';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
+import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import SprintOutlinedIcon from '@mui/icons-material/DirectionsRunOutlined';
 import FlagOutlinedIcon from '@mui/icons-material/FlagOutlined';
 import ViewModuleOutlinedIcon from '@mui/icons-material/ViewModuleOutlined';
@@ -258,6 +259,9 @@ export default function TestRunsPanel({
                 runs.map((run) => {
                   const statusLabel = run.status || 'Planned';
                   const statusColor = run.status_color || '#6366f1';
+                  const isTerminal = ['completed', 'closed', 'aborted'].includes(
+                    statusLabel.toLowerCase(),
+                  );
                   const summary = run.summary;
                   const scopeContainer = run.milestone_name || run.sprint_name;
                   const isMs = Boolean(run.milestone_name);
@@ -375,14 +379,21 @@ export default function TestRunsPanel({
                       <TableCell sx={{ py: 1.5 }}>
                         <Button
                           size="small"
-                          startIcon={<PlayArrowIcon />}
+                          variant={isTerminal || !canExecuteRun ? 'outlined' : 'contained'}
+                          startIcon={
+                            isTerminal || !canExecuteRun ? (
+                              <VisibilityOutlinedIcon />
+                            ) : (
+                              <PlayArrowIcon />
+                            )
+                          }
                           onClick={(e) => {
                             e.stopPropagation();
                             setSelectedRun(run);
                           }}
                           sx={{ py: 0.5, px: 1.5, fontSize: 12 }}
                         >
-                          {canExecuteRun ? 'Execute' : 'View'}
+                          {isTerminal || !canExecuteRun ? 'View' : 'Execute'}
                         </Button>
                       </TableCell>
                     </TableRow>

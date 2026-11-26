@@ -46,6 +46,7 @@ interface ProjectModulesTabProps {
   testCases: TestCase[];
   statuses: ProjectMetaOption[];
   members: TenantUser[];
+  canManage?: boolean;
 }
 
 export default function ProjectModulesTab({
@@ -58,6 +59,7 @@ export default function ProjectModulesTab({
   testCases,
   statuses,
   members,
+  canManage = false,
 }: ProjectModulesTabProps) {
   const [search, setSearch] = useState('');
   const [iterationFilter, setIterationFilter] = useState('all');
@@ -172,21 +174,23 @@ export default function ProjectModulesTab({
       <SectionCard
         title="Project Modules"
         action={
-          <Button
-            size="small"
-            variant="contained"
-            startIcon={<AddIcon fontSize="small" />}
-            onClick={() => setAddOpen(true)}
-            sx={{
-              textTransform: 'none',
-              borderRadius: '8px',
-              bgcolor: '#5B45F5',
-              '&:hover': { bgcolor: '#4B36E0' },
-              whiteSpace: 'nowrap',
-            }}
-          >
-            Add Module
-          </Button>
+          canManage ? (
+            <Button
+              size="small"
+              variant="contained"
+              startIcon={<AddIcon fontSize="small" />}
+              onClick={() => setAddOpen(true)}
+              sx={{
+                textTransform: 'none',
+                borderRadius: '8px',
+                bgcolor: '#5B45F5',
+                '&:hover': { bgcolor: '#4B36E0' },
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Add Module
+            </Button>
+          ) : undefined
         }
       >
         <Stack
@@ -263,7 +267,9 @@ export default function ProjectModulesTab({
                   <TableCell sx={{ fontWeight: 700, textAlign: 'center' }}>Open Issues</TableCell>
                   <TableCell sx={{ fontWeight: 700 }}>Status</TableCell>
                   <TableCell sx={{ fontWeight: 700 }}>Created On</TableCell>
-                  <TableCell sx={{ fontWeight: 700, textAlign: 'right' }}>Actions</TableCell>
+                  {canManage && (
+                    <TableCell sx={{ fontWeight: 700, textAlign: 'right' }}>Actions</TableCell>
+                  )}
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -318,18 +324,20 @@ export default function ProjectModulesTab({
                       <TableCell sx={{ fontSize: 12.5, color: 'text.secondary' }}>
                         {formatShortDate(mod.created_at)}
                       </TableCell>
-                      <TableCell align="right">
-                        <Tooltip title="Edit module">
-                          <IconButton size="small" onClick={() => setEditingMod(mod)}>
-                            <EditOutlinedIcon fontSize="small" />
-                          </IconButton>
-                        </Tooltip>
-                        <Tooltip title="Delete module">
-                          <IconButton size="small" color="error" onClick={() => setDeletingMod(mod)}>
-                            <DeleteOutlinedIcon fontSize="small" />
-                          </IconButton>
-                        </Tooltip>
-                      </TableCell>
+                      {canManage && (
+                        <TableCell align="right">
+                          <Tooltip title="Edit module">
+                            <IconButton size="small" onClick={() => setEditingMod(mod)}>
+                              <EditOutlinedIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                          <Tooltip title="Delete module">
+                            <IconButton size="small" color="error" onClick={() => setDeletingMod(mod)}>
+                              <DeleteOutlinedIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        </TableCell>
+                      )}
                     </TableRow>
                   );
                 })}

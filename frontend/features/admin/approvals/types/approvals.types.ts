@@ -3,11 +3,22 @@ export interface ApprovalRoleSummary {
   role_name: string;
 }
 
+export interface ApprovalUserSummary {
+  id: string;
+  name: string;
+  email: string;
+}
+
+export type ApproverTargetType = 'ROLE' | 'USER';
+
 export interface ApprovalStep {
   step_order: number;
+  approver_type?: ApproverTargetType;
   rule_type: 'ANY' | 'ALL';
   approver_role_ids: string[];
   approver_roles: ApprovalRoleSummary[];
+  approver_user_ids?: string[];
+  approver_users?: ApprovalUserSummary[];
 }
 
 export interface ApprovalConfig {
@@ -17,6 +28,8 @@ export interface ApprovalConfig {
   event_name: string;
   approver_role_ids: string[];
   approver_roles: ApprovalRoleSummary[];
+  approver_user_ids?: string[];
+  approver_users?: ApprovalUserSummary[];
   approval_steps?: ApprovalStep[];
   require_all: boolean;
   min_approvals: number;
@@ -62,10 +75,13 @@ export interface ApprovalConfigCreateValues {
   entity_type: string;
   event_name: string;
   approver_role_ids: string[];
+  approver_user_ids?: string[];
   approval_steps?: Array<{
     step_order: number;
+    approver_type?: ApproverTargetType;
     rule_type: 'ANY' | 'ALL';
     approver_role_ids: string[];
+    approver_user_ids?: string[];
   }>;
   require_all: boolean;
   min_approvals: number;

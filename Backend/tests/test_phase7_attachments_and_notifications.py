@@ -478,6 +478,19 @@ class TestAttachments:
         assert exc.value.status_code == 404
 
     def test_delete_attachment_by_uploader(self, db_session, test_tenant, sample_issue, roles_and_users):
+        db_session.execute(
+            text(
+                "INSERT INTO issue_assignees (id, tenant_id, issue_id, user_id) "
+                "VALUES (:id, :t, :i, :u) ON CONFLICT DO NOTHING"
+            ),
+            {
+                "id": str(uuid.uuid4()),
+                "t": str(test_tenant.id),
+                "i": str(sample_issue),
+                "u": str(roles_and_users["member_user"].id),
+            },
+        )
+        db_session.commit()
         intent = AttachmentUploadIntent(
             file_name="delete_me.txt",
             file_size_bytes=100,

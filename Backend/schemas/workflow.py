@@ -120,6 +120,8 @@ class WorkflowTransitionCreate(WorkflowTransitionBase):
 
 class WorkflowTransitionUpdate(BaseModel):
     name: Optional[str] = Field(None, min_length=1, max_length=50)
+    from_state_id: Optional[UUID] = None
+    to_state_id: Optional[UUID] = None
     allowed_roles: Optional[List[str]] = None
     required_fields: Optional[List[str]] = None
     requires_approval: Optional[bool] = None
@@ -138,6 +140,7 @@ class WorkflowTransitionResponse(BaseModel):
     required_fields: List[str]
     requires_approval: bool
     approval_rules: Dict[str, Any]
+    is_allowed: bool = True
     created_at: datetime
 
 

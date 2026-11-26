@@ -118,7 +118,7 @@ export default function ProjectDetailDrawer({ project, open, onClose, onEditProj
     queryFn: async () => {
       const res = await getIssues({ project_id: projectId });
       const d = res as Record<string, unknown>;
-      return ((d.items ?? d.data ?? []) as any[]) ?? [];
+      return (d.items ?? d.data ?? []) as any[];
     },
     enabled: Boolean(projectId) && open && canReadIssues,
   });
@@ -129,7 +129,7 @@ export default function ProjectDetailDrawer({ project, open, onClose, onEditProj
     queryFn: async () => {
       const res = await getTestCases({ project_id: projectId });
       const d = res as Record<string, unknown>;
-      return ((d.items ?? d.data ?? []) as any[]) ?? [];
+      return (d.items ?? d.data ?? []) as any[];
     },
     enabled: Boolean(projectId) && open && canReadTestCases,
   });

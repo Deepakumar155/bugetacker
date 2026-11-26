@@ -360,7 +360,7 @@ export default function CreateIssueModal({ open, onClose, defaultProjectId, defa
           options={assignmentOptions}
           value={selectedAssignments}
           groupBy={(opt) => opt.group}
-          getOptionLabel={(opt) => opt.label}
+          getOptionLabel={(opt) => opt?.label ?? ''}
           isOptionEqualToValue={(opt, val) => opt.key === val.key}
           filterOptions={(opts, state) => {
             const q = state.inputValue.trim().toLowerCase();
@@ -444,7 +444,7 @@ export default function CreateIssueModal({ open, onClose, defaultProjectId, defa
               {...params}
               label="Assigned To"
               placeholder={selectedAssignments.length === 0 ? 'Assign people and/or teams...' : 'Add more people or teams...'}
-              helperText="Select multiple people, multiple teams, or combine teams with people."
+              helperText="Only assigned people/teams, the reporter, project owner, and admins can see or act on this issue. Leave empty to keep it visible only to reporter, project owner, and admins."
             />
           )}
         />

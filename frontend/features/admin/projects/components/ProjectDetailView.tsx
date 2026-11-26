@@ -27,6 +27,8 @@ import { useIssues } from '@/features/admin/issues/hooks/useIssues';
 import type { Issue } from '@/features/admin/issues/types/issues.types';
 import { useTestCases } from '@/features/admin/test-management/hooks/useTestCases';
 import type { TestCase } from '@/features/admin/test-management/types/test-management.types';
+import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
+import { PERMISSIONS } from '@/lib/permissions';
 import { useUsers } from '@/features/admin/users/hooks/useUsers';
 import type { TenantUser } from '@/features/admin/users/types/users.types';
 import { getInitials } from '@/lib/utils';
@@ -72,13 +74,20 @@ export default function ProjectDetailView() {
   const [selectedIterationLabel, setSelectedIterationLabel] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
 
+  const { canAny } = useTenantPermissions();
+  const canManageProject = canAny(PERMISSIONS.projectsManage);
+  const canEditProject = canManageProject;
+  const canViewUsers = canAny(PERMISSIONS.usersView);
+  const canViewIssues = canAny(PERMISSIONS.issuesView);
+  const canViewTestCases = canAny(PERMISSIONS.testCasesView);
+
   const { data: project, isLoading: loadingProject, isError } = useProject(projectId || null);
   const { data: metaOptions } = useProjectMetaOptions();
   const isWaterfall = isWaterfallMethodology(project?.methodology_name);
 
   const { data: usersData } = useUsers(
     { page: 1, limit: 100, search: '', role: 'all', status: 'all' },
-    { enabled: Boolean(projectId) },
+    { enabled: Boolean(projectId) && canViewUsers },
   );
 
   const { data: sprintsData } = useQuery({
@@ -101,12 +110,12 @@ export default function ProjectDetailView() {
 
   const { data: issuesData } = useIssues(
     { page: 1, limit: 100, search: '', project_id: projectId },
-    { enabled: Boolean(projectId) },
+    { enabled: Boolean(projectId) && canViewIssues },
   );
 
   const { data: testCasesData } = useTestCases(
     { project_id: projectId, limit: 100 },
-    { enabled: Boolean(projectId) },
+    { enabled: Boolean(projectId) && canViewTestCases },
   );
 
   const allUsers = usersData?.items ?? EMPTY_USERS;
@@ -117,10 +126,24 @@ export default function ProjectDetailView() {
   const testCases = (testCasesData?.items as TestCase[] | undefined) ?? EMPTY_TEST_CASES;
   const statuses = metaOptions?.statuses ?? EMPTY_STATUSES;
 
+  const directoryUsers = useMemo<TenantUser[]>(() => {
+    if (allUsers.length > 0) return allUsers;
+    return (metaOptions?.users ?? []).map((u) => ({
+      id: u.id,
+      firstName: u.name.split(' ')[0] ?? u.name,
+      lastName: u.name.split(' ').slice(1).join(' '),
+      name: u.name,
+      email: u.email ?? '',
+      role: 'Member',
+      isActive: true,
+      createdAt: '',
+    }));
+  }, [allUsers, metaOptions?.users]);
+
   const members = useMemo(() => {
     const idSet = new Set(project?.team_member_ids ?? []);
-    return allUsers.filter((u) => idSet.has(u.id));
-  }, [allUsers, project?.team_member_ids]);
+    return directoryUsers.filter((u) => idSet.has(u.id));
+  }, [directoryUsers, project?.team_member_ids]);
 
   const handleTabChange = (_: React.SyntheticEvent, nextTab: DetailTab) => {
     setActiveTab(nextTab);
@@ -309,15 +332,17 @@ export default function ProjectDetailView() {
             </Box>
           </Box>
 
-          <Button
-            variant="outlined"
-            size="small"
-            startIcon={<EditOutlinedIcon fontSize="small" />}
-            onClick={() => setEditOpen(true)}
-            sx={{ textTransform: 'none', borderRadius: '8px', flexShrink: 0 }}
-          >
-            Edit Project
-          </Button>
+          {canEditProject && (
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={<EditOutlinedIcon fontSize="small" />}
+              onClick={() => setEditOpen(true)}
+              sx={{ textTransform: 'none', borderRadius: '8px', flexShrink: 0 }}
+            >
+              Edit Project
+            </Button>
+          )}
         </Box>
       </Paper>
 
@@ -370,6 +395,7 @@ export default function ProjectDetailView() {
           members={members}
           selectedIterationId={selectedIterationId}
           onSelectIteration={handleSelectIteration}
+          canManage={canManageProject}
         />
       )}
 
@@ -384,25 +410,37 @@ export default function ProjectDetailView() {
           testCases={testCases}
           statuses={statuses}
           members={members}
+          canManage={canManageProject}
         />
       )}
 
       {activeTab === 'team' && (
-        <ProjectTeamTab project={project} members={members} allUsers={allUsers} />
+        <ProjectTeamTab
+          project={project}
+          members={members}
+          allUsers={directoryUsers}
+          canManage={canManageProject}
+        />
       )}
 
       {activeTab === 'budget' && (
-        <ProjectBudgetTab project={project} onEditProject={() => setEditOpen(true)} />
+        <ProjectBudgetTab
+          project={project}
+          onEditProject={() => setEditOpen(true)}
+          canManage={canManageProject}
+        />
       )}
 
-      <EditProjectModal
-        open={editOpen}
-        project={project}
-        onClose={() => setEditOpen(false)}
-        onUpdated={() => {
-          queryClient.invalidateQueries({ queryKey: ['projects', 'detail', project.id] });
-        }}
-      />
+      {canManageProject && (
+        <EditProjectModal
+          open={editOpen}
+          project={project}
+          onClose={() => setEditOpen(false)}
+          onUpdated={() => {
+            queryClient.invalidateQueries({ queryKey: ['projects', 'detail', project.id] });
+          }}
+        />
+      )}
     </Box>
   );
 }

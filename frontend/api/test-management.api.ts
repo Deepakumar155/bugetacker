@@ -41,6 +41,10 @@ export async function deleteTestCase(id: string) {
   return api.delete(ENDPOINTS.testCases.detail(id));
 }
 
+export async function transitionTestCase(id: string, body: Record<string, unknown>) {
+  return api.post(ENDPOINTS.testCases.transition(id), body);
+}
+
 // ---- Test Steps ----
 
 export async function getTestSteps(testCaseId: string) {

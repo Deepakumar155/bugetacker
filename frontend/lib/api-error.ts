@@ -11,6 +11,7 @@ export function getErrorMessage(error: unknown, fallback = 'Something went wrong
       return field && field !== 'body' ? `${field}: ${detail[0].msg}` : String(detail[0].msg);
     }
     if (error.response.status === 401) return 'Invalid email or password.';
+    if (error.response.status === 403) return 'You do not have permission to perform this action.';
     if (error.response.status === 429) return 'Too many attempts. Please wait a moment and try again.';
     return fallback;
   }

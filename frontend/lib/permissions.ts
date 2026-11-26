@@ -61,7 +61,7 @@ export const PERMISSIONS = {
   testRunsView: ['admin', 'test_runs:read', 'test_runs:create', 'test_runs:update', 'test_runs:execute', 'test_runs:delete', 'test:read', 'test:write'],
   testRunsCreate: ['admin', 'test_runs:create', 'test:write'],
   testRunsUpdate: ['admin', 'test_runs:update', 'test:write'],
-  testRunsExecute: ['admin', 'test_runs:execute', 'test_runs:update', 'test:write'],
+  testRunsExecute: ['admin', 'test_runs:execute', 'test:write'],
   testRunsDelete: ['admin', 'test_runs:delete', 'test:write'],
 
   teamsView: ['admin', 'team:read', 'team:create', 'team:update', 'team:delete', 'team:manage'],

@@ -36,6 +36,12 @@ export interface TestCase {
   execution_type_id?: string;
   execution_type_name?: string | null;
   status?: string;
+  workflow_id?: string;
+  workflow_name?: string | null;
+  current_state_id?: string;
+  state_name?: string | null;
+  state_color?: string | null;
+  state_category?: string | null;
   is_active?: boolean;
   estimated_duration_sec?: number;
   custom_field_values?: Record<string, any>;
@@ -80,6 +86,7 @@ export interface TestRun {
   module_name?: string | null;
   selected_case_count?: number;
   workflow_id?: string;
+  workflow_name?: string | null;
   current_state_id?: string;
   status?: string;
   status_color?: string;

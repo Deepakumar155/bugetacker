@@ -30,7 +30,13 @@ from repositories.workflow_repository import (
     WorkflowTransitionRepository,
     WorkflowApprovalRepository,
 )
-from services.workflow_service import WorkflowService, WorkflowApprovalService, WorkflowTransitionService
+from core.access_scope import ensure_project_access, ensure_issue_access
+from services.workflow_service import (
+    WorkflowService,
+    WorkflowApprovalService,
+    WorkflowTransitionService,
+    is_user_allowed_for_transition,
+)
 from services.master_data_service import (
     MasterDataService,
     FieldDefinitionService,
@@ -91,22 +97,44 @@ def _resolve_config_steps(cfg: ApprovalConfig, db: Session) -> List[Dict[str, An
         raw_steps = [
             {
                 "step_order": 1,
+                "approver_type": "ROLE",
                 "rule_type": "ALL" if cfg.require_all else "ANY",
                 "approver_role_ids": list(cfg.approver_role_ids),
+                "approver_user_ids": [],
             }
         ]
 
     all_role_uuids: List[UUID] = []
+    all_user_uuids: List[UUID] = []
     for st in raw_steps:
         for rid in (st.get("approver_role_ids") or []):
             try:
                 all_role_uuids.append(UUID(str(rid)))
             except (ValueError, TypeError):
                 pass
+        for uid in (st.get("approver_user_ids") or []):
+            try:
+                all_user_uuids.append(UUID(str(uid)))
+            except (ValueError, TypeError):
+                pass
+
     role_map: Dict[str, Role] = {}
     if all_role_uuids:
         for r in db.query(Role).filter(Role.id.in_(all_role_uuids)).all():
             role_map[str(r.id)] = r
+
+    user_map: Dict[str, User] = {}
+    if all_user_uuids:
+        for u in (
+            db.query(User)
+            .filter(
+                User.id.in_(all_user_uuids),
+                User.tenant_id == cfg.tenant_id,
+                User.is_active.is_(True),
+            )
+            .all()
+        ):
+            user_map[str(u.id)] = u
 
     resolved: List[Dict[str, Any]] = []
     for idx, st in enumerate(sorted(raw_steps, key=lambda x: int(x.get("step_order", 1))), start=1):
@@ -115,19 +143,46 @@ def _resolve_config_steps(cfg: ApprovalConfig, db: Session) -> List[Dict[str, An
             r = role_map.get(str(rid))
             if r:
                 role_objs.append(r)
-        if role_objs:
+
+        user_objs = []
+        for uid in (st.get("approver_user_ids") or []):
+            u = user_map.get(str(uid))
+            if u:
+                user_objs.append(u)
+
+        explicit_type = str(st.get("approver_type") or "").upper()
+        approver_type = explicit_type if explicit_type in ("ROLE", "USER") else (
+            "USER" if (user_objs and not role_objs) else "ROLE"
+        )
+
+        if (approver_type == "USER" and user_objs) or (approver_type == "ROLE" and role_objs):
             resolved.append(
                 {
                     "step_order": idx,
+                    "approver_type": approver_type,
                     "rule_type": str(st.get("rule_type") or "ANY").upper(),
-                    "role_ids": [r.id for r in role_objs],
-                    "role_names": [r.role_name for r in role_objs],
+                    "role_ids": [r.id for r in role_objs] if approver_type == "ROLE" else [],
+                    "role_names": [r.role_name for r in role_objs] if approver_type == "ROLE" else [],
+                    "user_ids": [u.id for u in user_objs] if approver_type == "USER" else [],
+                    "user_names": [
+                        f"{u.first_name or ''} {u.last_name or ''}".strip() or u.email
+                        for u in user_objs
+                    ] if approver_type == "USER" else [],
                 }
             )
     return resolved
 
 
 class IssueService:
+    @staticmethod
+    def _ensure_issue_editable(db: Session, issue: Issue) -> None:
+        state = WorkflowStateRepository.get_by_id(db, issue.current_state_id)
+        if state and (state.is_terminal or state.state_category == "CLOSED"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Closed items cannot be edited. Reopen this item first.",
+            )
+
     @staticmethod
     def create_issue(
         db: Session,
@@ -145,6 +200,7 @@ class IssueService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Project {data.project_id} not found in this tenant"
             )
+        ensure_project_access(db, current_user, tenant_id, data.project_id)
 
         # 2. Master Data Scope Validations
         def _validate_mdo(opt_id: UUID, expected_category: str, field_name: str):
@@ -319,12 +375,15 @@ class IssueService:
         issue_id: UUID,
         tenant_id: UUID,
         include_deleted: bool = False,
+        current_user: Optional[User] = None,
     ) -> Issue:
         issue = IssueRepository.get_by_id(db, issue_id=issue_id, tenant_id=tenant_id)
         if not issue:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Issue {issue_id} not found")
         if issue.is_deleted and not include_deleted:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Issue has been deleted")
+        if current_user is not None:
+            ensure_issue_access(db, current_user, tenant_id, issue)
         return issue
 
     @staticmethod
@@ -343,6 +402,7 @@ class IssueService:
         include_deleted: bool = False,
         limit: int = 50,
         offset: int = 0,
+        current_user: Optional[User] = None,
     ) -> Tuple[List[Issue], int]:
         return IssueRepository.list_issues(
             db=db,
@@ -359,6 +419,7 @@ class IssueService:
             include_deleted=include_deleted,
             limit=limit,
             offset=offset,
+            current_user=current_user,
         )
 
     @staticmethod
@@ -369,7 +430,8 @@ class IssueService:
         current_user: User,
         tenant_id: UUID,
     ) -> Issue:
-        issue = IssueService.get_issue_by_id(db, issue_id, tenant_id=tenant_id)
+        issue = IssueService.get_issue_by_id(db, issue_id, tenant_id=tenant_id, current_user=current_user)
+        IssueService._ensure_issue_editable(db, issue)
 
         update_dict = data.model_dump(exclude_unset=True)
         if not update_dict:
@@ -552,7 +614,7 @@ class IssueService:
         current_user: User,
         tenant_id: UUID,
     ) -> Issue:
-        issue = IssueService.get_issue_by_id(db, issue_id, tenant_id=tenant_id)
+        issue = IssueService.get_issue_by_id(db, issue_id, tenant_id=tenant_id, current_user=current_user)
 
         # 1. Fetch transition
         trans = WorkflowTransitionRepository.get_by_id(db, data.transition_id)
@@ -599,21 +661,11 @@ class IssueService:
             issue.closed_at = None
 
         # 3. Check allowed roles
-        if trans.allowed_roles:
-            user_role = current_user.role
-            role_name = user_role.role_name if user_role else ""
-            role_id_str = str(user_role.id) if user_role else ""
-            is_authorized = (
-                current_user.is_platform_admin or
-                (user_role and user_role.permissions and user_role.permissions.get("admin") is True) or
-                role_name in trans.allowed_roles or
-                role_id_str in trans.allowed_roles
+        if not is_user_allowed_for_transition(current_user, trans):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your role is not authorized to execute this transition",
             )
-            if not is_authorized:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Your role is not authorized to execute this transition"
-                )
 
         # 4. Check approval requirement (workflow flag OR active ApprovalConfig rule)
         matching_cfg = _find_matching_approval_config(
@@ -734,8 +786,9 @@ class IssueService:
         db: Session,
         issue_id: UUID,
         tenant_id: UUID,
+        current_user: Optional[User] = None,
     ) -> List[Dict[str, Any]]:
-        issue = IssueService.get_issue_by_id(db, issue_id, tenant_id=tenant_id)
+        issue = IssueService.get_issue_by_id(db, issue_id, tenant_id=tenant_id, current_user=current_user)
         from_state = WorkflowStateRepository.get_by_id(db, issue.current_state_id)
         transitions = WorkflowTransitionService.get_valid_transitions(
             db=db,
@@ -768,8 +821,10 @@ class IssueService:
                 steps_preview = [
                     {
                         "step_order": st["step_order"],
+                        "approver_type": st["approver_type"],
                         "rule_type": st["rule_type"],
                         "approver_roles": st["role_names"],
+                        "approver_users": st["user_names"],
                     }
                     for st in _resolve_config_steps(cfg, db)
                 ]
@@ -786,6 +841,7 @@ class IssueService:
                     "approval_rules": dict(tr.approval_rules or {}),
                     "approval_steps": steps_preview,
                     "has_pending_approval": tr.id in pending_trans_ids,
+                    "is_allowed": is_user_allowed_for_transition(current_user, tr) if current_user else True,
                 }
             )
         return enriched
@@ -798,7 +854,7 @@ class IssueService:
         current_user: User,
         tenant_id: UUID,
     ) -> List[Dict[str, Any]]:
-        issue = IssueService.get_issue_by_id(db, issue_id, tenant_id=tenant_id)
+        issue = IssueService.get_issue_by_id(db, issue_id, tenant_id=tenant_id, current_user=current_user)
         trans = WorkflowTransitionRepository.get_by_id(db, data.transition_id)
         if not trans:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transition not found")
@@ -806,6 +862,11 @@ class IssueService:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Transition is not valid for the current state of this issue",
+            )
+        if not is_user_allowed_for_transition(current_user, trans):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your role is not authorized to execute this transition",
             )
 
         from_state = WorkflowStateRepository.get_by_id(db, issue.current_state_id)
@@ -856,37 +917,76 @@ class IssueService:
                 steps = [
                     {
                         "step_order": 1,
+                        "approver_type": "ROLE",
                         "rule_type": "ANY",
                         "role_ids": [matched_admins[0].id],
                         "role_names": [matched_admins[0].role_name],
+                        "user_ids": [],
+                        "user_names": [],
                     }
                 ]
 
         if not steps:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="No approver roles are configured for this transition rule",
+                detail="No approver roles or users are configured for this transition rule",
             )
 
         batch_id = uuid4()
         rows: List[WorkflowApproval] = []
         for st in steps:
-            for rid in st["role_ids"]:
-                rows.append(
-                    WorkflowApproval(
-                        tenant_id=tenant_id,
-                        approval_batch_id=batch_id,
-                        issue_id=issue.id,
-                        test_run_id=None,
-                        transition_id=trans.id,
-                        step_order=st["step_order"],
-                        rule_type=st["rule_type"],
-                        approver_role_id=rid,
-                        approver_user_id=None,
-                        submitter_id=current_user.id,
-                        approval_status="PENDING",
+            if st.get("approver_type") == "USER" or st.get("user_ids"):
+                candidate_uids = list(st.get("user_ids") or [])
+                if current_user.id in candidate_uids:
+                    if st["rule_type"] == "ALL" or len(candidate_uids) <= 1:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=(
+                                f"Separation of duties: you cannot submit a request where you are "
+                                f"a required approver for Step {st['step_order']}"
+                            ),
+                        )
+                    candidate_uids = [uid for uid in candidate_uids if uid != current_user.id]
+
+                for uid in candidate_uids:
+                    rows.append(
+                        WorkflowApproval(
+                            tenant_id=tenant_id,
+                            approval_batch_id=batch_id,
+                            issue_id=issue.id,
+                            test_run_id=None,
+                            transition_id=trans.id,
+                            step_order=st["step_order"],
+                            rule_type=st["rule_type"],
+                            approver_role_id=None,
+                            approver_user_id=uid,
+                            submitter_id=current_user.id,
+                            approval_status="PENDING",
+                        )
                     )
-                )
+            else:
+                for rid in st["role_ids"]:
+                    rows.append(
+                        WorkflowApproval(
+                            tenant_id=tenant_id,
+                            approval_batch_id=batch_id,
+                            issue_id=issue.id,
+                            test_run_id=None,
+                            transition_id=trans.id,
+                            step_order=st["step_order"],
+                            rule_type=st["rule_type"],
+                            approver_role_id=rid,
+                            approver_user_id=None,
+                            submitter_id=current_user.id,
+                            approval_status="PENDING",
+                        )
+                    )
+
+        if not rows:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No approver roles or users are configured for this transition rule",
+            )
 
         WorkflowApprovalRepository.create_batch(db, rows)
 
@@ -919,7 +1019,7 @@ class IssueService:
         current_user: User,
         tenant_id: UUID,
     ) -> None:
-        issue = IssueService.get_issue_by_id(db, issue_id, tenant_id=tenant_id)
+        issue = IssueService.get_issue_by_id(db, issue_id, tenant_id=tenant_id, current_user=current_user)
         IssueRepository.soft_delete(db, issue)
         IssueHistoryRepository.record_change(
             db=db,
@@ -942,7 +1042,7 @@ class IssueCommentService:
         tenant_id: UUID,
     ) -> IssueComment:
         # Verify issue exists
-        IssueService.get_issue_by_id(db, issue_id, tenant_id=tenant_id)
+        IssueService.get_issue_by_id(db, issue_id, tenant_id=tenant_id, current_user=current_user)
 
         comment = IssueComment(
             tenant_id=tenant_id,
@@ -961,9 +1061,10 @@ class IssueCommentService:
         include_internal: bool = True,
         limit: int = 50,
         offset: int = 0,
+        current_user: Optional[User] = None,
     ) -> List[IssueComment]:
         # Verify issue exists
-        IssueService.get_issue_by_id(db, issue_id, tenant_id=tenant_id)
+        IssueService.get_issue_by_id(db, issue_id, tenant_id=tenant_id, current_user=current_user)
         return IssueCommentRepository.list_by_issue(
             db=db,
             issue_id=issue_id,
@@ -984,6 +1085,7 @@ class IssueCommentService:
         comment = IssueCommentRepository.get_by_id(db, comment_id, tenant_id=tenant_id)
         if not comment or comment.is_deleted:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
+        IssueService.get_issue_by_id(db, comment.issue_id, tenant_id=tenant_id, current_user=current_user)
 
         # Authorization: Author or admin
         is_author = comment.user_id == current_user.id
@@ -1005,6 +1107,7 @@ class IssueCommentService:
         comment = IssueCommentRepository.get_by_id(db, comment_id, tenant_id=tenant_id)
         if not comment or comment.is_deleted:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
+        IssueService.get_issue_by_id(db, comment.issue_id, tenant_id=tenant_id, current_user=current_user)
 
         is_author = comment.user_id == current_user.id
         is_admin = current_user.is_platform_admin or (
@@ -1022,6 +1125,7 @@ class IssueHistoryService:
         db: Session,
         issue_id: UUID,
         tenant_id: UUID,
+        current_user: Optional[User] = None,
     ) -> List[IssueHistory]:
-        IssueService.get_issue_by_id(db, issue_id, tenant_id=tenant_id, include_deleted=True)
+        IssueService.get_issue_by_id(db, issue_id, tenant_id=tenant_id, include_deleted=True, current_user=current_user)
         return IssueHistoryRepository.list_by_issue(db, issue_id, tenant_id)

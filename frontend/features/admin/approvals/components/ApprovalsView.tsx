@@ -21,6 +21,8 @@ import Switch from '@mui/material/Switch';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
+import ToggleButton from '@mui/material/ToggleButton';
+import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import AddIcon from '@mui/icons-material/Add';
@@ -30,6 +32,8 @@ import CloseIcon from '@mui/icons-material/Close';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import HourglassEmptyIcon from '@mui/icons-material/HourglassEmpty';
+import PersonOutlineIcon from '@mui/icons-material/PersonOutlined';
+import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined';
 import VerifiedOutlinedIcon from '@mui/icons-material/VerifiedOutlined';
 import Card from '@/components/ui/Card/Card';
 import PageContainer from '@/components/layout/PageContainer/PageContainer';
@@ -50,25 +54,37 @@ import {
   useWorkflowApprovals,
 } from '../hooks/useApprovals';
 import { useRoles } from '../../roles/hooks/useRoles';
+import { useUsers } from '../../users/hooks/useUsers';
 import { ENTITY_TYPE_OPTIONS, ENTITY_EVENT_OPTIONS } from '../types/approvals.types';
-import type { ApprovalConfig, WorkflowApprovalItem } from '../types/approvals.types';
+import type { ApprovalConfig, ApproverTargetType, WorkflowApprovalItem } from '../types/approvals.types';
 import type { Role } from '../../roles/types/roles.types';
+import type { TenantUser } from '../../users/types/users.types';
 
 interface DraftStep {
   id: string;
+  approverType: ApproverTargetType;
   roles: Role[];
+  users: TenantUser[];
   ruleType: 'ANY' | 'ALL';
 }
 
-function makeStep(roles: Role[] = [], ruleType: 'ANY' | 'ALL' = 'ANY'): DraftStep {
+function makeStep(
+  roles: Role[] = [],
+  ruleType: 'ANY' | 'ALL' = 'ANY',
+  approverType: ApproverTargetType = 'ROLE',
+  users: TenantUser[] = [],
+): DraftStep {
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    approverType,
     roles,
+    users,
     ruleType,
   };
 }
 
 const EMPTY_ROLES: Role[] = [];
+const EMPTY_USERS: TenantUser[] = [];
 
 // ─── Create / Edit Rule Modal ───────────────────────────────────────────────────
 function RuleModal({
@@ -84,7 +100,12 @@ function RuleModal({
   const createMutation = useCreateApprovalConfig();
   const updateMutation = useUpdateApprovalConfig();
   const { data: rolesData } = useRoles({ enabled: open });
+  const { data: usersData } = useUsers(
+    { page: 1, limit: 100, search: '', role: 'all', status: 'active' },
+    { enabled: open },
+  );
   const roles = rolesData ?? EMPTY_ROLES;
+  const users = usersData?.items ?? EMPTY_USERS;
 
   const [entityType, setEntityType] = useState('ISSUE');
   const [eventName, setEventName] = useState('');
@@ -115,14 +136,20 @@ function RuleModal({
     }
 
     const roleById = new Map(roles.map((r) => [r.id, r]));
+    const userById = new Map(users.map((u) => [u.id, u]));
     const rawSteps = editingRule.approval_steps?.length
       ? editingRule.approval_steps
       : [
           {
             step_order: 1,
+            approver_type: (editingRule.approver_user_ids?.length && !editingRule.approver_role_ids?.length
+              ? 'USER'
+              : 'ROLE') as ApproverTargetType,
             rule_type: (editingRule.require_all ? 'ALL' : 'ANY') as 'ALL' | 'ANY',
             approver_role_ids: editingRule.approver_role_ids ?? [],
             approver_roles: editingRule.approver_roles ?? [],
+            approver_user_ids: editingRule.approver_user_ids ?? [],
+            approver_users: editingRule.approver_users ?? [],
           },
         ];
 
@@ -137,7 +164,40 @@ function RuleModal({
             : null;
         })
         .filter((r): r is Role => Boolean(r));
-      return makeStep(matchedRoles, st.rule_type === 'ALL' ? 'ALL' : 'ANY');
+
+      const matchedUsers = (st.approver_user_ids || [])
+        .map((uid) => {
+          const fromList = userById.get(uid);
+          if (fromList) return fromList;
+          const fallback = st.approver_users?.find((au) => au.id === uid);
+          return fallback
+            ? ({
+                id: fallback.id,
+                name: fallback.name,
+                email: fallback.email,
+                firstName: '',
+                lastName: '',
+                role: '',
+                isActive: true,
+                createdAt: '',
+              } as TenantUser)
+            : null;
+        })
+        .filter((u): u is TenantUser => Boolean(u));
+
+      const inferredType: ApproverTargetType =
+        st.approver_type === 'USER' || st.approver_type === 'ROLE'
+          ? st.approver_type
+          : matchedUsers.length > 0 && matchedRoles.length === 0
+          ? 'USER'
+          : 'ROLE';
+
+      return makeStep(
+        matchedRoles,
+        st.rule_type === 'ALL' ? 'ALL' : 'ANY',
+        inferredType,
+        matchedUsers,
+      );
     });
 
     setSteps(mapped.length > 0 ? mapped : [makeStep()]);
@@ -156,7 +216,7 @@ function RuleModal({
   };
 
   const handleAddStep = () => {
-    setSteps((prev) => [...prev, makeStep([], 'ANY')]);
+    setSteps((prev) => [...prev, makeStep([], 'ANY', 'ROLE', [])]);
   };
 
   const handleRemoveStep = (idx: number) => {
@@ -171,7 +231,12 @@ function RuleModal({
       return;
     }
     for (let i = 0; i < steps.length; i += 1) {
-      if (steps[i].roles.length === 0) {
+      const st = steps[i];
+      if (st.approverType === 'USER' && st.users.length === 0) {
+        setError(`Select at least one person for Step ${i + 1}`);
+        return;
+      }
+      if (st.approverType === 'ROLE' && st.roles.length === 0) {
         setError(`Select at least one approver role for Step ${i + 1}`);
         return;
       }
@@ -179,11 +244,19 @@ function RuleModal({
 
     const approval_steps = steps.map((st, idx) => ({
       step_order: idx + 1,
+      approver_type: st.approverType,
       rule_type: st.ruleType,
-      approver_role_ids: st.roles.map((r) => r.id),
+      approver_role_ids: st.approverType === 'ROLE' ? st.roles.map((r) => r.id) : [],
+      approver_user_ids: st.approverType === 'USER' ? st.users.map((u) => u.id) : [],
     }));
-    const flatRoleIds = Array.from(new Set(steps.flatMap((st) => st.roles.map((r) => r.id))));
+    const flatRoleIds = Array.from(
+      new Set(approval_steps.flatMap((st) => st.approver_role_ids)),
+    );
+    const flatUserIds = Array.from(
+      new Set(approval_steps.flatMap((st) => st.approver_user_ids)),
+    );
     const anyAllMode = steps.some((st) => st.ruleType === 'ALL');
+    const totalCount = flatRoleIds.length + flatUserIds.length;
 
     setError('');
 
@@ -195,9 +268,10 @@ function RuleModal({
             entity_type: entityType,
             event_name: finalEvent,
             approver_role_ids: flatRoleIds,
+            approver_user_ids: flatUserIds,
             approval_steps,
             require_all: anyAllMode,
-            min_approvals: anyAllMode ? flatRoleIds.length : 1,
+            min_approvals: anyAllMode ? Math.max(1, totalCount) : 1,
           },
         },
         {
@@ -216,9 +290,10 @@ function RuleModal({
         entity_type: entityType,
         event_name: finalEvent,
         approver_role_ids: flatRoleIds,
+        approver_user_ids: flatUserIds,
         approval_steps,
         require_all: anyAllMode,
-        min_approvals: anyAllMode ? flatRoleIds.length : 1,
+        min_approvals: anyAllMode ? Math.max(1, totalCount) : 1,
         is_active: true,
       },
       {
@@ -236,8 +311,8 @@ function RuleModal({
       open={open}
       onClose={handleClose}
       title={editingRule ? 'Edit Approval Rule' : 'Add Approval Rule'}
-      subtitle="Define single-step or multi-stage sequential approvals (e.g. Step 1: HR → Step 2: Manager)"
-      width={620}
+      subtitle="Assign each approval stage by Role or to Specific Person(s)"
+      width={660}
     >
       <Box component="form" noValidate onSubmit={handleSubmit} sx={{ display: 'grid', gap: 2.25, pt: 1 }}>
         {(error || createMutation.isError || updateMutation.isError) && (
@@ -298,7 +373,7 @@ function RuleModal({
 
         {entityType === 'TIMESHEET' && (
           <Alert severity="info" sx={{ py: 0.5 }}>
-            Timesheet submissions authorize any approver role configured below to review submitted timesheets.
+            Timesheet submissions authorize any approver role or specific person configured below to review submitted timesheets.
           </Alert>
         )}
 
@@ -319,92 +394,173 @@ function RuleModal({
             </Button>
           </Box>
 
-          {steps.map((step, idx) => (
-            <Box key={step.id} sx={{ display: 'grid', gap: 0.75 }}>
-              {idx > 0 && (
-                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5, py: 0.25 }}>
-                  <ArrowDownwardIcon sx={{ fontSize: 15, color: 'text.secondary' }} />
-                  <Typography sx={{ fontSize: 11, fontWeight: 600, color: 'text.secondary', textTransform: 'uppercase' }}>
-                    then
-                  </Typography>
-                </Box>
-              )}
+          {steps.map((step, idx) => {
+            const targetCount =
+              step.approverType === 'USER' ? step.users.length : step.roles.length;
 
-              <Box
-                sx={{
-                  p: 1.75,
-                  borderRadius: 1.5,
-                  border: '1px solid',
-                  borderColor: 'divider',
-                  bgcolor: 'action.hover',
-                  display: 'grid',
-                  gap: 1.25,
-                }}
-              >
-                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <Chip
-                    label={`Step ${idx + 1}`}
-                    size="small"
-                    color="primary"
-                    sx={{ height: 22, fontSize: 11, fontWeight: 700 }}
-                  />
-                  {steps.length > 1 && (
-                    <IconButton
-                      size="small"
-                      color="error"
-                      aria-label={`Remove step ${idx + 1}`}
-                      onClick={() => handleRemoveStep(idx)}
-                    >
-                      <DeleteOutlinedIcon fontSize="small" />
-                    </IconButton>
-                  )}
-                </Box>
-
-                <Autocomplete<Role, true>
-                  multiple
-                  size="small"
-                  options={roles}
-                  getOptionLabel={(r) => r.role_name}
-                  isOptionEqualToValue={(opt, val) => opt.id === val.id}
-                  value={step.roles}
-                  onChange={(_, vals) =>
-                    setSteps((prev) =>
-                      prev.map((s, sIdx) => (sIdx === idx ? { ...s, roles: vals } : s)),
-                    )
-                  }
-                  renderInput={(params) => (
-                    <TextField
-                      {...params}
-                      label={`Step ${idx + 1} Approver Role(s) *`}
-                      placeholder="Select role(s) for this step..."
-                    />
-                  )}
-                />
-
-                {step.roles.length > 1 && (
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                    <Switch
-                      size="small"
-                      checked={step.ruleType === 'ALL'}
-                      onChange={(e) =>
-                        setSteps((prev) =>
-                          prev.map((s, sIdx) =>
-                            sIdx === idx ? { ...s, ruleType: e.target.checked ? 'ALL' : 'ANY' } : s,
-                          ),
-                        )
-                      }
-                      slotProps={{ input: { 'aria-label': `Step ${idx + 1} require all` } }}
-                    />
-                    <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>
-                      {step.ruleType === 'ALL'
-                        ? 'All selected roles in this step must approve'
-                        : 'Any selected role in this step can approve'}
+            return (
+              <Box key={step.id} sx={{ display: 'grid', gap: 0.75 }}>
+                {idx > 0 && (
+                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5, py: 0.25 }}>
+                    <ArrowDownwardIcon sx={{ fontSize: 15, color: 'text.secondary' }} />
+                    <Typography sx={{ fontSize: 11, fontWeight: 600, color: 'text.secondary', textTransform: 'uppercase' }}>
+                      then
                     </Typography>
                   </Box>
                 )}
+
+                <Box
+                  sx={{
+                    p: 1.75,
+                    borderRadius: 1.5,
+                    border: '1px solid',
+                    borderColor: 'divider',
+                    bgcolor: 'action.hover',
+                    display: 'grid',
+                    gap: 1.25,
+                  }}
+                >
+                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, flexWrap: 'wrap' }}>
+                      <Chip
+                        label={`Step ${idx + 1}`}
+                        size="small"
+                        color="primary"
+                        sx={{ height: 22, fontSize: 11, fontWeight: 700 }}
+                      />
+                      <ToggleButtonGroup
+                        size="small"
+                        exclusive
+                        value={step.approverType}
+                        onChange={(_, val: ApproverTargetType | null) => {
+                          if (!val) return;
+                          setSteps((prev) =>
+                            prev.map((s, sIdx) =>
+                              sIdx === idx ? { ...s, approverType: val } : s,
+                            ),
+                          );
+                        }}
+                        aria-label={`Step ${idx + 1} assignment type`}
+                      >
+                        <ToggleButton
+                          value="ROLE"
+                          sx={{ textTransform: 'none', py: 0.25, px: 1.25, fontSize: 11.5, gap: 0.5 }}
+                        >
+                          <ShieldOutlinedIcon sx={{ fontSize: 14 }} />
+                          By Role
+                        </ToggleButton>
+                        <ToggleButton
+                          value="USER"
+                          sx={{ textTransform: 'none', py: 0.25, px: 1.25, fontSize: 11.5, gap: 0.5 }}
+                        >
+                          <PersonOutlineIcon sx={{ fontSize: 14 }} />
+                          Specific Person
+                        </ToggleButton>
+                      </ToggleButtonGroup>
+                    </Box>
+
+                    {steps.length > 1 && (
+                      <IconButton
+                        size="small"
+                        color="error"
+                        aria-label={`Remove step ${idx + 1}`}
+                        onClick={() => handleRemoveStep(idx)}
+                      >
+                        <DeleteOutlinedIcon fontSize="small" />
+                      </IconButton>
+                    )}
+                  </Box>
+
+                  {step.approverType === 'ROLE' ? (
+                    <Autocomplete<Role, true>
+                      key={`role-${step.id}`}
+                      multiple
+                      size="small"
+                      options={roles}
+                      getOptionLabel={(r) => r?.role_name ?? ''}
+                      isOptionEqualToValue={(opt, val) => opt.id === val.id}
+                      value={step.roles}
+                      onChange={(_, vals) =>
+                        setSteps((prev) =>
+                          prev.map((s, sIdx) => (sIdx === idx ? { ...s, roles: vals } : s)),
+                        )
+                      }
+                      renderInput={(params) => (
+                        <TextField
+                          {...params}
+                          label={`Step ${idx + 1} Approver Role(s) *`}
+                          placeholder="Select role(s) for this step..."
+                        />
+                      )}
+                    />
+                  ) : (
+                    <Autocomplete<TenantUser, true>
+                      key={`user-${step.id}`}
+                      multiple
+                      size="small"
+                      options={users}
+                      getOptionLabel={(u) => (u?.email ? `${u?.name ?? ''} (${u.email})`.trim() : (u?.name ?? ''))}
+                      isOptionEqualToValue={(opt, val) => opt.id === val.id}
+                      value={step.users}
+                      onChange={(_, vals) =>
+                        setSteps((prev) =>
+                          prev.map((s, sIdx) => (sIdx === idx ? { ...s, users: vals } : s)),
+                        )
+                      }
+                      renderOption={(props, option) => (
+                        <li {...props} key={option.id}>
+                          <Box sx={{ display: 'flex', flexDirection: 'column' }}>
+                            <Typography sx={{ fontSize: 13, fontWeight: 600 }}>
+                              {option.name}
+                            </Typography>
+                            <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>
+                              {option.email}
+                              {option.role ? ` · ${option.role}` : ''}
+                            </Typography>
+                          </Box>
+                        </li>
+                      )}
+                      renderInput={(params) => (
+                        <TextField
+                          {...params}
+                          label={`Step ${idx + 1} Specific Person(s) *`}
+                          placeholder="Search by name or email..."
+                        />
+                      )}
+                    />
+                  )}
+
+                  {targetCount > 1 && (
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                      <Switch
+                        size="small"
+                        checked={step.ruleType === 'ALL'}
+                        onChange={(e) =>
+                          setSteps((prev) =>
+                            prev.map((s, sIdx) =>
+                              sIdx === idx
+                                ? { ...s, ruleType: e.target.checked ? 'ALL' : 'ANY' }
+                                : s,
+                            ),
+                          )
+                        }
+                        slotProps={{ input: { 'aria-label': `Step ${idx + 1} require all` } }}
+                      />
+                      <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>
+                        {step.approverType === 'USER'
+                          ? step.ruleType === 'ALL'
+                            ? 'All selected people in this step must approve'
+                            : 'Any selected person in this step can approve'
+                          : step.ruleType === 'ALL'
+                          ? 'All selected roles in this step must approve'
+                          : 'Any selected role in this step can approve'}
+                      </Typography>
+                    </Box>
+                  )}
+                </Box>
               </Box>
-            </Box>
-          ))}
+            );
+          })}
         </Box>
 
         <ModalActions
@@ -669,11 +825,20 @@ export default function ApprovalsView() {
                       : [
                           {
                             step_order: 1,
+                            approver_type: (config.approver_user_ids?.length && !config.approver_role_ids?.length
+                              ? 'USER'
+                              : 'ROLE') as ApproverTargetType,
                             rule_type: (config.require_all ? 'ALL' : 'ANY') as 'ALL' | 'ANY',
                             approver_role_ids: config.approver_role_ids ?? [],
                             approver_roles: config.approver_roles ?? [],
+                            approver_user_ids: config.approver_user_ids ?? [],
+                            approver_users: config.approver_users ?? [],
                           },
                         ];
+
+                    const hasAnyTarget = displaySteps.some(
+                      (s) => s.approver_roles.length > 0 || (s.approver_users?.length ?? 0) > 0,
+                    );
 
                     return (
                       <Box key={config.id}>
@@ -693,11 +858,17 @@ export default function ApprovalsView() {
                               Approval Flow
                             </Typography>
                             <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap', alignItems: 'center' }}>
-                              {displaySteps.length > 0 && displaySteps.some((s) => s.approver_roles.length > 0) ? (
+                              {displaySteps.length > 0 && hasAnyTarget ? (
                                 displaySteps.map((st, sIdx) => {
-                                  const names = st.approver_roles.map((r) => r.role_name).join(', ');
+                                  const isUserStep =
+                                    st.approver_type === 'USER' ||
+                                    ((st.approver_users?.length ?? 0) > 0 && st.approver_roles.length === 0);
+                                  const targetNames = isUserStep
+                                    ? (st.approver_users ?? []).map((u) => u.name)
+                                    : st.approver_roles.map((r) => r.role_name);
+                                  const names = targetNames.join(', ');
                                   const quorumHint =
-                                    st.approver_roles.length > 1 ? ` (${st.rule_type})` : '';
+                                    targetNames.length > 1 ? ` (${st.rule_type})` : '';
                                   return (
                                     <Box key={st.step_order} sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
                                       {sIdx > 0 && (
@@ -706,6 +877,13 @@ export default function ApprovalsView() {
                                         </Typography>
                                       )}
                                       <Chip
+                                        icon={
+                                          isUserStep ? (
+                                            <PersonOutlineIcon sx={{ fontSize: '14px !important' }} />
+                                          ) : (
+                                            <ShieldOutlinedIcon sx={{ fontSize: '14px !important' }} />
+                                          )
+                                        }
                                         label={
                                           displaySteps.length > 1
                                             ? `Step ${st.step_order}: ${names}${quorumHint}`
@@ -713,7 +891,7 @@ export default function ApprovalsView() {
                                         }
                                         size="small"
                                         variant="outlined"
-                                        color="primary"
+                                        color={isUserStep ? 'secondary' : 'primary'}
                                         sx={{ height: 22, fontSize: 11, fontWeight: 600 }}
                                       />
                                     </Box>
@@ -721,7 +899,7 @@ export default function ApprovalsView() {
                                 })
                               ) : (
                                 <Typography sx={{ fontSize: 12, color: 'text.disabled' }}>
-                                  No roles assigned
+                                  No approvers assigned
                                 </Typography>
                               )}
                             </Box>
@@ -736,7 +914,7 @@ export default function ApprovalsView() {
                                 ? `${displaySteps.length}-step sequential`
                                 : config.require_all
                                 ? 'All required'
-                                : 'Any role'}
+                                : 'Any approver'}
                             </Typography>
                           </Box>
 
@@ -935,7 +1113,12 @@ export default function ApprovalsView() {
                                 <HourglassEmptyIcon sx={{ fontSize: 14, color: stepRow.is_current_step ? 'warning.main' : 'text.disabled' }} />
                               )}
                               <Typography sx={{ fontSize: 12, fontWeight: 600 }}>
-                                Step {stepRow.step_order}: {stepRow.approver_role_name || stepRow.approver_user_name || 'Approver'}
+                                Step {stepRow.step_order}:{' '}
+                                {stepRow.approver_user_name
+                                  ? `Person · ${stepRow.approver_user_name}`
+                                  : stepRow.approver_role_name
+                                  ? `Role · ${stepRow.approver_role_name}`
+                                  : 'Approver'}
                               </Typography>
                               <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>
                                 {isApproved

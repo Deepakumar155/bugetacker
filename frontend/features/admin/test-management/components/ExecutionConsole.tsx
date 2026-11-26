@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useMemo } from 'react';
+import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import Table from '@mui/material/Table';
@@ -20,12 +21,16 @@ import DialogActions from '@mui/material/DialogActions';
 import Chip from '@mui/material/Chip';
 import Avatar from '@mui/material/Avatar';
 import Divider from '@mui/material/Divider';
+import Tooltip from '@mui/material/Tooltip';
 import ChecklistIcon from '@mui/icons-material/Checklist';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import ReplayIcon from '@mui/icons-material/Replay';
 import SprintOutlinedIcon from '@mui/icons-material/DirectionsRunOutlined';
 import FlagOutlinedIcon from '@mui/icons-material/FlagOutlined';
 import ViewModuleOutlinedIcon from '@mui/icons-material/ViewModuleOutlined';
+import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
+import CheckCircleOutlinedIcon from '@mui/icons-material/CheckCircleOutlined';
+import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import Button from '@/components/ui/Button/Button';
 import Card from '@/components/ui/Card/Card';
 import EmptyState from '@/components/data-display/EmptyState/EmptyState';
@@ -40,6 +45,7 @@ import {
   useTestRunCases,
   useExecutionResults,
   useValidRunTransitions,
+  useTestRunWorkflow,
 } from '../hooks/useTestRuns';
 import {
   useRecordExecution,
@@ -90,10 +96,16 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
     activeRun.project_id ? { project_id: activeRun.project_id, limit: 100 } : { limit: 100 },
     { enabled: canViewCases && !loadingRunCases && runCases.length === 0 },
   );
-  const { data: validTransitions = [] } = useValidRunTransitions(
+  const { data: workflow } = useTestRunWorkflow(activeRun.workflow_id);
+  const { data: validTransitions = [], isLoading: loadingTransitions } = useValidRunTransitions(
     activeRun.workflow_id,
     activeRun.current_state_id
   );
+  const sortedStates = useMemo(
+    () => [...(workflow?.states ?? [])].sort((a, b) => a.sort_order - b.sort_order),
+    [workflow?.states],
+  );
+  const currentStateIndex = sortedStates.findIndex((s) => s.id === activeRun.current_state_id);
 
   const recordMutation = useRecordExecution();
   const transitionMutation = useTransitionTestRun();
@@ -108,6 +120,10 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
   const [commentVal, setCommentVal] = useState('');
   const [logBugOpen, setLogBugOpen] = useState(false);
   const [bugDraft, setBugDraft] = useState<{ title: string; steps: string } | null>(null);
+  const [pendingCompleteTransition, setPendingCompleteTransition] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
 
   const { data: projectsData } = useProjects(
     { page: 1, limit: 100, search: '', status: 'all' },
@@ -270,14 +286,26 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
     );
   };
 
-  const handleTransition = (transitionId: string, label: string) => {
+  const executeTransition = (transitionId: string, label: string, onDone?: () => void) => {
     transitionMutation.mutate(
       { id: activeRun.id, transition_id: transitionId },
       {
-        onSuccess: () => toast.success(`Test run transitioned: ${label}`),
+        onSuccess: () => {
+          toast.success(`Test run transitioned: ${label}`);
+          onDone?.();
+        },
         onError: (e) => toast.error(getErrorMessage(e)),
       }
     );
+  };
+
+  const handleTransition = (tr: { id: string; name: string; to_state_id: string }) => {
+    const toState = sortedStates.find((s) => s.id === tr.to_state_id);
+    if (toState?.state_category === 'RESOLVED' && counts.notRun > 0) {
+      setPendingCompleteTransition({ id: tr.id, name: tr.name });
+      return;
+    }
+    executeTransition(tr.id, tr.name);
   };
 
   const handleOpenManageCases = () => {
@@ -309,9 +337,20 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
   const runStatusColor = activeRun.status_color || '#6366f1';
   const scopeLabel = activeRun.milestone_name || activeRun.sprint_name;
   const isScopeMilestone = Boolean(activeRun.milestone_name);
-  const isRunTerminal = ['completed', 'closed', 'aborted'].includes(
-    (activeRun.status || '').toLowerCase(),
+  const currentState = sortedStates.find((s) => s.id === activeRun.current_state_id);
+  const isRunTerminal = Boolean(
+    currentState?.is_terminal ||
+      currentState?.state_category === 'RESOLVED' ||
+      currentState?.state_category === 'CLOSED' ||
+      ['completed', 'closed', 'aborted'].includes((activeRun.status || '').toLowerCase()),
   );
+  const isRunPaused = !isRunTerminal && (activeRun.status || '').trim().toLowerCase() === 'paused';
+  const isRunPlanned =
+    !isRunTerminal &&
+    !isRunPaused &&
+    ((activeRun.status || '').trim().toLowerCase() === 'planned' ||
+      currentState?.state_category === 'OPEN');
+  const canRecordNow = canExecuteRun && !isRunTerminal && !isRunPaused && !isRunPlanned;
 
   return (
     <Box sx={{ display: 'grid', gap: 2.5 }}>
@@ -382,21 +421,132 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
               Manage Cases
             </Button>
           )}
-          {canTransitionRun && validTransitions.length > 0 && validTransitions.map((t) => (
-            <Button
-              key={t.id}
-              size="small"
-              variant={t.name.toLowerCase().includes('abort') ? 'outlined' : 'contained'}
-              color={t.name.toLowerCase().includes('abort') ? 'error' : 'primary'}
-              loading={transitionMutation.isPending}
-              onClick={() => handleTransition(t.id, t.name)}
-              sx={{ py: 0.5, px: 1.5, fontSize: 12 }}
-            >
-              {t.name}
-            </Button>
-          ))}
         </Box>
       </Box>
+
+      {/* Workflow Lifecycle Stepper & Transitions */}
+      <Card sx={{ p: 2, display: 'grid', gap: 1.5 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, flexWrap: 'wrap' }}>
+          <Typography sx={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5, color: 'text.secondary' }}>
+            {workflow?.name || activeRun.workflow_name || 'Standard Test Run Workflow'}
+          </Typography>
+          <Chip
+            size="small"
+            label={activeRun.status || 'Planned'}
+            sx={{
+              height: 22,
+              fontSize: 11,
+              fontWeight: 600,
+              bgcolor: `${runStatusColor}22`,
+              color: runStatusColor,
+              border: `1px solid ${runStatusColor}55`,
+            }}
+          />
+        </Box>
+
+        {sortedStates.length > 0 && (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+            {sortedStates.map((st, idx) => {
+              const isCurrent = st.id === activeRun.current_state_id;
+              const isPast = currentStateIndex >= 0 && idx < currentStateIndex;
+              return (
+                <Box key={st.id} sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
+                  <Box
+                    sx={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 0.5,
+                      px: 1.1,
+                      py: 0.4,
+                      borderRadius: 1.5,
+                      fontSize: 11.5,
+                      fontWeight: isCurrent ? 700 : 500,
+                      border: '1px solid',
+                      borderColor: isCurrent ? st.color_hex : 'divider',
+                      bgcolor: isCurrent ? `${st.color_hex}22` : isPast ? 'action.hover' : 'transparent',
+                      color: isCurrent ? 'text.primary' : 'text.secondary',
+                    }}
+                  >
+                    {isPast ? (
+                      <CheckCircleOutlinedIcon sx={{ fontSize: 13, color: 'success.main' }} />
+                    ) : (
+                      <Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: st.color_hex }} />
+                    )}
+                    <span>{st.name}</span>
+                  </Box>
+                  {idx < sortedStates.length - 1 && (
+                    <ArrowForwardIcon sx={{ fontSize: 13, color: 'text.disabled' }} />
+                  )}
+                </Box>
+              );
+            })}
+          </Box>
+        )}
+
+        {canTransitionRun && (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+            {loadingTransitions ? (
+              <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
+                Loading workflow actions...
+              </Typography>
+            ) : validTransitions.length > 0 ? (
+              validTransitions.map((t) => {
+                const isAbort = t.name.toLowerCase().includes('abort');
+                const isRoleRestricted = t.is_allowed === false;
+                return (
+                  <Tooltip
+                    key={t.id}
+                    title={
+                      isRoleRestricted
+                        ? `Restricted to role(s): ${t.allowed_roles?.join(', ') || 'Authorized roles'}`
+                        : ''
+                    }
+                  >
+                    <span>
+                      <Button
+                        size="small"
+                        variant={isAbort ? 'outlined' : 'contained'}
+                        color={isAbort ? 'error' : 'primary'}
+                        startIcon={
+                          isRoleRestricted ? (
+                            <LockOutlinedIcon sx={{ fontSize: 14 }} />
+                          ) : (
+                            <ArrowForwardIcon sx={{ fontSize: 14 }} />
+                          )
+                        }
+                        disabled={transitionMutation.isPending || isRoleRestricted}
+                        loading={transitionMutation.isPending}
+                        onClick={() => handleTransition(t)}
+                        sx={{ py: 0.5, px: 1.5, fontSize: 12 }}
+                      >
+                        {t.name}
+                      </Button>
+                    </span>
+                  </Tooltip>
+                );
+              })
+            ) : (
+              <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
+                No further transitions from this state.
+              </Typography>
+            )}
+          </Box>
+        )}
+
+        {isRunTerminal ? (
+          <Alert severity="info" sx={{ py: 0.25 }}>
+            This test run is {activeRun.status || 'Completed'} (read-only). Execution results are locked.
+          </Alert>
+        ) : isRunPlanned ? (
+          <Alert severity="warning" sx={{ py: 0.25 }}>
+            Click Start Run above to begin recording execution results.
+          </Alert>
+        ) : isRunPaused ? (
+          <Alert severity="warning" sx={{ py: 0.25 }}>
+            This test run is Paused. Click Resume Run to continue recording results.
+          </Alert>
+        ) : null}
+      </Card>
 
       {/* Execution Summary Bar */}
       <Card sx={{ p: 2 }}>
@@ -439,7 +589,7 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
                 <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary' }}>
                   Notes / Actual Result
                 </TableCell>
-                {canExecuteRun && (
+                {canExecuteRun && !isRunTerminal && (
                   <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 130 }}>
                     Action
                   </TableCell>
@@ -449,7 +599,7 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
             <TableBody>
               {unifiedRows.length === 0 && !isLoading ? (
                 <TableRow>
-                  <TableCell colSpan={canExecuteRun ? 5 : 4} sx={{ borderBottom: 0 }}>
+                  <TableCell colSpan={canExecuteRun && !isRunTerminal ? 5 : 4} sx={{ borderBottom: 0 }}>
                     <EmptyState
                       title="No test cases in this run"
                       description="Use Manage Cases above or create test cases in the Test Cases tab to execute them here"
@@ -526,17 +676,30 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
                       <TableCell sx={{ py: 1.5, fontSize: 13, color: 'text.secondary' }}>
                         {row.latestResult?.notes || row.latestResult?.actual_result || '—'}
                       </TableCell>
-                      {canExecuteRun && (
+                      {canExecuteRun && !isRunTerminal && (
                         <TableCell sx={{ py: 1.5 }}>
-                          <Button
-                            size="small"
-                            variant={isExecuted ? 'outlined' : 'contained'}
-                            startIcon={isExecuted ? <ReplayIcon /> : <PlayArrowIcon />}
-                            onClick={() => handleOpenRecord(row)}
-                            sx={{ py: 0.5, px: 1.5, fontSize: 12 }}
+                          <Tooltip
+                            title={
+                              !canRecordNow
+                                ? isRunPlanned
+                                  ? 'Click Start Run first'
+                                  : 'Resume run to record results'
+                                : ''
+                            }
                           >
-                            {isExecuted ? 'Re-run' : 'Execute'}
-                          </Button>
+                            <span>
+                              <Button
+                                size="small"
+                                variant={isExecuted ? 'outlined' : 'contained'}
+                                disabled={!canRecordNow}
+                                startIcon={isExecuted ? <ReplayIcon /> : <PlayArrowIcon />}
+                                onClick={() => handleOpenRecord(row)}
+                                sx={{ py: 0.5, px: 1.5, fontSize: 12 }}
+                              >
+                                {isExecuted ? 'Re-run' : 'Execute'}
+                              </Button>
+                            </span>
+                          </Tooltip>
                         </TableCell>
                       )}
                     </TableRow>
@@ -684,6 +847,40 @@ export default function ExecutionConsole({ testRun, onBack }: Props) {
             size="small"
           >
             Save Cases ({draftManageIds.length})
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Confirm Complete Run with Not Run cases */}
+      <Dialog
+        open={Boolean(pendingCompleteTransition)}
+        onClose={() => setPendingCompleteTransition(null)}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle sx={{ fontSize: 16, fontWeight: 600 }}>Complete Test Run?</DialogTitle>
+        <DialogContent>
+          <Typography sx={{ fontSize: 13.5, color: 'text.secondary', lineHeight: 1.5 }}>
+            {counts.notRun} of {counts.total} test case(s) are still Not Run. Complete this test run anyway?
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button variant="outlined" size="small" onClick={() => setPendingCompleteTransition(null)}>
+            Cancel
+          </Button>
+          <Button
+            size="small"
+            loading={transitionMutation.isPending}
+            onClick={() => {
+              if (!pendingCompleteTransition) return;
+              executeTransition(
+                pendingCompleteTransition.id,
+                pendingCompleteTransition.name,
+                () => setPendingCompleteTransition(null),
+              );
+            }}
+          >
+            Complete Anyway
           </Button>
         </DialogActions>
       </Dialog>

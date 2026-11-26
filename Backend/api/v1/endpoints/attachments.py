@@ -24,6 +24,30 @@ from services.attachment_service import AttachmentService
 
 router = APIRouter()
 
+ATTACHMENT_READ_PERMISSIONS = (
+    "attachments:read",
+    "issue:read",
+    "issue:create",
+    "issue:update",
+    "issue:transition",
+    "issue:comment",
+    "issue:delete",
+    "issue:manage",
+    "test_case:read",
+    "test_case:create",
+    "test_case:update",
+    "test_case:delete",
+    "test_case:manage",
+    "test_runs:read",
+    "test_runs:create",
+    "test_runs:update",
+    "test_runs:execute",
+    "test_runs:delete",
+    "test:read",
+    "test:write",
+    "admin",
+)
+
 
 @router.post(
     "/attachments/upload-intent",
@@ -54,12 +78,10 @@ def request_upload_intent(
 def get_attachment(
     attachment_id: UUID,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_any_permission(
-        "attachments:read", "issue:read", "test_case:read", "test_runs:read", "test:read", "admin"
-    )),
+    current_user: User = Depends(require_any_permission(*ATTACHMENT_READ_PERMISSIONS)),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
-    return AttachmentService.get_attachment(db, attachment_id, tenant_id)
+    return AttachmentService.get_attachment(db, attachment_id, tenant_id, current_user=current_user)
 
 
 @router.get(
@@ -74,9 +96,7 @@ def list_attachments(
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_any_permission(
-        "attachments:read", "issue:read", "test_case:read", "test_runs:read", "test:read", "admin"
-    )),
+    current_user: User = Depends(require_any_permission(*ATTACHMENT_READ_PERMISSIONS)),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
     items, total = AttachmentService.list_attachments(
@@ -86,6 +106,7 @@ def list_attachments(
         test_execution_result_id=test_execution_result_id,
         limit=limit,
         offset=offset,
+        current_user=current_user,
     )
     return PaginatedAttachmentsResponse(total=total, limit=limit, offset=offset, items=items)
 

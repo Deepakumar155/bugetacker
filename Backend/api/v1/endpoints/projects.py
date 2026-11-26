@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, or_, text
 
 from core.database import get_db
+from core.access_scope import get_accessible_project_ids, ensure_project_access
 from core.dependencies import get_current_user, get_current_tenant_id, require_any_permission
 from scripts.seed_baseline_data import ensure_default_project_lookups
 from models.user import User
@@ -172,11 +173,53 @@ def _build_project_response(db: Session, p: Project) -> ProjectResponse:
     )
 
 
+PROJECT_LOOKUP_PERMISSIONS = (
+    "admin",
+    "project:read",
+    "project:create",
+    "project:update",
+    "project:delete",
+    "project:manage",
+    "issue:read",
+    "issue:create",
+    "issue:update",
+    "issue:transition",
+    "issue:comment",
+    "issue:delete",
+    "issue:manage",
+    "test_case:read",
+    "test_case:create",
+    "test_case:update",
+    "test_case:delete",
+    "test_case:manage",
+    "test_runs:read",
+    "test_runs:create",
+    "test_runs:update",
+    "test_runs:delete",
+    "test_runs:execute",
+    "timesheet:read",
+    "timesheet:write",
+    "timesheet:approve",
+    "timesheet:manage",
+    "analytics:read",
+    "notification_rules:read",
+    "notification_rules:manage",
+)
+PROJECT_READ_PERMISSIONS = (
+    "admin",
+    "project:read",
+    "project:create",
+    "project:update",
+    "project:delete",
+    "project:manage",
+)
+
+
 @router.get("/meta/options", response_model=ProjectMetaOptionsResponse)
 def get_project_meta_options(
     db: Session = Depends(get_db),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_any_permission(*PROJECT_LOOKUP_PERMISSIONS)),
 ):
     """Returns all master data options, team members and tenant teams to populate the New Project form."""
     def _fetch_active_options(model):
@@ -232,43 +275,6 @@ def get_project_meta_options(
     )
 
 
-PROJECT_LOOKUP_PERMISSIONS = (
-    "admin",
-    "project:read",
-    "project:create",
-    "project:update",
-    "project:delete",
-    "project:manage",
-    "issue:read",
-    "issue:create",
-    "issue:update",
-    "issue:manage",
-    "test_case:read",
-    "test_case:create",
-    "test_case:update",
-    "test_case:delete",
-    "test_case:manage",
-    "test_runs:read",
-    "test_runs:create",
-    "test_runs:update",
-    "test_runs:delete",
-    "test_runs:execute",
-    "timesheet:read",
-    "timesheet:write",
-    "timesheet:approve",
-    "timesheet:manage",
-    "analytics:read",
-)
-PROJECT_READ_PERMISSIONS = (
-    "admin",
-    "project:read",
-    "project:create",
-    "project:update",
-    "project:delete",
-    "project:manage",
-)
-
-
 @router.get("", response_model=PaginatedProjectsResponse)
 def list_projects(
     page: int = Query(1, ge=1),
@@ -280,6 +286,11 @@ def list_projects(
     current_user: User = Depends(require_any_permission(*PROJECT_LOOKUP_PERMISSIONS)),
 ):
     q = db.query(Project).filter(Project.tenant_id == tenant_id)
+    allowed_ids = get_accessible_project_ids(db, current_user, tenant_id)
+    if allowed_ids is not None:
+        if not allowed_ids:
+            return PaginatedProjectsResponse(items=[], total=0, page=page, limit=limit)
+        q = q.filter(Project.id.in_(allowed_ids))
 
     if search:
         search_filter = f"%{search}%"
@@ -402,6 +413,7 @@ def get_project(
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
+    ensure_project_access(db, current_user, tenant_id, p.id)
     return _build_project_response(db, p)
 
 
@@ -416,6 +428,7 @@ def update_project(
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
+    ensure_project_access(db, current_user, tenant_id, p.id)
 
     if body.name is not None:
         cleaned_name = body.name.strip()
@@ -568,6 +581,7 @@ def delete_project(
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
+    ensure_project_access(db, current_user, tenant_id, p.id)
 
     active_issues = (
         db.query(Issue)
@@ -654,6 +668,7 @@ def list_project_teams(
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
+    ensure_project_access(db, current_user, tenant_id, p.id)
 
     res = []
     for pt in getattr(p, "teams", []):
@@ -682,6 +697,7 @@ def add_team_to_project(
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
+    ensure_project_access(db, current_user, tenant_id, p.id)
     team = db.query(Team).filter(Team.id == team_id, Team.tenant_id == tenant_id).first()
     if not team:
         raise HTTPException(status_code=404, detail="Team not found")
@@ -724,6 +740,7 @@ def remove_team_from_project(
     tenant_id: UUID = Depends(get_current_tenant_id),
     current_user: User = Depends(require_any_permission("admin", "project:update", "project:manage")),
 ):
+    ensure_project_access(db, current_user, tenant_id, project_id)
     pt = db.query(ProjectTeam).filter(ProjectTeam.project_id == project_id, ProjectTeam.team_id == team_id, ProjectTeam.tenant_id == tenant_id).first()
     if pt:
         db.delete(pt)
@@ -780,6 +797,7 @@ def list_sprints(
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
+    ensure_project_access(db, current_user, tenant_id, p.id)
 
     sprints = db.query(Sprint).filter(Sprint.project_id == project_id).order_by(Sprint.start_date.desc()).all()
     return [_build_sprint_response(db, s) for s in sprints]
@@ -796,6 +814,7 @@ def create_sprint(
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
+    ensure_project_access(db, current_user, tenant_id, p.id)
 
     if _project_methodology_kind(p) != "agile":
         raise HTTPException(status_code=400, detail="Sprints are only available for Agile projects")
@@ -829,6 +848,7 @@ def get_sprint(
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
+    ensure_project_access(db, current_user, tenant_id, p.id)
 
     sprint = db.query(Sprint).filter(Sprint.id == sprint_id, Sprint.project_id == project_id).first()
     if not sprint:
@@ -848,6 +868,7 @@ def update_sprint(
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
+    ensure_project_access(db, current_user, tenant_id, p.id)
 
     sprint = db.query(Sprint).filter(Sprint.id == sprint_id, Sprint.project_id == project_id).first()
     if not sprint:
@@ -886,6 +907,7 @@ def delete_sprint(
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
+    ensure_project_access(db, current_user, tenant_id, p.id)
 
     sprint = db.query(Sprint).filter(Sprint.id == sprint_id, Sprint.project_id == project_id).first()
     if not sprint:
@@ -963,6 +985,7 @@ def list_milestones(
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
+    ensure_project_access(db, current_user, tenant_id, p.id)
 
     milestones = db.query(Milestone).filter(Milestone.project_id == project_id).order_by(Milestone.planned_start_date.asc()).all()
     return [_build_milestone_response(db, m) for m in milestones]
@@ -979,6 +1002,7 @@ def create_milestone(
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
+    ensure_project_access(db, current_user, tenant_id, p.id)
 
     if _project_methodology_kind(p) != "waterfall":
         raise HTTPException(status_code=400, detail="Milestones are only available for Waterfall projects")
@@ -1042,6 +1066,7 @@ def list_project_modules(
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
+    ensure_project_access(db, current_user, tenant_id, p.id)
 
     q = db.query(ProjectModule).filter(ProjectModule.project_id == project_id)
     if sprint_id is not None:
@@ -1064,6 +1089,7 @@ def create_project_module(
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
+    ensure_project_access(db, current_user, tenant_id, p.id)
 
     cleaned_name = body.module_name.strip()
     if not cleaned_name:
@@ -1136,6 +1162,7 @@ def update_project_module(
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
+    ensure_project_access(db, current_user, tenant_id, p.id)
 
     module = db.query(ProjectModule).filter(
         ProjectModule.id == module_id,
@@ -1182,6 +1209,7 @@ def delete_project_module(
     p = db.query(Project).filter(Project.id == project_id, Project.tenant_id == tenant_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
+    ensure_project_access(db, current_user, tenant_id, p.id)
 
     module = db.query(ProjectModule).filter(
         ProjectModule.id == module_id,

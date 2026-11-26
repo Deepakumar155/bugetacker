@@ -85,6 +85,7 @@ export interface WorkflowTransition {
   required_fields: string[];
   requires_approval: boolean;
   approval_rules: Record<string, unknown>;
+  is_allowed?: boolean;
   created_at?: string;
 }
 

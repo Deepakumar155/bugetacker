@@ -4,6 +4,7 @@ from sqlalchemy import text, or_
 from sqlalchemy.orm import Session
 
 from models.issue import Issue, IssueComment, IssueHistory
+from models.user import User
 from schemas.issue import IssueUpdate
 
 
@@ -75,8 +76,13 @@ class IssueRepository:
         include_deleted: bool = False,
         limit: int = 50,
         offset: int = 0,
+        current_user: Optional[User] = None,
     ) -> Tuple[List[Issue], int]:
+        from core.access_scope import apply_issue_visibility_filter
+
         query = db.query(Issue).filter(Issue.tenant_id == tenant_id)
+        if current_user is not None:
+            query = apply_issue_visibility_filter(query, db, current_user, tenant_id)
 
         if not include_deleted:
             query = query.filter(Issue.is_deleted.is_(False))

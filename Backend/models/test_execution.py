@@ -166,6 +166,10 @@ class TestRun(Base):
         return name or self.assigned_to_user.email
 
     @property
+    def workflow_name(self) -> Optional[str]:
+        return self.workflow.name if self.workflow else None
+
+    @property
     def status(self) -> Optional[str]:
         return self.current_state.name if self.current_state else None
 

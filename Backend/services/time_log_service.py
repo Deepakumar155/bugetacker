@@ -10,6 +10,7 @@ from models.time_log import TimeLog
 from models.issue import Issue
 from models.user import User
 from core.dependencies import has_permission
+from repositories.workflow_repository import WorkflowStateRepository
 from schemas.time_log import TimeLogCreate, TimeLogUpdate, TimeLogResponse, TimesheetSummaryResponse
 
 
@@ -70,7 +71,8 @@ class TimeLogService:
         tenant_id: uuid.UUID,
         user_id: uuid.UUID,
         data: TimeLogCreate,
-        db: Session
+        db: Session,
+        current_user: Optional[User] = None,
     ) -> dict:
         issue = db.query(Issue).filter(
             Issue.id == data.issue_id,
@@ -82,6 +84,17 @@ class TimeLogService:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Issue or Bug not found"
+            )
+        if current_user is not None:
+            from core.access_scope import ensure_issue_access
+
+            ensure_issue_access(db, current_user, tenant_id, issue)
+
+        state = WorkflowStateRepository.get_by_id(db, issue.current_state_id)
+        if state and (state.is_terminal or state.state_category == "CLOSED"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot log time on a closed item. Reopen it first.",
             )
 
         spent_date = data.spent_date or date.today()

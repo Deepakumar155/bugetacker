@@ -47,7 +47,7 @@ export default function CreateUserModal({ open, onClose }: CreateUserModalProps)
   const toast = useToast();
   const mutation = useCreateUser();
   const { data: usage } = useTenantUsage();
-  const { data: roles = [] } = useRoles();
+  const { data: roles = [] } = useRoles({ enabled: open });
   const roleOptions = useMemo(
     () => roles.map((r) => ({ value: r.role_name, label: r.role_name })),
     [roles],

@@ -43,7 +43,7 @@ def create_time_log(
     current_user: User = Depends(require_any_permission(*TIMESHEET_WRITE_PERMISSIONS)),
     db: Session = Depends(get_db),
 ):
-    return TimeLogService.create_time_log(tenant_id, current_user.id, data, db)
+    return TimeLogService.create_time_log(tenant_id, current_user.id, data, db, current_user=current_user)
 
 
 @router.get(

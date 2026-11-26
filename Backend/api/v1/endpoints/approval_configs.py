@@ -18,25 +18,47 @@ router = APIRouter()
 VALID_ENTITY_TYPES = {"ISSUE", "BUG", "TEST_CASE", "TEST_RUN", "PROJECT", "TIMESHEET"}
 
 
-def _validate_tenant_role_ids(raw_ids: list, tenant_id: UUID, db: Session) -> List[str]:
-    clean_ids: List[str] = []
+def _parse_unique_uuids(raw_ids: list, label: str) -> List[UUID]:
+    parsed: List[UUID] = []
     seen = set()
     for raw in raw_ids:
         try:
-            rid = UUID(str(raw))
+            uid = UUID(str(raw))
         except (ValueError, TypeError):
-            raise HTTPException(status_code=400, detail=f"Invalid role ID '{raw}'")
-        rid_str = str(rid)
-        if rid_str in seen:
-            continue
+            raise HTTPException(status_code=400, detail=f"Invalid {label} ID '{raw}'")
+        if uid not in seen:
+            seen.add(uid)
+            parsed.append(uid)
+    return parsed
+
+
+def _validate_tenant_role_ids(raw_ids: list, tenant_id: UUID, db: Session) -> List[str]:
+    clean_ids: List[str] = []
+    for rid in _parse_unique_uuids(raw_ids, "role"):
         role = db.query(Role).filter(Role.id == rid, Role.tenant_id == tenant_id).first()
         if not role:
             raise HTTPException(
                 status_code=400,
-                detail=f"Approver role '{rid_str}' not found in this tenant",
+                detail=f"Approver role '{rid}' not found in this tenant",
             )
-        seen.add(rid_str)
-        clean_ids.append(rid_str)
+        clean_ids.append(str(rid))
+    return clean_ids
+
+
+def _validate_tenant_user_ids(raw_ids: list, tenant_id: UUID, db: Session) -> List[str]:
+    clean_ids: List[str] = []
+    for uid in _parse_unique_uuids(raw_ids, "user"):
+        user = (
+            db.query(User)
+            .filter(User.id == uid, User.tenant_id == tenant_id, User.is_active.is_(True))
+            .first()
+        )
+        if not user:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Approver user '{uid}' not found or inactive in this tenant",
+            )
+        clean_ids.append(str(uid))
     return clean_ids
 
 
@@ -45,48 +67,91 @@ def _normalize_and_validate_steps(
     tenant_id: UUID,
     db: Session,
     fallback_require_all: bool = False,
-) -> Tuple[List[dict], List[str]]:
+) -> Tuple[List[dict], List[str], List[str]]:
     raw_steps = body.get("approval_steps")
     if isinstance(raw_steps, list):
         if len(raw_steps) == 0:
             raise HTTPException(status_code=422, detail="At least one approval step is required")
         normalized_steps: List[dict] = []
         flattened_roles: List[str] = []
-        seen_flat = set()
+        flattened_users: List[str] = []
+        seen_roles = set()
+        seen_users = set()
+
         for idx, step in enumerate(raw_steps, start=1):
             if not isinstance(step, dict):
                 raise HTTPException(status_code=422, detail="Each approval step must be an object")
-            role_ids = _validate_tenant_role_ids(step.get("approver_role_ids") or [], tenant_id, db)
-            if not role_ids:
-                raise HTTPException(status_code=422, detail=f"Step {idx} must include at least one approver role")
+
+            raw_type = str(step.get("approver_type") or "").strip().upper()
+            raw_role_ids = step.get("approver_role_ids") or []
+            raw_user_ids = step.get("approver_user_ids") or []
+            if not raw_type:
+                approver_type = "USER" if (raw_user_ids and not raw_role_ids) else "ROLE"
+            elif raw_type in ("ROLE", "USER"):
+                approver_type = raw_type
+            else:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Step {idx} approver_type must be ROLE or USER",
+                )
+
+            role_ids: List[str] = []
+            user_ids: List[str] = []
+            if approver_type == "USER":
+                user_ids = _validate_tenant_user_ids(raw_user_ids, tenant_id, db)
+                if not user_ids:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"Step {idx} must include at least one approver person",
+                    )
+            else:
+                role_ids = _validate_tenant_role_ids(raw_role_ids, tenant_id, db)
+                if not role_ids:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"Step {idx} must include at least one approver role",
+                    )
+
             raw_rule = str(step.get("rule_type") or ("ALL" if fallback_require_all else "ANY")).upper()
             rule_type = "ALL" if raw_rule == "ALL" else "ANY"
             normalized_steps.append(
                 {
                     "step_order": idx,
+                    "approver_type": approver_type,
                     "rule_type": rule_type,
                     "approver_role_ids": role_ids,
+                    "approver_user_ids": user_ids,
                 }
             )
             for rid_str in role_ids:
-                if rid_str not in seen_flat:
-                    seen_flat.add(rid_str)
+                if rid_str not in seen_roles:
+                    seen_roles.add(rid_str)
                     flattened_roles.append(rid_str)
-        return normalized_steps, flattened_roles
+            for uid_str in user_ids:
+                if uid_str not in seen_users:
+                    seen_users.add(uid_str)
+                    flattened_users.append(uid_str)
+
+        return normalized_steps, flattened_roles, flattened_users
 
     role_ids = _validate_tenant_role_ids(body.get("approver_role_ids") or [], tenant_id, db)
-    if not role_ids:
-        return [], []
+    user_ids = _validate_tenant_user_ids(body.get("approver_user_ids") or [], tenant_id, db)
+    if not role_ids and not user_ids:
+        return [], [], []
     rule_type = "ALL" if fallback_require_all else "ANY"
+    approver_type = "USER" if (user_ids and not role_ids) else "ROLE"
     return (
         [
             {
                 "step_order": 1,
+                "approver_type": approver_type,
                 "rule_type": rule_type,
-                "approver_role_ids": role_ids,
+                "approver_role_ids": role_ids if approver_type == "ROLE" else [],
+                "approver_user_ids": user_ids if approver_type == "USER" else [],
             }
         ],
-        role_ids,
+        role_ids if approver_type == "ROLE" else [],
+        user_ids if approver_type == "USER" else [],
     )
 
 
@@ -96,44 +161,70 @@ def _config_to_dict(c: ApprovalConfig, db: Session) -> dict:
         raw_steps = [
             {
                 "step_order": 1,
+                "approver_type": "ROLE",
                 "rule_type": "ALL" if c.require_all else "ANY",
                 "approver_role_ids": list(c.approver_role_ids),
+                "approver_user_ids": [],
             }
         ]
 
-    # Preload referenced roles cleanly
-    needed_ids = []
+    needed_role_ids = list(c.approver_role_ids or [])
+    needed_user_ids = []
     for st in raw_steps:
-        needed_ids.extend(st.get("approver_role_ids") or [])
-    for rid in (c.approver_role_ids or []):
-        needed_ids.append(rid)
+        needed_role_ids.extend(st.get("approver_role_ids") or [])
+        needed_user_ids.extend(st.get("approver_user_ids") or [])
 
     role_map = {}
-    valid_uuids = []
-    for rid in needed_ids:
-        try:
-            valid_uuids.append(UUID(str(rid)))
-        except (ValueError, TypeError):
-            pass
-    if valid_uuids:
-        for role in db.query(Role).filter(Role.id.in_(valid_uuids)).all():
+    valid_role_uuids = _parse_unique_uuids(
+        [r for r in needed_role_ids if _is_valid_uuid(r)],
+        "role",
+    )
+    if valid_role_uuids:
+        for role in db.query(Role).filter(Role.id.in_(valid_role_uuids)).all():
             role_map[str(role.id)] = {"id": str(role.id), "role_name": role.role_name}
 
+    user_map = {}
+    valid_user_uuids = _parse_unique_uuids(
+        [u for u in needed_user_ids if _is_valid_uuid(u)],
+        "user",
+    )
+    if valid_user_uuids:
+        for user in db.query(User).filter(User.id.in_(valid_user_uuids)).all():
+            full_name = f"{user.first_name or ''} {user.last_name or ''}".strip() or user.email
+            user_map[str(user.id)] = {"id": str(user.id), "name": full_name, "email": user.email}
+
     resolved_steps = []
+    flat_user_ids: List[str] = []
+    seen_flat_users = set()
     for idx, st in enumerate(sorted(raw_steps, key=lambda x: int(x.get("step_order", 1))), start=1):
         step_rids = [str(r) for r in (st.get("approver_role_ids") or [])]
+        step_uids = [str(u) for u in (st.get("approver_user_ids") or [])]
+        explicit_type = str(st.get("approver_type") or "").upper()
+        step_type = explicit_type if explicit_type in ("ROLE", "USER") else (
+            "USER" if (step_uids and not step_rids) else "ROLE"
+        )
         step_roles = [role_map[rid] for rid in step_rids if rid in role_map]
+        step_users = [user_map[uid] for uid in step_uids if uid in user_map]
+        for uid in step_uids:
+            if uid not in seen_flat_users:
+                seen_flat_users.add(uid)
+                flat_user_ids.append(uid)
+
         resolved_steps.append(
             {
                 "step_order": idx,
+                "approver_type": step_type,
                 "rule_type": str(st.get("rule_type") or "ANY").upper(),
                 "approver_role_ids": step_rids,
                 "approver_roles": step_roles,
+                "approver_user_ids": step_uids,
+                "approver_users": step_users,
             }
         )
 
     flat_rids = [str(r) for r in (c.approver_role_ids or [])]
     approver_roles = [role_map[rid] for rid in flat_rids if rid in role_map]
+    approver_users = [user_map[uid] for uid in flat_user_ids if uid in user_map]
 
     return {
         "id": str(c.id),
@@ -142,6 +233,8 @@ def _config_to_dict(c: ApprovalConfig, db: Session) -> dict:
         "event_name": c.event_name,
         "approver_role_ids": flat_rids,
         "approver_roles": approver_roles,
+        "approver_user_ids": flat_user_ids,
+        "approver_users": approver_users,
         "approval_steps": resolved_steps,
         "require_all": c.require_all,
         "min_approvals": c.min_approvals,
@@ -149,6 +242,14 @@ def _config_to_dict(c: ApprovalConfig, db: Session) -> dict:
         "created_at": c.created_at.isoformat(),
         "updated_at": c.updated_at.isoformat(),
     }
+
+
+def _is_valid_uuid(raw) -> bool:
+    try:
+        UUID(str(raw))
+        return True
+    except (ValueError, TypeError):
+        return False
 
 
 @router.get("", summary="List all approval configurations")
@@ -189,10 +290,18 @@ def create_approval_config(
 
     is_active = bool(body.get("is_active", True))
     require_all = bool(body.get("require_all", False))
-    steps, flat_roles = _normalize_and_validate_steps(body, tenant_id, db, fallback_require_all=require_all)
+    steps, flat_roles, _ = _normalize_and_validate_steps(
+        body,
+        tenant_id,
+        db,
+        fallback_require_all=require_all,
+    )
 
-    if is_active and not flat_roles:
-        raise HTTPException(status_code=422, detail="At least one approver role is required for an active rule")
+    if is_active and not steps:
+        raise HTTPException(
+            status_code=422,
+            detail="At least one approver role or person is required for an active rule",
+        )
 
     config = ApprovalConfig(
         tenant_id=tenant_id,
@@ -246,8 +355,8 @@ def update_approval_config(
     if "require_all" in body:
         config.require_all = bool(body["require_all"])
 
-    if "approval_steps" in body or "approver_role_ids" in body:
-        steps, flat_roles = _normalize_and_validate_steps(
+    if "approval_steps" in body or "approver_role_ids" in body or "approver_user_ids" in body:
+        steps, flat_roles, _ = _normalize_and_validate_steps(
             body,
             tenant_id,
             db,
@@ -263,7 +372,10 @@ def update_approval_config(
         config.is_active = bool(body["is_active"])
 
     if config.is_active and not (config.approver_role_ids or config.approval_steps):
-        raise HTTPException(status_code=422, detail="At least one approver role is required for an active rule")
+        raise HTTPException(
+            status_code=422,
+            detail="At least one approver role or person is required for an active rule",
+        )
 
     db.commit()
     db.refresh(config)

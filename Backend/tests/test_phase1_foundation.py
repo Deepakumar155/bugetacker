@@ -113,7 +113,7 @@ def test_require_permission_guard_forbidden():
     with pytest.raises(HTTPException) as exc_info:
         guard(current_user=user)
     assert exc_info.value.status_code == 403
-    assert "Missing required permission" in exc_info.value.detail
+    assert "Permission denied" in exc_info.value.detail and "Delete Test Runs" in exc_info.value.detail
 
 
 def test_require_any_permission_guard():

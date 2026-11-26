@@ -135,6 +135,8 @@ def list_users(
             "test_runs:create",
             "test_runs:update",
             "test_runs:execute",
+            "approval:read",
+            "approval:manage",
         )
     ),
 ):

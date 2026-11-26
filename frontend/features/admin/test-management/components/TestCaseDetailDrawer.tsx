@@ -17,9 +17,13 @@ import FormControl from '@mui/material/FormControl';
 import InputLabel from '@mui/material/InputLabel';
 import Select from '@mui/material/Select';
 import MenuItem from '@mui/material/MenuItem';
+import Tooltip from '@mui/material/Tooltip';
 import CloseIcon from '@mui/icons-material/Close';
 import AddIcon from '@mui/icons-material/Add';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
+import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
+import CheckCircleOutlinedIcon from '@mui/icons-material/CheckCircleOutlined';
+import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import Button from '@/components/ui/Button/Button';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
@@ -27,7 +31,8 @@ import { getInitials } from '@/lib/utils';
 import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
 import { PERMISSIONS } from '@/lib/permissions';
 import { useTestSteps } from '../hooks/useTestSteps';
-import { useUpdateTestCase } from '../hooks/useTestMutations';
+import { useTestCaseWorkflow, useValidTestCaseTransitions } from '../hooks/useTestCases';
+import { useUpdateTestCase, useTransitionTestCase } from '../hooks/useTestMutations';
 import { useProjectHierarchy, isWaterfallMethodology } from '../hooks/useProjectHierarchy';
 import { useQueryClient, useMutation } from '@tanstack/react-query';
 import { addTestStep } from '@/api/test-management.api';
@@ -99,6 +104,44 @@ export default function TestCaseDetailDrawer({ testCase, projects = [], open, on
   };
 
   const updateCaseMutation = useUpdateTestCase();
+  const transitionMutation = useTransitionTestCase();
+
+  const { data: workflow } = useTestCaseWorkflow(open ? currentCase?.workflow_id : null);
+  const { data: validTransitions = [], isLoading: loadingTransitions } =
+    useValidTestCaseTransitions(
+      open ? currentCase?.workflow_id : null,
+      open ? currentCase?.current_state_id : null,
+    );
+
+  const sortedStates = useMemo(
+    () => [...(workflow?.states ?? [])].sort((a, b) => a.sort_order - b.sort_order),
+    [workflow?.states],
+  );
+  const currentStateIndex = sortedStates.findIndex((s) => s.id === currentCase?.current_state_id);
+  const isCaseDeprecated = Boolean(
+    currentCase?.state_category === 'CLOSED' ||
+      (currentCase?.state_name || '').trim().toLowerCase() === 'deprecated',
+  );
+  const isCaseApproved = currentCase?.state_category === 'RESOLVED';
+  const isCaseLocked = Boolean(isCaseDeprecated || isCaseApproved);
+
+  const handleTransition = async (transitionId: string, label: string) => {
+    if (!currentCase) return;
+    try {
+      const res = await transitionMutation.mutateAsync({
+        id: currentCase.id,
+        transition_id: transitionId,
+      });
+      const updated = res as unknown as TestCase;
+      if (updated?.id) {
+        setLocalCase(updated);
+        onUpdated?.(updated);
+      }
+      toast.success(`Moved to "${updated?.state_name || label}"`);
+    } catch (e) {
+      toast.error(getErrorMessage(e));
+    }
+  };
 
   const handleSaveScope = async () => {
     if (!currentCase) return;
@@ -133,7 +176,7 @@ export default function TestCaseDetailDrawer({ testCase, projects = [], open, on
     }
   };
 
-  const { data: steps = [], isLoading: loadingSteps } = useTestSteps(currentCase?.id ?? null);
+  const { data: steps = [], isLoading: loadingSteps } = useTestSteps(open ? (currentCase?.id ?? null) : null);
 
   const addStep = useMutation({
     mutationFn: (body: Record<string, unknown>) => addTestStep(currentCase!.id, body),
@@ -164,6 +207,18 @@ export default function TestCaseDetailDrawer({ testCase, projects = [], open, on
               />
             )}
             <Chip
+              label={currentCase?.state_name || 'Draft'}
+              size="small"
+              variant="outlined"
+              sx={{
+                height: 22,
+                fontSize: 11,
+                fontWeight: 600,
+                borderColor: currentCase?.state_color || 'divider',
+                color: currentCase?.state_color || 'text.primary',
+              }}
+            />
+            <Chip
               label={currentCase?.priority_name || currentCase?.priority || 'Medium'}
               size="small"
               sx={{ height: 22, fontSize: 11, textTransform: 'capitalize' }}
@@ -190,6 +245,133 @@ export default function TestCaseDetailDrawer({ testCase, projects = [], open, on
       <Box sx={{ flex: 1, overflowY: 'auto', px: 3, py: 2 }}>
         <TabPanel value={tab} index={0}>
           <Box sx={{ display: 'grid', gap: 2.5 }}>
+            {/* Workflow Lifecycle Stepper & Transitions */}
+            <Box
+              sx={{
+                p: 2,
+                borderRadius: 2,
+                bgcolor: 'background.paper',
+                border: '1px solid',
+                borderColor: 'divider',
+                display: 'grid',
+                gap: 1.5,
+              }}
+            >
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, flexWrap: 'wrap' }}>
+                <Typography sx={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5, color: 'text.secondary' }}>
+                  {workflow?.name || currentCase?.workflow_name || 'Standard Test Case Workflow'}
+                </Typography>
+                <Chip
+                  size="small"
+                  label={currentCase?.state_name || 'Draft'}
+                  sx={{
+                    height: 22,
+                    fontSize: 11,
+                    fontWeight: 600,
+                    bgcolor: currentCase?.state_color ? `${currentCase.state_color}22` : 'action.selected',
+                    color: currentCase?.state_color || 'text.primary',
+                    border: '1px solid',
+                    borderColor: currentCase?.state_color || 'divider',
+                  }}
+                />
+              </Box>
+
+              {sortedStates.length > 0 && (
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+                  {sortedStates.map((st, idx) => {
+                    const isCurrent = st.id === currentCase?.current_state_id;
+                    const isPast = currentStateIndex >= 0 && idx < currentStateIndex;
+                    return (
+                      <Box key={st.id} sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
+                        <Box
+                          sx={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 0.5,
+                            px: 1.1,
+                            py: 0.4,
+                            borderRadius: 1.5,
+                            fontSize: 11.5,
+                            fontWeight: isCurrent ? 700 : 500,
+                            border: '1px solid',
+                            borderColor: isCurrent ? st.color_hex : 'divider',
+                            bgcolor: isCurrent ? `${st.color_hex}22` : isPast ? 'action.hover' : 'transparent',
+                            color: isCurrent ? 'text.primary' : 'text.secondary',
+                          }}
+                        >
+                          {isPast ? (
+                            <CheckCircleOutlinedIcon sx={{ fontSize: 13, color: 'success.main' }} />
+                          ) : (
+                            <Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: st.color_hex }} />
+                          )}
+                          <span>{st.name}</span>
+                        </Box>
+                        {idx < sortedStates.length - 1 && (
+                          <ArrowForwardIcon sx={{ fontSize: 13, color: 'text.disabled' }} />
+                        )}
+                      </Box>
+                    );
+                  })}
+                </Box>
+              )}
+
+              {canUpdateCase && (
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', pt: 0.25 }}>
+                  {loadingTransitions ? (
+                    <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
+                      Loading workflow actions...
+                    </Typography>
+                  ) : validTransitions.length > 0 ? (
+                    validTransitions.map((t) => {
+                      const isRoleRestricted = t.is_allowed === false;
+                      return (
+                        <Tooltip
+                          key={t.id}
+                          title={
+                            isRoleRestricted
+                              ? `Restricted to role(s): ${t.allowed_roles?.join(', ') || 'Authorized roles'}`
+                              : ''
+                          }
+                        >
+                          <span>
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              startIcon={
+                                isRoleRestricted ? (
+                                  <LockOutlinedIcon sx={{ fontSize: 14 }} />
+                                ) : (
+                                  <ArrowForwardIcon sx={{ fontSize: 14 }} />
+                                )
+                              }
+                              disabled={transitionMutation.isPending || isRoleRestricted}
+                              loading={transitionMutation.isPending}
+                              onClick={() => handleTransition(t.id, t.name)}
+                              sx={{ py: 0.5, px: 1.4, fontSize: 12 }}
+                            >
+                              {t.name}
+                            </Button>
+                          </span>
+                        </Tooltip>
+                      );
+                    })
+                  ) : (
+                    <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
+                      No further transitions from this state.
+                    </Typography>
+                  )}
+                </Box>
+              )}
+            </Box>
+
+            {isCaseLocked && (
+              <Alert severity="info">
+                {isCaseDeprecated
+                  ? 'This test case is Deprecated (read-only and excluded from Test Runs). Click Reactivate to move back to Draft.'
+                  : 'This test case is Approved and locked for test integrity. Deprecate and Reactivate to revise.'}
+              </Alert>
+            )}
+
             {/* Metadata Summary Grid */}
             <Box
               sx={{
@@ -214,10 +396,16 @@ export default function TestCaseDetailDrawer({ testCase, projects = [], open, on
 
               <Box>
                 <Typography sx={{ fontSize: 11, color: 'text.secondary', textTransform: 'uppercase', fontWeight: 600 }}>
-                  Status
+                  Workflow State
                 </Typography>
-                <Typography sx={{ fontSize: 13.5, fontWeight: 600, color: 'success.main' }}>
-                  {currentCase?.is_active !== false ? 'Active' : 'Inactive'}
+                <Typography
+                  sx={{
+                    fontSize: 13.5,
+                    fontWeight: 600,
+                    color: currentCase?.state_color || 'success.main',
+                  }}
+                >
+                  {currentCase?.state_name || (currentCase?.is_active !== false ? 'Active' : 'Inactive')}
                 </Typography>
               </Box>
 
@@ -257,7 +445,7 @@ export default function TestCaseDetailDrawer({ testCase, projects = [], open, on
                     {currentCase?.module_name || 'Unassigned'}
                   </Typography>
                 </Box>
-                {canUpdateCase && currentCase?.project_id && !editingScope && (
+                {canUpdateCase && currentCase?.project_id && !editingScope && !isCaseLocked && (
                   <Button
                     size="small"
                     variant="outlined"
@@ -475,7 +663,7 @@ export default function TestCaseDetailDrawer({ testCase, projects = [], open, on
               })}
 
               {/* Add step form */}
-              {canUpdateCase && (
+              {canUpdateCase && !isCaseLocked && (
                 <Box sx={{ mt: 2, p: 2, border: '1px dashed', borderColor: 'divider', borderRadius: 2, display: 'grid', gap: 1.5 }}>
                   <Typography sx={{ fontWeight: 600, fontSize: 13 }}>Add Step</Typography>
                   <TextField label="Instruction *" size="small" fullWidth value={newStep.instruction} onChange={(e) => setNewStep((s) => ({ ...s, instruction: e.target.value }))} />

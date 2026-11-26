@@ -1,4 +1,4 @@
-from typing import Optional, List, Tuple, Dict, Any
+from typing import Optional, List, Tuple, Dict, Any, Set
 from uuid import UUID
 from sqlalchemy import text, or_
 from sqlalchemy.orm import Session
@@ -33,8 +33,13 @@ class TestSuiteRepository:
         project_id: Optional[UUID] = None,
         parent_suite_id: Optional[UUID] = None,
         include_deleted: bool = False,
+        allowed_project_ids: Optional[Set[UUID]] = None,
     ) -> List[TestSuite]:
+        if allowed_project_ids is not None and not allowed_project_ids:
+            return []
         query = db.query(TestSuite).filter(TestSuite.tenant_id == tenant_id)
+        if allowed_project_ids is not None:
+            query = query.filter(TestSuite.project_id.in_(allowed_project_ids))
         if not include_deleted:
             query = query.filter(TestSuite.is_deleted.is_(False))
         if project_id:
@@ -170,8 +175,13 @@ class TestCaseRepository:
         include_deleted: bool = False,
         limit: int = 50,
         offset: int = 0,
+        allowed_project_ids: Optional[Set[UUID]] = None,
     ) -> Tuple[List[TestCase], int]:
+        if allowed_project_ids is not None and not allowed_project_ids:
+            return [], 0
         query = db.query(TestCase).filter(TestCase.tenant_id == tenant_id)
+        if allowed_project_ids is not None:
+            query = query.filter(TestCase.project_id.in_(allowed_project_ids))
         if not include_deleted:
             query = query.filter(TestCase.is_deleted.is_(False))
         if project_id:

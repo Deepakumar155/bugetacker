@@ -3,7 +3,8 @@ Phase 6: Test Execution Repository
 Handles data-access for test_runs and test_execution_results.
 """
 import uuid
-from typing import Optional, List, Tuple, Dict, Any
+from typing import Optional, List, Tuple, Dict, Any, Set
+from uuid import UUID
 
 from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy import text, or_
@@ -78,8 +79,13 @@ class TestRunRepository:
         include_deleted: bool = False,
         limit: int = 50,
         offset: int = 0,
+        allowed_project_ids: Optional[Set[UUID]] = None,
     ) -> Tuple[List[TestRun], int]:
+        if allowed_project_ids is not None and not allowed_project_ids:
+            return [], 0
         q = db.query(TestRun).filter(TestRun.tenant_id == tenant_id)
+        if allowed_project_ids is not None:
+            q = q.filter(TestRun.project_id.in_(allowed_project_ids))
         if not include_deleted:
             q = q.filter(TestRun.is_deleted.is_(False))
         if project_id:

@@ -17,6 +17,7 @@ import {
 interface ProjectBudgetTabProps {
   project: Project;
   onEditProject: () => void;
+  canManage?: boolean;
 }
 
 function BudgetRow({ label, value }: { label: string; value: ReactNode }) {
@@ -40,7 +41,7 @@ function BudgetRow({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
-export default function ProjectBudgetTab({ project, onEditProject }: ProjectBudgetTabProps) {
+export default function ProjectBudgetTab({ project, onEditProject, canManage = false }: ProjectBudgetTabProps) {
   const formattedBudget =
     project.budget !== null && project.budget !== undefined && !Number.isNaN(Number(project.budget))
       ? formatINR(Number(project.budget))
@@ -57,15 +58,17 @@ export default function ProjectBudgetTab({ project, onEditProject }: ProjectBudg
       <SectionCard
         title="Budget & Billing"
         action={
-          <Button
-            size="small"
-            variant="outlined"
-            startIcon={<EditOutlinedIcon fontSize="small" />}
-            onClick={onEditProject}
-            sx={{ textTransform: 'none', borderRadius: '8px' }}
-          >
-            Edit Project
-          </Button>
+          canManage ? (
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<EditOutlinedIcon fontSize="small" />}
+              onClick={onEditProject}
+              sx={{ textTransform: 'none', borderRadius: '8px' }}
+            >
+              Edit Project
+            </Button>
+          ) : undefined
         }
       >
         <Stack spacing={1.5}>

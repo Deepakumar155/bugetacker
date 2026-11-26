@@ -34,6 +34,15 @@ from services.test_management_service import (
 
 router = APIRouter()
 
+TEST_CASE_READ_PERMISSIONS = (
+    "admin",
+    "test_case:read",
+    "test_case:create",
+    "test_case:update",
+    "test_case:delete",
+    "test_case:manage",
+)
+
 
 # ==========================================
 # Test Suite Endpoints
@@ -69,7 +78,7 @@ def list_test_suites(
     parent_suite_id: Optional[UUID] = Query(None, description="Filter by parent suite"),
     include_deleted: bool = Query(False, description="Include soft-deleted suites"),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_any_permission("admin", "test_case:read", "test_case:manage")),
+    current_user: User = Depends(require_any_permission(*TEST_CASE_READ_PERMISSIONS)),
     db: Session = Depends(get_db),
 ):
     return TestSuiteService.list_suites(
@@ -78,6 +87,7 @@ def list_test_suites(
         project_id=project_id,
         parent_suite_id=parent_suite_id,
         include_deleted=include_deleted,
+        current_user=current_user,
     )
 
 
@@ -89,13 +99,14 @@ def list_test_suites(
 def get_test_suite_tree(
     project_id: UUID = Query(..., description="Project ID"),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_any_permission("admin", "test_case:read", "test_case:manage")),
+    current_user: User = Depends(require_any_permission(*TEST_CASE_READ_PERMISSIONS)),
     db: Session = Depends(get_db),
 ):
     return TestSuiteService.get_suite_tree(
         db=db,
         tenant_id=tenant_id,
         project_id=project_id,
+        current_user=current_user,
     )
 
 
@@ -108,7 +119,7 @@ def get_test_suite(
     suite_id: UUID,
     include_deleted: bool = Query(False),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_any_permission("admin", "test_case:read", "test_case:manage")),
+    current_user: User = Depends(require_any_permission(*TEST_CASE_READ_PERMISSIONS)),
     db: Session = Depends(get_db),
 ):
     return TestSuiteService.get_suite_by_id(
@@ -116,6 +127,7 @@ def get_test_suite(
         suite_id=suite_id,
         tenant_id=tenant_id,
         include_deleted=include_deleted,
+        current_user=current_user,
     )
 
 
@@ -204,7 +216,7 @@ def list_test_cases(
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_any_permission("admin", "test_case:read", "test_case:manage")),
+    current_user: User = Depends(require_any_permission(*TEST_CASE_READ_PERMISSIONS)),
     db: Session = Depends(get_db),
 ):
     items, total = TestCaseService.list_test_cases(
@@ -223,6 +235,7 @@ def list_test_cases(
         include_deleted=include_deleted,
         limit=limit,
         offset=offset,
+        current_user=current_user,
     )
     return PaginatedTestCasesResponse(total=total, limit=limit, offset=offset, items=items)
 
@@ -236,7 +249,7 @@ def get_test_case(
     case_id: UUID,
     include_deleted: bool = Query(False),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_any_permission("admin", "test_case:read", "test_case:manage")),
+    current_user: User = Depends(require_any_permission(*TEST_CASE_READ_PERMISSIONS)),
     db: Session = Depends(get_db),
 ):
     case = TestCaseService.get_test_case_by_id(
@@ -244,8 +257,9 @@ def get_test_case(
         case_id=case_id,
         tenant_id=tenant_id,
         include_deleted=include_deleted,
+        current_user=current_user,
     )
-    steps = TestStepService.list_steps(db=db, test_case_id=case.id, tenant_id=tenant_id)
+    steps = TestStepService.list_steps(db=db, test_case_id=case.id, tenant_id=tenant_id, current_user=current_user)
     resp = TestCaseDetailResponse.model_validate(case)
     resp.steps = [TestStepResponse.model_validate(s) for s in steps]
     return resp
@@ -346,13 +360,14 @@ def add_test_step(
 def list_test_steps(
     case_id: UUID,
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_any_permission("admin", "test_case:read", "test_case:manage")),
+    current_user: User = Depends(require_any_permission(*TEST_CASE_READ_PERMISSIONS)),
     db: Session = Depends(get_db),
 ):
     return TestStepService.list_steps(
         db=db,
         test_case_id=case_id,
         tenant_id=tenant_id,
+        current_user=current_user,
     )
 
 

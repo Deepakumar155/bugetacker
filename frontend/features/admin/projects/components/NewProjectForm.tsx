@@ -24,14 +24,17 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
+import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import SearchIcon from '@mui/icons-material/Search';
+import Paper from '@mui/material/Paper';
 import Button from '@/components/ui/Button/Button';
 import Card from '@/components/ui/Card/Card';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
 import { getInitials } from '@/lib/utils';
 import { tenantRoute } from '@/lib/tenant-path';
-import { useTenantCurrentUser } from '@/features/admin/auth/hooks/useTenantCurrentUser';
+import { PERMISSIONS } from '@/lib/permissions';
+import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
 import { useUsers } from '@/features/admin/users/hooks/useUsers';
 import type { TenantUser } from '@/features/admin/users/types/users.types';
 import { useCreateProject } from '../hooks/useCreateProject';
@@ -98,12 +101,18 @@ function buildInitialForm(project?: Project | null) {
 export default function NewProjectForm({ project, onCancel, onSuccess, isModal = false }: Props) {
   const router = useRouter();
   const toast = useToast();
-  const { data: user } = useTenantCurrentUser();
+  const { user, isLoading: permsLoading, canAny } = useTenantPermissions();
   const slug = user?.tenantSlug ?? '';
 
   const isEdit = Boolean(project);
+  const canSubmitProject = isEdit ? canAny(PERMISSIONS.projectsUpdate) : canAny(PERMISSIONS.projectsCreate);
+  const accessDenied = !isEdit && !isModal && !permsLoading && !canSubmitProject;
+
   const { data: meta, isLoading: metaLoading } = useProjectMetaOptions();
-  const { data: usersData } = useUsers({ page: 1, limit: 100, search: '', role: 'all', status: 'all' });
+  const { data: usersData } = useUsers(
+    { page: 1, limit: 100, search: '', role: 'all', status: 'all' },
+    { enabled: canAny(PERMISSIONS.usersView) },
+  );
   const createMutation = useCreateProject();
   const updateMutation = useUpdateProject();
   const isPending = isEdit ? updateMutation.isPending : createMutation.isPending;
@@ -289,6 +298,53 @@ export default function NewProjectForm({ project, onCancel, onSuccess, isModal =
       },
     );
   };
+
+  if (accessDenied) {
+    return (
+      <Box sx={{ display: 'grid', placeItems: 'center', minHeight: 360, px: 2 }}>
+        <Paper
+          variant="outlined"
+          sx={{
+            maxWidth: 440,
+            width: '100%',
+            p: 4,
+            textAlign: 'center',
+            borderRadius: 3,
+            display: 'grid',
+            gap: 1.5,
+            justifyItems: 'center',
+          }}
+        >
+          <Box
+            sx={{
+              width: 48,
+              height: 48,
+              borderRadius: '50%',
+              bgcolor: 'error.main',
+              color: 'error.contrastText',
+              display: 'grid',
+              placeItems: 'center',
+            }}
+          >
+            <LockOutlinedIcon />
+          </Box>
+          <Typography variant="h6" sx={{ fontWeight: 700 }}>
+            Access Denied
+          </Typography>
+          <Typography sx={{ fontSize: 13.5, color: 'text.secondary' }}>
+            Your role does not have permission to create projects.
+          </Typography>
+          <Button
+            variant="contained"
+            onClick={() => router.replace(tenantRoute(slug, 'projects'))}
+            sx={{ mt: 1, textTransform: 'none', fontWeight: 600 }}
+          >
+            Back to Projects
+          </Button>
+        </Paper>
+      </Box>
+    );
+  }
 
   if (metaLoading && !meta) {
     return (
@@ -556,6 +612,9 @@ export default function NewProjectForm({ project, onCancel, onSuccess, isModal =
       {/* Card 3: Assign Team Members */}
       <Card sx={{ p: isModal ? 2 : 3, display: 'grid', gap: 2, borderRadius: '12px' }}>
         <Typography sx={{ fontSize: 16, fontWeight: 700 }}>Assign Team Members</Typography>
+        <Typography sx={{ fontSize: 12, color: 'text.secondary', mt: -1 }}>
+          Only the project owner, assigned members, assigned teams, and workspace admins can access this project and its test workspace.
+        </Typography>
 
         <Box sx={{ display: 'grid', gap: 1.5 }}>
           <Typography sx={{ fontSize: 13, fontWeight: 600 }}>Team Members</Typography>

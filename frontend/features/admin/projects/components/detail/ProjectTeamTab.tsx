@@ -41,9 +41,10 @@ interface ProjectTeamTabProps {
   project: Project;
   members: TenantUser[];
   allUsers: TenantUser[];
+  canManage?: boolean;
 }
 
-export default function ProjectTeamTab({ project, members, allUsers }: ProjectTeamTabProps) {
+export default function ProjectTeamTab({ project, members, allUsers, canManage = false }: ProjectTeamTabProps) {
   const [subTab, setSubTab] = useState<'members' | 'groups'>('members');
   const [search, setSearch] = useState('');
   const [assignTeamOpen, setAssignTeamOpen] = useState(false);
@@ -147,30 +148,34 @@ export default function ProjectTeamTab({ project, members, allUsers }: ProjectTe
                 }}
                 sx={{ width: { xs: '100%', sm: 220 } }}
               />
-              <Button
-                size="small"
-                variant="outlined"
-                startIcon={<GroupsOutlinedIcon fontSize="small" />}
-                onClick={() => setAssignTeamOpen(true)}
-                sx={{ textTransform: 'none', borderRadius: '8px', whiteSpace: 'nowrap' }}
-              >
-                Assign Entire Team
-              </Button>
-              <Button
-                size="small"
-                variant="contained"
-                startIcon={<PersonAddOutlinedIcon fontSize="small" />}
-                onClick={() => setAddMemberOpen(true)}
-                sx={{
-                  textTransform: 'none',
-                  borderRadius: '8px',
-                  bgcolor: '#5B45F5',
-                  '&:hover': { bgcolor: '#4B36E0' },
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                Add Member
-              </Button>
+              {canManage && (
+                <>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={<GroupsOutlinedIcon fontSize="small" />}
+                    onClick={() => setAssignTeamOpen(true)}
+                    sx={{ textTransform: 'none', borderRadius: '8px', whiteSpace: 'nowrap' }}
+                  >
+                    Assign Entire Team
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="contained"
+                    startIcon={<PersonAddOutlinedIcon fontSize="small" />}
+                    onClick={() => setAddMemberOpen(true)}
+                    sx={{
+                      textTransform: 'none',
+                      borderRadius: '8px',
+                      bgcolor: '#5B45F5',
+                      '&:hover': { bgcolor: '#4B36E0' },
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    Add Member
+                  </Button>
+                </>
+              )}
             </Stack>
           }
         >
@@ -190,7 +195,9 @@ export default function ProjectTeamTab({ project, members, allUsers }: ProjectTe
                     <TableCell sx={{ fontWeight: 700 }}>Email</TableCell>
                     <TableCell sx={{ fontWeight: 700 }}>Role</TableCell>
                     <TableCell sx={{ fontWeight: 700 }}>Status</TableCell>
-                    <TableCell sx={{ fontWeight: 700, textAlign: 'right' }}>Actions</TableCell>
+                    {canManage && (
+                      <TableCell sx={{ fontWeight: 700, textAlign: 'right' }}>Actions</TableCell>
+                    )}
                   </TableRow>
                 </TableHead>
                 <TableBody>
@@ -216,17 +223,19 @@ export default function ProjectTeamTab({ project, members, allUsers }: ProjectTe
                       <TableCell>
                         <StatusPill name={member.isActive ? 'Active' : 'Inactive'} />
                       </TableCell>
-                      <TableCell align="right">
-                        <Tooltip title="Remove from project">
-                          <IconButton
-                            size="small"
-                            color="error"
-                            onClick={() => setRemovingMember(member)}
-                          >
-                            <DeleteOutlinedIcon fontSize="small" />
-                          </IconButton>
-                        </Tooltip>
-                      </TableCell>
+                      {canManage && (
+                        <TableCell align="right">
+                          <Tooltip title="Remove from project">
+                            <IconButton
+                              size="small"
+                              color="error"
+                              onClick={() => setRemovingMember(member)}
+                            >
+                              <DeleteOutlinedIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        </TableCell>
+                      )}
                     </TableRow>
                   ))}
                 </TableBody>
@@ -238,20 +247,22 @@ export default function ProjectTeamTab({ project, members, allUsers }: ProjectTe
         <SectionCard
           title="Assigned Team Groups"
           action={
-            <Button
-              size="small"
-              variant="contained"
-              startIcon={<GroupsOutlinedIcon fontSize="small" />}
-              onClick={() => setAssignTeamOpen(true)}
-              sx={{
-                textTransform: 'none',
-                borderRadius: '8px',
-                bgcolor: '#5B45F5',
-                '&:hover': { bgcolor: '#4B36E0' },
-              }}
-            >
-              Assign Entire Team
-            </Button>
+            canManage ? (
+              <Button
+                size="small"
+                variant="contained"
+                startIcon={<GroupsOutlinedIcon fontSize="small" />}
+                onClick={() => setAssignTeamOpen(true)}
+                sx={{
+                  textTransform: 'none',
+                  borderRadius: '8px',
+                  bgcolor: '#5B45F5',
+                  '&:hover': { bgcolor: '#4B36E0' },
+                }}
+              >
+                Assign Entire Team
+              </Button>
+            ) : undefined
           }
         >
           {teamGroups.length === 0 ? (
@@ -268,7 +279,9 @@ export default function ProjectTeamTab({ project, members, allUsers }: ProjectTe
                     <TableCell sx={{ fontWeight: 700 }}>Description</TableCell>
                     <TableCell sx={{ fontWeight: 700, textAlign: 'center' }}>Members</TableCell>
                     <TableCell sx={{ fontWeight: 700 }}>Assigned On</TableCell>
-                    <TableCell sx={{ fontWeight: 700, textAlign: 'right' }}>Actions</TableCell>
+                    {canManage && (
+                      <TableCell sx={{ fontWeight: 700, textAlign: 'right' }}>Actions</TableCell>
+                    )}
                   </TableRow>
                 </TableHead>
                 <TableBody>
@@ -285,17 +298,19 @@ export default function ProjectTeamTab({ project, members, allUsers }: ProjectTe
                       <TableCell sx={{ fontSize: 12.5, color: 'text.secondary' }}>
                         {formatShortDate(team.assigned_date)}
                       </TableCell>
-                      <TableCell align="right">
-                        <Tooltip title="Unassign team">
-                          <IconButton
-                            size="small"
-                            color="error"
-                            onClick={() => setRemovingTeam(team)}
-                          >
-                            <DeleteOutlinedIcon fontSize="small" />
-                          </IconButton>
-                        </Tooltip>
-                      </TableCell>
+                      {canManage && (
+                        <TableCell align="right">
+                          <Tooltip title="Unassign team">
+                            <IconButton
+                              size="small"
+                              color="error"
+                              onClick={() => setRemovingTeam(team)}
+                            >
+                              <DeleteOutlinedIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        </TableCell>
+                      )}
                     </TableRow>
                   ))}
                 </TableBody>

@@ -956,3 +956,130 @@ def test_api_default_workflow_switching_and_revert(db_session: Session, test_ten
         for wid in created_ids:
             client.delete(f"/api/v1/workflows/{wid}")
         app.dependency_overrides.clear()
+
+
+def test_api_workflows_and_states_bug_regressions(db_session: Session, test_tenant: Tenant, roles_and_users):
+    """Covers non-default clone preservation, revert keeping active state, initial state swap, 409 conflict handling, and transition editing."""
+    admin_user = roles_and_users["admin_user"]
+    global_bug_wf = db_session.query(Workflow).filter(
+        Workflow.tenant_id.is_(None),
+        Workflow.entity_type == "BUG",
+        Workflow.is_active.is_(True),
+    ).first()
+    assert global_bug_wf is not None
+
+    app.dependency_overrides[get_current_tenant_id] = lambda: test_tenant.id
+    app.dependency_overrides[get_current_user] = lambda: admin_user
+    client = TestClient(app)
+
+    created_ids = []
+    try:
+        # 1. Clone with is_default=False keeps System Default active & cloned workflow active (not default)
+        non_def_name = f"Bug NonDefault {uuid.uuid4().hex[:5]}"
+        clone_resp = client.post(
+            f"/api/v1/workflows/{global_bug_wf.id}/clone",
+            json={"name": non_def_name, "is_default": False},
+        )
+        assert clone_resp.status_code == 201
+        non_def_wf = clone_resp.json()
+        created_ids.append(non_def_wf["id"])
+        assert non_def_wf["is_active"] is True
+        assert non_def_wf["is_default"] is False
+
+        defs_map = {item["entity_type"]: item for item in client.get("/api/v1/workflows/defaults").json()}
+        assert defs_map["BUG"]["is_system_default"] is True
+        assert defs_map["BUG"]["workflow"]["id"] == str(global_bug_wf.id)
+        assert client.get("/api/v1/workflows/resolve?entity_type=BUG").json()["id"] == str(global_bug_wf.id)
+
+        # 2. Duplicate workflow name returns 409 (not 500)
+        dup_wf = client.post(
+            "/api/v1/workflows",
+            json={"name": non_def_name, "entity_type": "BUG", "is_default": False},
+        )
+        assert dup_wf.status_code == 409
+
+        # 3. Switching default to non_def_wf blocks deactivating it (400), and reverting to System Default keeps it active
+        assert client.post(f"/api/v1/workflows/{non_def_wf['id']}/set-default").status_code == 200
+        deact_default = client.put(f"/api/v1/workflows/{non_def_wf['id']}", json={"is_active": False})
+        assert deact_default.status_code == 400
+        assert "Cannot deactivate the active default workflow" in deact_default.json()["detail"]
+
+        revert_resp = client.post(f"/api/v1/workflows/{global_bug_wf.id}/set-default")
+        assert revert_resp.status_code == 200
+        after_revert = client.get(f"/api/v1/workflows/{non_def_wf['id']}").json()
+        assert after_revert["is_default"] is False
+        assert after_revert["is_active"] is True
+
+        # 4. Initial state swap on existing workflow succeeds cleanly without 500
+        states = non_def_wf["states"]
+        assert len(states) >= 2
+        orig_initial = next(s for s in states if s["is_initial"])
+        other_state = next(s for s in states if not s["is_initial"])
+
+        swap_resp = client.put(f"/api/v1/workflows/states/{other_state['id']}", json={"is_initial": True})
+        assert swap_resp.status_code == 200
+        assert swap_resp.json()["is_initial"] is True
+
+        refreshed = client.get(f"/api/v1/workflows/{non_def_wf['id']}").json()["states"]
+        assert next(s for s in refreshed if s["id"] == orig_initial["id"])["is_initial"] is False
+        assert next(s for s in refreshed if s["id"] == other_state["id"])["is_initial"] is True
+
+        # 5. Duplicate state name returns 409 (not 500)
+        dup_state = client.post(
+            f"/api/v1/workflows/{non_def_wf['id']}/states",
+            json={
+                "workflow_id": non_def_wf["id"],
+                "name": orig_initial["name"],
+                "state_category": "OPEN",
+                "color_hex": "#3B82F6",
+                "is_initial": False,
+                "is_terminal": False,
+                "sort_order": 99,
+            },
+        )
+        assert dup_state.status_code == 409
+
+        # 6. Transition edit + duplicate/self-loop guards
+        transitions = non_def_wf["transitions"]
+        assert len(transitions) >= 2
+        tr = transitions[0]
+        existing_other = transitions[1]
+
+        dup_trans = client.post(
+            f"/api/v1/workflows/{non_def_wf['id']}/transitions",
+            json={
+                "workflow_id": non_def_wf["id"],
+                "from_state_id": tr["from_state_id"],
+                "to_state_id": tr["to_state_id"],
+                "name": "Duplicate Edge",
+                "requires_approval": False,
+            },
+        )
+        assert dup_trans.status_code == 409
+
+        self_loop_upd = client.put(
+            f"/api/v1/workflows/transitions/{tr['id']}",
+            json={"to_state_id": tr["from_state_id"]},
+        )
+        assert self_loop_upd.status_code == 400
+
+        dup_edge_upd = client.put(
+            f"/api/v1/workflows/transitions/{tr['id']}",
+            json={
+                "from_state_id": existing_other["from_state_id"],
+                "to_state_id": existing_other["to_state_id"],
+            },
+        )
+        assert dup_edge_upd.status_code == 409
+
+        valid_upd = client.put(
+            f"/api/v1/workflows/transitions/{tr['id']}",
+            json={"name": "Edited Transition Label", "requires_approval": True},
+        )
+        assert valid_upd.status_code == 200
+        assert valid_upd.json()["name"] == "Edited Transition Label"
+        assert valid_upd.json()["requires_approval"] is True
+    finally:
+        for wid in created_ids:
+            client.delete(f"/api/v1/workflows/{wid}")
+        app.dependency_overrides.clear()

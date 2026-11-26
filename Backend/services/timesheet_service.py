@@ -186,15 +186,23 @@ class TimesheetService:
         ).first()
 
         approver_role_id = None
-        if approval_config and approval_config.approver_role_ids:
+        approver_user_id = ts.approver_user_id
+        role_ids, user_ids = TimesheetService._extract_timesheet_approvers(approval_config)
+        if role_ids:
             try:
-                approver_role_id = uuid.UUID(str(approval_config.approver_role_ids[0]))
+                approver_role_id = uuid.UUID(role_ids[0])
+            except (ValueError, TypeError):
+                pass
+        if user_ids:
+            try:
+                approver_user_id = uuid.UUID(user_ids[0])
             except (ValueError, TypeError):
                 pass
 
         ts.status = "SUBMITTED"
         ts.submitted_at = datetime.now(timezone.utc)
         ts.approver_role_id = approver_role_id
+        ts.approver_user_id = approver_user_id
         ts.rejection_reason = None
         if notes:
             ts.notes = notes
@@ -202,6 +210,27 @@ class TimesheetService:
         db.commit()
         db.refresh(ts)
         return TimesheetService._to_response_dict(ts, db, include_logs=True)
+
+    @staticmethod
+    def _extract_timesheet_approvers(approval_config: Optional[ApprovalConfig]) -> tuple[List[str], List[str]]:
+        if not approval_config:
+            return [], []
+        role_ids: List[str] = []
+        user_ids: List[str] = []
+        steps = list(approval_config.approval_steps or [])
+        if steps:
+            for st in steps:
+                for rid in (st.get("approver_role_ids") or []):
+                    rid_str = str(rid)
+                    if rid_str not in role_ids:
+                        role_ids.append(rid_str)
+                for uid in (st.get("approver_user_ids") or []):
+                    uid_str = str(uid)
+                    if uid_str not in user_ids:
+                        user_ids.append(uid_str)
+        elif approval_config.approver_role_ids:
+            role_ids = [str(rid) for rid in approval_config.approver_role_ids]
+        return role_ids, user_ids
 
     @staticmethod
     def _can_approve_timesheet(ts: Timesheet, current_user: User, db: Session) -> bool:
@@ -213,18 +242,18 @@ class TimesheetService:
         if ts.approver_user_id and ts.approver_user_id == current_user.id:
             return True
 
-        # Check approval config for TIMESHEET
+        # Check approval config for TIMESHEET (supports role-based and person-based rules)
         approval_config = db.query(ApprovalConfig).filter(
             ApprovalConfig.tenant_id == ts.tenant_id,
             ApprovalConfig.entity_type == "TIMESHEET",
             ApprovalConfig.is_active == True
         ).first()
 
-        if approval_config and approval_config.approver_role_ids and current_user.role_id:
-            user_role_str = str(current_user.role_id)
-            for rid in approval_config.approver_role_ids:
-                if str(rid) == user_role_str:
-                    return True
+        role_ids, user_ids = TimesheetService._extract_timesheet_approvers(approval_config)
+        if str(current_user.id) in user_ids:
+            return True
+        if current_user.role_id and str(current_user.role_id) in role_ids:
+            return True
 
         return False
 
@@ -334,10 +363,11 @@ class TimesheetService:
             ApprovalConfig.entity_type == "TIMESHEET",
             ApprovalConfig.is_active == True,
         ).first()
-        if approval_config and approval_config.approver_role_ids and current_user.role_id:
-            user_role_str = str(current_user.role_id)
-            if any(str(rid) == user_role_str for rid in approval_config.approver_role_ids):
-                return True
+        role_ids, user_ids = TimesheetService._extract_timesheet_approvers(approval_config)
+        if str(current_user.id) in user_ids:
+            return True
+        if current_user.role_id and str(current_user.role_id) in role_ids:
+            return True
 
         return False
 

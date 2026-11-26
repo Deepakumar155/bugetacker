@@ -7,6 +7,7 @@ from core.database import get_db
 from core.dependencies import (
     get_current_user,
     get_current_tenant_id,
+    require_active_role,
     require_permission,
     require_any_permission,
 )
@@ -36,6 +37,7 @@ from services.workflow_service import (
     WorkflowStateService,
     WorkflowTransitionService,
     WorkflowApprovalService,
+    is_user_allowed_for_transition,
 )
 
 router = APIRouter()
@@ -54,7 +56,7 @@ def resolve_workflow(
     entity_type: WorkflowEntityType = Query(..., description="Entity type to resolve (ISSUE, BUG, TEST_CASE, TEST_RUN)"),
     project_id: Optional[UUID] = Query(None, description="Project ID for project override"),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_active_role),
     db: Session = Depends(get_db),
 ):
     """
@@ -83,9 +85,24 @@ def get_effective_default_workflows(
             "workflow:read",
             "workflow:manage",
             "issue:read",
+            "issue:create",
+            "issue:update",
+            "issue:transition",
+            "issue:comment",
+            "issue:delete",
             "issue:manage",
             "test_case:read",
+            "test_case:create",
+            "test_case:update",
+            "test_case:delete",
+            "test_case:manage",
             "test_runs:read",
+            "test_runs:create",
+            "test_runs:update",
+            "test_runs:execute",
+            "test_runs:delete",
+            "test:read",
+            "test:write",
         )
     ),
     db: Session = Depends(get_db),
@@ -144,7 +161,7 @@ def list_workflow_approvals(
     status_filter: str = Query("PENDING", description="Filter by PENDING, APPROVED, REJECTED, or ALL"),
     issue_id: Optional[UUID] = Query(None, description="Optional filter by issue ID"),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_active_role),
     db: Session = Depends(get_db),
 ):
     return WorkflowApprovalService.list_approvals(
@@ -177,7 +194,13 @@ def get_workflow(
             "issue:delete",
             "issue:manage",
             "test_runs:read",
+            "test_runs:create",
+            "test_runs:update",
             "test_runs:execute",
+            "test_case:read",
+            "test_case:create",
+            "test_case:update",
+            "test_case:manage",
             "test:read",
             "test:write",
         )
@@ -307,7 +330,7 @@ def create_state(
     workflow_id: UUID,
     data: WorkflowStateCreate,
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_any_permission("admin", "workflow:manage")),
+    current_user: User = Depends(require_any_permission("admin", "workflow:create", "workflow:update", "workflow:manage")),
     db: Session = Depends(get_db),
 ):
     return WorkflowStateService.create_state(
@@ -327,7 +350,7 @@ def update_state(
     state_id: UUID,
     data: WorkflowStateUpdate,
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_any_permission("admin", "workflow:manage")),
+    current_user: User = Depends(require_any_permission("admin", "workflow:update", "workflow:manage")),
     db: Session = Depends(get_db),
 ):
     return WorkflowStateService.update_state(
@@ -346,7 +369,7 @@ def update_state(
 def delete_state(
     state_id: UUID,
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_any_permission("admin", "workflow:manage")),
+    current_user: User = Depends(require_any_permission("admin", "workflow:update", "workflow:manage")),
     db: Session = Depends(get_db),
 ):
     WorkflowStateService.delete_state(
@@ -370,14 +393,26 @@ def get_valid_transitions(
     workflow_id: UUID,
     from_state_id: UUID = Query(..., description="Current state ID"),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_active_role),
     db: Session = Depends(get_db),
 ):
-    return WorkflowTransitionService.get_valid_transitions(
+    wf = WorkflowService.get_workflow_by_id(db=db, workflow_id=workflow_id)
+    if wf.tenant_id is not None and not current_user.is_platform_admin and wf.tenant_id != tenant_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Workflow belongs to another workspace",
+        )
+    transitions = WorkflowTransitionService.get_valid_transitions(
         db=db,
         workflow_id=workflow_id,
         from_state_id=from_state_id,
     )
+    return [
+        WorkflowTransitionResponse.model_validate(tr).model_copy(
+            update={"is_allowed": is_user_allowed_for_transition(current_user, tr)}
+        )
+        for tr in transitions
+    ]
 
 
 @router.post(
@@ -390,7 +425,7 @@ def create_transition(
     workflow_id: UUID,
     data: WorkflowTransitionCreate,
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_any_permission("admin", "workflow:manage")),
+    current_user: User = Depends(require_any_permission("admin", "workflow:create", "workflow:update", "workflow:manage")),
     db: Session = Depends(get_db),
 ):
     return WorkflowTransitionService.create_transition(
@@ -410,7 +445,7 @@ def update_transition(
     transition_id: UUID,
     data: WorkflowTransitionUpdate,
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_any_permission("admin", "workflow:manage")),
+    current_user: User = Depends(require_any_permission("admin", "workflow:update", "workflow:manage")),
     db: Session = Depends(get_db),
 ):
     return WorkflowTransitionService.update_transition(
@@ -429,7 +464,7 @@ def update_transition(
 def delete_transition(
     transition_id: UUID,
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(require_any_permission("admin", "workflow:manage")),
+    current_user: User = Depends(require_any_permission("admin", "workflow:update", "workflow:manage")),
     db: Session = Depends(get_db),
 ):
     WorkflowTransitionService.delete_transition(
@@ -453,7 +488,7 @@ def delete_transition(
 def submit_for_approval(
     data: WorkflowApprovalSubmitRequest,
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_active_role),
     db: Session = Depends(get_db),
 ):
     return WorkflowApprovalService.submit_for_approval(
@@ -473,7 +508,7 @@ def process_approval_decision(
     approval_id: UUID,
     data: ApprovalDecisionRequest,
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_active_role),
     db: Session = Depends(get_db),
 ):
     return WorkflowApprovalService.process_decision(
@@ -492,7 +527,7 @@ def process_approval_decision(
 def cancel_approval_batch(
     batch_id: UUID,
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_active_role),
     db: Session = Depends(get_db),
 ):
     WorkflowApprovalService.cancel_batch(
@@ -511,7 +546,7 @@ def cancel_approval_batch(
 def get_approval_batch(
     batch_id: UUID,
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_active_role),
     db: Session = Depends(get_db),
 ):
     return WorkflowApprovalService.get_batch(

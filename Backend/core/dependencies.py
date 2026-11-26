@@ -221,6 +221,50 @@ def has_permission(user: User, required_permission: str) -> bool:
     return False
 
 
+_PERMISSION_LABEL_CACHE: Optional[dict[str, str]] = None
+
+
+def _get_permission_label(key: str) -> str:
+    """Return the human-readable permission label from SYSTEM_PERMISSION_GROUPS."""
+    global _PERMISSION_LABEL_CACHE
+    if _PERMISSION_LABEL_CACHE is None:
+        from services.role_service import SYSTEM_PERMISSION_GROUPS
+        _PERMISSION_LABEL_CACHE = {
+            perm.key: perm.label
+            for group in SYSTEM_PERMISSION_GROUPS
+            for perm in group.permissions
+        }
+    return _PERMISSION_LABEL_CACHE.get(key) or key.replace(":", " ").replace("_", " ").title()
+
+
+def _format_permission_denied(perms: List[str]) -> str:
+    """Format a user-friendly 403 error message instead of exposing raw permission keys."""
+    filtered = [p for p in perms if p != "admin"] if any(p != "admin" for p in perms) else list(perms)
+    labels: List[str] = []
+    for key in filtered:
+        label = _get_permission_label(key)
+        if label not in labels:
+            labels.append(label)
+
+    if len(labels) == 1:
+        return f"Permission denied: You need '{labels[0]}' permission to perform this action."
+    if len(labels) == 2:
+        return f"Permission denied: You need '{labels[0]}' or '{labels[1]}' permission to perform this action."
+    if len(labels) == 3:
+        return f"Permission denied: You need '{labels[0]}', '{labels[1]}', or '{labels[2]}' permission to perform this action."
+    return "Permission denied: You do not have permission to perform this action."
+
+
+def require_active_role(current_user: User = Depends(get_current_user)) -> User:
+    """Reject requests from users whose assigned role has been deactivated."""
+    if not current_user.is_platform_admin and current_user.role is not None and not current_user.role.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Permission denied: Your assigned role is inactive.",
+        )
+    return current_user
+
+
 def require_permission(permission: str):
     """
     FastAPI dependency factory enforcing a specific permission.
@@ -231,7 +275,7 @@ def require_permission(permission: str):
         if not has_permission(current_user, permission):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Permission denied: Missing required permission '{permission}'"
+                detail=_format_permission_denied([permission]),
             )
         return current_user
     return _permission_guard
@@ -255,7 +299,7 @@ def require_any_permission(*permissions: str):
             return current_user
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Permission denied: Requires at least one of permissions: {flat_perms}"
+            detail=_format_permission_denied(flat_perms),
         )
     return _any_permission_guard
 

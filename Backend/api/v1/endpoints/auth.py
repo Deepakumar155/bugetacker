@@ -23,7 +23,7 @@ def _build_user_response(user: User) -> UserResponse:
     user_response.must_reset_password = user.must_change_password
     if user.role:
         user_response.role = user.role.role_name
-        user_response.permissions = dict(user.role.permissions or {})
+        user_response.permissions = dict(user.role.permissions or {}) if user.role.is_active else {}
     return user_response
 
 

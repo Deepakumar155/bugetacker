@@ -125,30 +125,44 @@ export default function RunCasePicker({
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const lockedSet = useMemo(() => new Set(lockedIds), [lockedIds]);
+  const selectableVisibleCases = useMemo(
+    () => visibleCases.filter((tc) => tc.state_category !== 'CLOSED'),
+    [visibleCases],
+  );
 
   const allVisibleSelected =
-    visibleCases.length > 0 && visibleCases.every((tc) => selectedSet.has(tc.id));
+    selectableVisibleCases.length > 0 && selectableVisibleCases.every((tc) => selectedSet.has(tc.id));
   const someVisibleSelected =
-    visibleCases.some((tc) => selectedSet.has(tc.id)) && !allVisibleSelected;
+    selectableVisibleCases.some((tc) => selectedSet.has(tc.id)) && !allVisibleSelected;
   const hasUnlockedSelected = selectedIds.some((id) => !lockedSet.has(id));
+  const nonApprovedSelectedCount = useMemo(
+    () =>
+      allCases.filter(
+        (tc) =>
+          selectedSet.has(tc.id) &&
+          tc.state_category !== 'RESOLVED' &&
+          tc.state_category !== 'CLOSED',
+      ).length,
+    [allCases, selectedSet],
+  );
 
-  const toggleCase = (id: string) => {
-    if (lockedSet.has(id)) return;
-    if (selectedSet.has(id)) {
-      onChange(selectedIds.filter((item) => item !== id));
+  const toggleCase = (tc: TestCase) => {
+    if (lockedSet.has(tc.id) || tc.state_category === 'CLOSED') return;
+    if (selectedSet.has(tc.id)) {
+      onChange(selectedIds.filter((item) => item !== tc.id));
     } else {
-      onChange([...selectedIds, id]);
+      onChange([...selectedIds, tc.id]);
     }
   };
 
   const handleToggleAllVisible = () => {
     if (allVisibleSelected) {
-      const visibleIds = new Set(visibleCases.map((tc) => tc.id));
+      const visibleIds = new Set(selectableVisibleCases.map((tc) => tc.id));
       onChange(selectedIds.filter((id) => lockedSet.has(id) || !visibleIds.has(id)));
     } else {
       const next = [...selectedIds];
       const nextSet = new Set(next);
-      for (const tc of visibleCases) {
+      for (const tc of selectableVisibleCases) {
         if (!nextSet.has(tc.id)) {
           next.push(tc.id);
           nextSet.add(tc.id);
@@ -269,11 +283,11 @@ export default function RunCasePicker({
             checked={allVisibleSelected}
             indeterminate={someVisibleSelected}
             onChange={handleToggleAllVisible}
-            disabled={visibleCases.length === 0}
+            disabled={selectableVisibleCases.length === 0}
             slotProps={{ input: { 'aria-label': 'Select all visible test cases' } }}
           />
           <Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>
-            Select all visible ({visibleCases.length})
+            Select all eligible ({selectableVisibleCases.length})
           </Typography>
         </Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -318,11 +332,12 @@ export default function RunCasePicker({
           visibleCases.map((tc) => {
             const isChecked = selectedSet.has(tc.id);
             const isLocked = lockedSet.has(tc.id);
+            const isDeprecated = tc.state_category === 'CLOSED';
             const scopeTag = tc.milestone_name || tc.sprint_name;
             return (
               <Box
                 key={tc.id}
-                onClick={() => toggleCase(tc.id)}
+                onClick={() => toggleCase(tc)}
                 sx={{
                   display: 'flex',
                   alignItems: 'center',
@@ -330,7 +345,8 @@ export default function RunCasePicker({
                   gap: 1.5,
                   px: 1.25,
                   py: 0.9,
-                  cursor: isLocked ? 'default' : 'pointer',
+                  cursor: isLocked || isDeprecated ? 'default' : 'pointer',
+                  opacity: isDeprecated ? 0.65 : 1,
                   borderBottom: '1px solid',
                   borderColor: 'divider',
                   '&:last-child': { borderBottom: 0 },
@@ -345,12 +361,18 @@ export default function RunCasePicker({
                         <Checkbox size="small" checked disabled />
                       </span>
                     </Tooltip>
+                  ) : isDeprecated ? (
+                    <Tooltip title="Deprecated — cannot be added to a test run">
+                      <span>
+                        <Checkbox size="small" checked={false} disabled />
+                      </span>
+                    </Tooltip>
                   ) : (
                     <Checkbox
                       size="small"
                       checked={isChecked}
                       onClick={(e) => e.stopPropagation()}
-                      onChange={() => toggleCase(tc.id)}
+                      onChange={() => toggleCase(tc)}
                     />
                   )}
                   <Box sx={{ minWidth: 0, flex: 1 }}>
@@ -393,18 +415,36 @@ export default function RunCasePicker({
                     )}
                   </Box>
                 </Box>
-                {tc.priority_name && (
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexShrink: 0 }}>
                   <Chip
-                    label={tc.priority_name}
+                    label={tc.state_name || 'Draft'}
                     size="small"
-                    sx={{ height: 20, fontSize: 10.5, textTransform: 'capitalize' }}
+                    variant="outlined"
+                    sx={{
+                      height: 20,
+                      fontSize: 10.5,
+                      fontWeight: 600,
+                      borderColor: tc.state_color || 'divider',
+                    }}
                   />
-                )}
+                  {tc.priority_name && (
+                    <Chip
+                      label={tc.priority_name}
+                      size="small"
+                      sx={{ height: 20, fontSize: 10.5, textTransform: 'capitalize' }}
+                    />
+                  )}
+                </Box>
               </Box>
             );
           })
         )}
       </Box>
+      {nonApprovedSelectedCount > 0 && (
+        <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
+          Note: {nonApprovedSelectedCount} selected case(s) are still Draft or In Review.
+        </Typography>
+      )}
     </Box>
   );
 }

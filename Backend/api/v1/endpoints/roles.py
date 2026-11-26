@@ -54,6 +54,8 @@ def list_roles(
             "workflow:manage",
             "approval:read",
             "approval:manage",
+            "notification_rules:read",
+            "notification_rules:manage",
         )
     ),
 ):
@@ -96,6 +98,8 @@ def get_role(
             "workflow:manage",
             "approval:read",
             "approval:manage",
+            "notification_rules:read",
+            "notification_rules:manage",
         )
     ),
 ):

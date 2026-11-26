@@ -46,7 +46,7 @@ class WorkflowRepository:
         Tier 3 (Project Override) > Tier 2 (Tenant Config) > Tier 1 (Global Default).
         Prefers is_default=True at the winning tier.
         """
-        # Tier 3: Project-specific workflow
+        # Tier 3: Project-specific workflow (must be active & marked default for project)
         if tenant_id and project_id:
             proj_wf = (
                 db.query(Workflow)
@@ -56,14 +56,15 @@ class WorkflowRepository:
                     Workflow.tenant_id == tenant_id,
                     Workflow.project_id == project_id,
                     Workflow.is_active.is_(True),
+                    Workflow.is_default.is_(True),
                 )
-                .order_by(Workflow.is_default.desc(), Workflow.created_at.desc())
+                .order_by(Workflow.created_at.desc())
                 .first()
             )
             if proj_wf:
                 return proj_wf
 
-        # Tier 2: Tenant-level workflow
+        # Tier 2: Tenant-level workflow (must be active & marked default for tenant)
         if tenant_id:
             tenant_wf = (
                 db.query(Workflow)
@@ -73,8 +74,9 @@ class WorkflowRepository:
                     Workflow.tenant_id == tenant_id,
                     Workflow.project_id.is_(None),
                     Workflow.is_active.is_(True),
+                    Workflow.is_default.is_(True),
                 )
-                .order_by(Workflow.is_default.desc(), Workflow.created_at.desc())
+                .order_by(Workflow.created_at.desc())
                 .first()
             )
             if tenant_wf:
@@ -295,6 +297,10 @@ class WorkflowTransitionRepository:
     ) -> WorkflowTransition:
         if data.name is not None:
             transition.name = data.name
+        if data.from_state_id is not None:
+            transition.from_state_id = data.from_state_id
+        if data.to_state_id is not None:
+            transition.to_state_id = data.to_state_id
         if data.allowed_roles is not None:
             transition.allowed_roles = data.allowed_roles
         if data.required_fields is not None:

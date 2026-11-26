@@ -56,8 +56,9 @@ export default function NotificationRulesTab() {
   const toast = useToast();
   const { canAny } = useTenantPermissions();
   const canManage = canAny(PERMISSIONS.notificationRulesManage);
-  const canViewRoles = canAny(PERMISSIONS.rolesView);
-  const canViewProjects = canAny(PERMISSIONS.projectsView);
+  const canViewNotificationRules = canAny(PERMISSIONS.notificationRulesView);
+  const canViewRoles = canAny(PERMISSIONS.rolesView) || canViewNotificationRules;
+  const canViewProjects = canAny(PERMISSIONS.projectsView) || canViewNotificationRules;
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingRule, setEditingRule] = useState<NotificationRule | null>(null);

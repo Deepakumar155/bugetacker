@@ -54,6 +54,7 @@ interface IterationDrillDownProps {
   members: TenantUser[];
   onBack: () => void;
   onEditSprint?: (sprint: Sprint) => void;
+  canManage?: boolean;
 }
 
 function InfoTile({ label, value }: { label: string; value: ReactNode }) {
@@ -83,6 +84,7 @@ export default function IterationDrillDown({
   members,
   onBack,
   onEditSprint,
+  canManage = false,
 }: IterationDrillDownProps) {
   const [subTab, setSubTab] = useState<'modules' | 'details' | 'work'>('modules');
   const [search, setSearch] = useState('');
@@ -149,7 +151,7 @@ export default function IterationDrillDown({
             Back to {isWaterfall ? 'Milestones' : 'Sprints'}
           </Button>
           <Stack direction="row" spacing={1}>
-            {sprint && onEditSprint && (
+            {canManage && sprint && onEditSprint && (
               <Button
                 size="small"
                 variant="outlined"
@@ -160,20 +162,22 @@ export default function IterationDrillDown({
                 Edit Sprint
               </Button>
             )}
-            <Button
-              size="small"
-              variant="contained"
-              startIcon={<AddIcon fontSize="small" />}
-              onClick={() => setAddOpen(true)}
-              sx={{
-                textTransform: 'none',
-                borderRadius: '8px',
-                bgcolor: '#5B45F5',
-                '&:hover': { bgcolor: '#4B36E0' },
-              }}
-            >
-              Add Module
-            </Button>
+            {canManage && (
+              <Button
+                size="small"
+                variant="contained"
+                startIcon={<AddIcon fontSize="small" />}
+                onClick={() => setAddOpen(true)}
+                sx={{
+                  textTransform: 'none',
+                  borderRadius: '8px',
+                  bgcolor: '#5B45F5',
+                  '&:hover': { bgcolor: '#4B36E0' },
+                }}
+              >
+                Add Module
+              </Button>
+            )}
           </Stack>
         </Box>
 
@@ -242,20 +246,22 @@ export default function IterationDrillDown({
                 }}
                 sx={{ width: { xs: '100%', sm: 230 } }}
               />
-              <Button
-                size="small"
-                variant="contained"
-                startIcon={<AddIcon fontSize="small" />}
-                onClick={() => setAddOpen(true)}
-                sx={{
-                  textTransform: 'none',
-                  borderRadius: '8px',
-                  bgcolor: '#5B45F5',
-                  '&:hover': { bgcolor: '#4B36E0' },
-                }}
-              >
-                Add Module
-              </Button>
+              {canManage && (
+                <Button
+                  size="small"
+                  variant="contained"
+                  startIcon={<AddIcon fontSize="small" />}
+                  onClick={() => setAddOpen(true)}
+                  sx={{
+                    textTransform: 'none',
+                    borderRadius: '8px',
+                    bgcolor: '#5B45F5',
+                    '&:hover': { bgcolor: '#4B36E0' },
+                  }}
+                >
+                  Add Module
+                </Button>
+              )}
             </Stack>
           }
         >
@@ -275,7 +281,9 @@ export default function IterationDrillDown({
                     <TableCell sx={{ fontWeight: 700, textAlign: 'center' }}>Open Issues</TableCell>
                     <TableCell sx={{ fontWeight: 700 }}>Status</TableCell>
                     <TableCell sx={{ fontWeight: 700 }}>Created</TableCell>
-                    <TableCell sx={{ fontWeight: 700, textAlign: 'right' }}>Actions</TableCell>
+                    {canManage && (
+                      <TableCell sx={{ fontWeight: 700, textAlign: 'right' }}>Actions</TableCell>
+                    )}
                   </TableRow>
                 </TableHead>
                 <TableBody>
@@ -310,18 +318,20 @@ export default function IterationDrillDown({
                         <TableCell sx={{ fontSize: 12.5, color: 'text.secondary' }}>
                           {formatShortDate(mod.created_at)}
                         </TableCell>
-                        <TableCell align="right">
-                          <Tooltip title="Edit module">
-                            <IconButton size="small" onClick={() => setEditingMod(mod)}>
-                              <EditOutlinedIcon fontSize="small" />
-                            </IconButton>
-                          </Tooltip>
-                          <Tooltip title="Delete module">
-                            <IconButton size="small" color="error" onClick={() => setDeletingMod(mod)}>
-                              <DeleteOutlinedIcon fontSize="small" />
-                            </IconButton>
-                          </Tooltip>
-                        </TableCell>
+                        {canManage && (
+                          <TableCell align="right">
+                            <Tooltip title="Edit module">
+                              <IconButton size="small" onClick={() => setEditingMod(mod)}>
+                                <EditOutlinedIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
+                            <Tooltip title="Delete module">
+                              <IconButton size="small" color="error" onClick={() => setDeletingMod(mod)}>
+                                <DeleteOutlinedIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
+                          </TableCell>
+                        )}
                       </TableRow>
                     );
                   })}

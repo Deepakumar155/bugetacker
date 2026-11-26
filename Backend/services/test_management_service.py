@@ -27,7 +27,8 @@ from repositories.workflow_repository import (
     WorkflowStateRepository,
     WorkflowTransitionRepository,
 )
-from services.workflow_service import WorkflowService
+from core.access_scope import ensure_project_access, get_accessible_project_ids
+from services.workflow_service import WorkflowService, is_user_allowed_for_transition
 from services.master_data_service import (
     MasterDataService,
     FieldDefinitionService,
@@ -57,6 +58,7 @@ class TestSuiteService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Project {data.project_id} not found in this tenant"
             )
+        ensure_project_access(db, current_user, tenant_id, data.project_id)
 
         # 2. Validate parent suite if provided
         if data.parent_suite_id:
@@ -114,12 +116,15 @@ class TestSuiteService:
         suite_id: UUID,
         tenant_id: UUID,
         include_deleted: bool = False,
+        current_user: Optional[User] = None,
     ) -> TestSuite:
         suite = TestSuiteRepository.get_by_id(db, suite_id=suite_id, tenant_id=tenant_id)
         if not suite:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Test suite {suite_id} not found")
         if suite.is_deleted and not include_deleted:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Test suite {suite_id} has been deleted")
+        if current_user is not None:
+            ensure_project_access(db, current_user, tenant_id, suite.project_id)
         return suite
 
     @staticmethod
@@ -129,13 +134,20 @@ class TestSuiteService:
         project_id: Optional[UUID] = None,
         parent_suite_id: Optional[UUID] = None,
         include_deleted: bool = False,
+        current_user: Optional[User] = None,
     ) -> List[TestSuite]:
+        allowed_project_ids = (
+            get_accessible_project_ids(db, current_user, tenant_id)
+            if current_user is not None
+            else None
+        )
         return TestSuiteRepository.list_suites(
             db=db,
             tenant_id=tenant_id,
             project_id=project_id,
             parent_suite_id=parent_suite_id,
             include_deleted=include_deleted,
+            allowed_project_ids=allowed_project_ids,
         )
 
     @staticmethod
@@ -143,7 +155,10 @@ class TestSuiteService:
         db: Session,
         tenant_id: UUID,
         project_id: UUID,
+        current_user: Optional[User] = None,
     ) -> List[Dict[str, Any]]:
+        if current_user is not None:
+            ensure_project_access(db, current_user, tenant_id, project_id)
         suites = TestSuiteRepository.list_suites(
             db=db,
             tenant_id=tenant_id,
@@ -192,7 +207,7 @@ class TestSuiteService:
         current_user: User,
         tenant_id: UUID,
     ) -> TestSuite:
-        suite = TestSuiteService.get_suite_by_id(db, suite_id, tenant_id=tenant_id)
+        suite = TestSuiteService.get_suite_by_id(db, suite_id, tenant_id=tenant_id, current_user=current_user)
         update_dict = data.model_dump(exclude_unset=True)
         if not update_dict:
             return suite
@@ -246,7 +261,7 @@ class TestSuiteService:
         current_user: User,
         tenant_id: UUID,
     ) -> None:
-        suite = TestSuiteService.get_suite_by_id(db, suite_id, tenant_id=tenant_id)
+        suite = TestSuiteService.get_suite_by_id(db, suite_id, tenant_id=tenant_id, current_user=current_user)
 
         # Check for active child test cases
         active_cases = (
@@ -435,14 +450,34 @@ class TestCaseService:
                     target_project_id = suite.project_id
 
         if not target_project_id:
-            proj_row = db.execute(
-                text("SELECT id FROM projects WHERE tenant_id = :t AND is_active = true ORDER BY created_at ASC LIMIT 1"),
-                {"t": tenant_id}
-            ).fetchone()
+            allowed_projects = get_accessible_project_ids(db, current_user, tenant_id)
+            if allowed_projects is not None:
+                if not allowed_projects:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Access denied: You are not assigned to any active project.",
+                    )
+                proj_row = (
+                    db.query(Project.id)
+                    .filter(
+                        Project.tenant_id == tenant_id,
+                        Project.is_active.is_(True),
+                        Project.id.in_(allowed_projects),
+                    )
+                    .order_by(Project.created_at.asc())
+                    .first()
+                )
+            else:
+                proj_row = db.execute(
+                    text("SELECT id FROM projects WHERE tenant_id = :t AND is_active = true ORDER BY created_at ASC LIMIT 1"),
+                    {"t": tenant_id}
+                ).fetchone()
             if proj_row:
                 target_project_id = proj_row[0]
             else:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No active project found for this tenant")
+
+        ensure_project_access(db, current_user, tenant_id, target_project_id)
 
         if not suite:
             suite = (
@@ -644,12 +679,15 @@ class TestCaseService:
         case_id: UUID,
         tenant_id: UUID,
         include_deleted: bool = False,
+        current_user: Optional[User] = None,
     ) -> TestCase:
         case = TestCaseRepository.get_by_id(db, case_id=case_id, tenant_id=tenant_id)
         if not case:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Test case {case_id} not found")
         if case.is_deleted and not include_deleted:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Test case {case_id} has been deleted")
+        if current_user is not None:
+            ensure_project_access(db, current_user, tenant_id, case.project_id)
         return case
 
     @staticmethod
@@ -669,7 +707,13 @@ class TestCaseService:
         include_deleted: bool = False,
         limit: int = 50,
         offset: int = 0,
+        current_user: Optional[User] = None,
     ) -> Tuple[List[TestCase], int]:
+        allowed_project_ids = (
+            get_accessible_project_ids(db, current_user, tenant_id)
+            if current_user is not None
+            else None
+        )
         return TestCaseRepository.list_cases(
             db=db,
             tenant_id=tenant_id,
@@ -686,7 +730,24 @@ class TestCaseService:
             include_deleted=include_deleted,
             limit=limit,
             offset=offset,
+            allowed_project_ids=allowed_project_ids,
         )
+
+    @staticmethod
+    def _ensure_test_case_editable(db: Session, case: TestCase) -> None:
+        state = WorkflowStateRepository.get_by_id(db, case.current_state_id)
+        if not state:
+            return
+        if state.is_terminal or state.state_category == "CLOSED":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Deprecated test cases are read-only. Reactivate this test case to edit.",
+            )
+        if state.state_category == "RESOLVED":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Approved test cases are locked to preserve review integrity. Deprecate and reactivate to revise.",
+            )
 
     @staticmethod
     def update_test_case(
@@ -696,7 +757,8 @@ class TestCaseService:
         current_user: User,
         tenant_id: UUID,
     ) -> TestCase:
-        case = TestCaseService.get_test_case_by_id(db, case_id, tenant_id=tenant_id)
+        case = TestCaseService.get_test_case_by_id(db, case_id, tenant_id=tenant_id, current_user=current_user)
+        TestCaseService._ensure_test_case_editable(db, case)
         update_dict = data.model_dump(exclude_unset=True)
         if not update_dict:
             return case
@@ -782,7 +844,7 @@ class TestCaseService:
         current_user: User,
         tenant_id: UUID,
     ) -> TestCase:
-        case = TestCaseService.get_test_case_by_id(db, case_id, tenant_id=tenant_id)
+        case = TestCaseService.get_test_case_by_id(db, case_id, tenant_id=tenant_id, current_user=current_user)
         trans = WorkflowTransitionRepository.get_by_id(db, data.transition_id)
         if not trans:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transition not found")
@@ -792,18 +854,8 @@ class TestCaseService:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Transition cannot be executed from current state")
 
         # Check allowed roles
-        if trans.allowed_roles:
-            user_role = current_user.role
-            role_name = user_role.role_name if user_role else ""
-            role_id_str = str(user_role.id) if user_role else ""
-            is_authorized = (
-                current_user.is_platform_admin or
-                (user_role and user_role.permissions and user_role.permissions.get("admin") is True) or
-                role_name in trans.allowed_roles or
-                role_id_str in trans.allowed_roles
-            )
-            if not is_authorized:
-                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Role not authorized to execute this transition")
+        if not is_user_allowed_for_transition(current_user, trans):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Role not authorized to execute this transition")
 
         case.current_state_id = trans.to_state_id
         if data.required_field_values:
@@ -813,6 +865,7 @@ class TestCaseService:
 
         db.commit()
         db.refresh(case)
+        db.expire(case, ["current_state"])
         return case
 
     @staticmethod
@@ -822,7 +875,7 @@ class TestCaseService:
         current_user: User,
         tenant_id: UUID,
     ) -> None:
-        case = TestCaseService.get_test_case_by_id(db, case_id, tenant_id=tenant_id)
+        case = TestCaseService.get_test_case_by_id(db, case_id, tenant_id=tenant_id, current_user=current_user)
         TestCaseRepository.soft_delete(db, case)
 
 
@@ -840,8 +893,9 @@ class TestStepService:
         current_user: User,
         tenant_id: UUID,
     ) -> TestStep:
-        # Validate test case belongs to tenant
-        TestCaseService.get_test_case_by_id(db, test_case_id, tenant_id=tenant_id)
+        # Validate test case belongs to tenant & is editable
+        case = TestCaseService.get_test_case_by_id(db, test_case_id, tenant_id=tenant_id, current_user=current_user)
+        TestCaseService._ensure_test_case_editable(db, case)
 
         # Check step number uniqueness or auto-allocate
         existing = (
@@ -879,9 +933,10 @@ class TestStepService:
         db: Session,
         test_case_id: UUID,
         tenant_id: UUID,
+        current_user: Optional[User] = None,
     ) -> List[TestStep]:
         # Validate test case
-        TestCaseService.get_test_case_by_id(db, test_case_id, tenant_id=tenant_id)
+        TestCaseService.get_test_case_by_id(db, test_case_id, tenant_id=tenant_id, current_user=current_user)
         return TestStepRepository.list_by_case(db, test_case_id, tenant_id=tenant_id)
 
     @staticmethod
@@ -893,6 +948,8 @@ class TestStepService:
         tenant_id: UUID,
     ) -> TestStep:
         step = TestStepService.get_step_by_id(db, step_id, tenant_id=tenant_id)
+        case = TestCaseService.get_test_case_by_id(db, step.test_case_id, tenant_id=tenant_id, current_user=current_user)
+        TestCaseService._ensure_test_case_editable(db, case)
         update_dict = data.model_dump(exclude_unset=True)
         if not update_dict:
             return step
@@ -921,6 +978,8 @@ class TestStepService:
         tenant_id: UUID,
     ) -> None:
         step = TestStepService.get_step_by_id(db, step_id, tenant_id=tenant_id)
+        case = TestCaseService.get_test_case_by_id(db, step.test_case_id, tenant_id=tenant_id, current_user=current_user)
+        TestCaseService._ensure_test_case_editable(db, case)
         case_id = step.test_case_id
         TestStepRepository.delete(db, step)
 
@@ -938,8 +997,9 @@ class TestStepService:
         current_user: User,
         tenant_id: UUID,
     ) -> List[TestStep]:
-        # Validate test case
-        TestCaseService.get_test_case_by_id(db, test_case_id, tenant_id=tenant_id)
+        # Validate test case & editability
+        case = TestCaseService.get_test_case_by_id(db, test_case_id, tenant_id=tenant_id, current_user=current_user)
+        TestCaseService._ensure_test_case_editable(db, case)
 
         existing_steps = TestStepRepository.list_by_case(db, test_case_id, tenant_id=tenant_id)
         existing_ids = {s.id for s in existing_steps}

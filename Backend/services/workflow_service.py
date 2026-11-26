@@ -5,6 +5,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from core.dependencies import TENANT_ADMIN_ROLE_NAMES
 from models.user import User
 from models.role import Role
 from models.issue import Issue, IssueComment
@@ -43,6 +44,30 @@ def _ensure_workflow_mutable(wf: Workflow, current_user: User) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Cannot modify a global workflow directly. Clone it for your workspace first.",
         )
+
+
+def is_user_allowed_for_transition(user: Optional[User], trans: WorkflowTransition) -> bool:
+    """Return True when the user's role satisfies the transition's allowed_roles restriction."""
+    if not trans.allowed_roles:
+        return True
+    if not user:
+        return False
+    if user.is_platform_admin:
+        return True
+    user_role = user.role
+    if not user_role or not user_role.is_active:
+        return False
+    role_name_lower = (user_role.role_name or "").strip().lower()
+    perms = user_role.permissions or {}
+    if (
+        role_name_lower in TENANT_ADMIN_ROLE_NAMES
+        or perms.get("admin") is True
+        or perms.get("*") is True
+    ):
+        return True
+    allowed_normalized = {str(r).strip().lower() for r in trans.allowed_roles if str(r).strip()}
+    role_id_lower = str(user_role.id).lower()
+    return role_name_lower in allowed_normalized or role_id_lower in allowed_normalized
     if wf.tenant_id is not None and not current_user.is_platform_admin and wf.tenant_id != current_user.tenant_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -139,11 +164,18 @@ class WorkflowService:
                 detail="Only Platform Administrators can create global workflows"
             )
 
-        return WorkflowRepository.create_workflow(
-            db=db,
-            data=data,
-            tenant_id=target_tenant_id,
-        )
+        try:
+            return WorkflowRepository.create_workflow(
+                db=db,
+                data=data,
+                tenant_id=target_tenant_id,
+            )
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f'Workflow named "{data.name}" already exists in this scope',
+            )
 
     @staticmethod
     def update_workflow(
@@ -166,6 +198,12 @@ class WorkflowService:
                 detail="Cross-tenant modification forbidden"
             )
 
+        if data.is_active is False and wf.is_default and data.is_default is not False:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot deactivate the active default workflow. Switch the default workflow first.",
+            )
+
         # Activation rule: Exactly one initial state required
         if data.is_active is True:
             initial_count = db.query(WorkflowState).filter(
@@ -183,6 +221,13 @@ class WorkflowService:
 
         will_be_active = data.is_active if data.is_active is not None else wf.is_active
         will_be_default = data.is_default if data.is_default is not None else wf.is_default
+
+        if data.is_default is True and not will_be_active:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Activate this workflow (with an initial state) before setting it as default.",
+            )
+
         if will_be_active and will_be_default:
             _clear_sibling_defaults(
                 db=db,
@@ -192,7 +237,14 @@ class WorkflowService:
                 exclude_id=wf.id,
             )
 
-        return WorkflowRepository.update_workflow(db, wf, data)
+        try:
+            return WorkflowRepository.update_workflow(db, wf, data)
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f'Workflow named "{data.name or wf.name}" already exists in this scope',
+            )
 
     @staticmethod
     def delete_workflow(
@@ -366,7 +418,6 @@ class WorkflowService:
             ).all()
             for tw in tenant_wfs:
                 tw.is_default = False
-                tw.is_active = False
             db.commit()
             return WorkflowService.get_workflow_by_id(db, wf.id)
 
@@ -412,7 +463,14 @@ class WorkflowStateService:
                     detail=f"Workflow already has an initial state ('{existing_initial.name}')"
                 )
 
-        return WorkflowStateRepository.create_state(db, workflow_id, data)
+        try:
+            return WorkflowStateRepository.create_state(db, workflow_id, data)
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f'State "{data.name}" already exists in this workflow',
+            )
 
     @staticmethod
     def update_state(
@@ -434,7 +492,32 @@ class WorkflowStateService:
                 detail="Cannot remove initial flag from an active workflow's initial state"
             )
 
-        return WorkflowStateRepository.update_state(db, state, data)
+        was_active_swap = False
+        if data.is_initial is True and not state.is_initial:
+            existing_initial = WorkflowStateRepository.get_initial_state(db, state.workflow_id)
+            if existing_initial and existing_initial.id != state.id:
+                if wf.is_active:
+                    # Pause activation inside the same transaction so the FOR EACH ROW initial-state
+                    # trigger and partial unique index can both stay satisfied during the swap.
+                    wf.is_active = False
+                    db.flush()
+                    was_active_swap = True
+                existing_initial.is_initial = False
+                db.flush()
+
+        try:
+            updated = WorkflowStateRepository.update_state(db, state, data)
+            if was_active_swap:
+                wf.is_active = True
+                db.commit()
+                db.refresh(updated)
+            return updated
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f'State "{data.name or state.name}" already exists in this workflow',
+            )
 
     @staticmethod
     def delete_state(
@@ -455,7 +538,14 @@ class WorkflowStateService:
                 detail="Cannot delete initial state of an active workflow"
             )
 
-        WorkflowStateRepository.delete_state(db, state)
+        try:
+            WorkflowStateRepository.delete_state(db, state)
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot delete state because it is in use by existing items or transitions",
+            )
 
 
 class WorkflowTransitionService:
@@ -477,7 +567,14 @@ class WorkflowTransitionService:
         if not to_state or to_state.workflow_id != workflow_id:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="to_state_id does not belong to this workflow")
 
-        return WorkflowTransitionRepository.create_transition(db, workflow_id, data)
+        try:
+            return WorkflowTransitionRepository.create_transition(db, workflow_id, data)
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A transition between these two states already exists in this workflow",
+            )
 
     @staticmethod
     def get_valid_transitions(
@@ -501,7 +598,37 @@ class WorkflowTransitionService:
         wf = trans.workflow
         _ensure_workflow_mutable(wf, current_user)
 
-        return WorkflowTransitionRepository.update_transition(db, trans, data)
+        if data.from_state_id is not None:
+            from_state = WorkflowStateRepository.get_by_id(db, data.from_state_id)
+            if not from_state or from_state.workflow_id != trans.workflow_id:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="from_state_id does not belong to this workflow",
+                )
+        if data.to_state_id is not None:
+            to_state = WorkflowStateRepository.get_by_id(db, data.to_state_id)
+            if not to_state or to_state.workflow_id != trans.workflow_id:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="to_state_id does not belong to this workflow",
+                )
+
+        effective_from = data.from_state_id or trans.from_state_id
+        effective_to = data.to_state_id or trans.to_state_id
+        if effective_from == effective_to:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="From State and To State must be different",
+            )
+
+        try:
+            return WorkflowTransitionRepository.update_transition(db, trans, data)
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A transition between these two states already exists in this workflow",
+            )
 
     @staticmethod
     def delete_transition(
@@ -516,7 +643,14 @@ class WorkflowTransitionService:
         wf = trans.workflow
         _ensure_workflow_mutable(wf, current_user)
 
-        WorkflowTransitionRepository.delete_transition(db, trans)
+        try:
+            WorkflowTransitionRepository.delete_transition(db, trans)
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot delete transition because it is referenced by existing workflow approvals",
+            )
 
 
 class WorkflowApprovalService:

@@ -169,8 +169,10 @@ class IssueApprovalRequestCreate(BaseModel):
 
 class IssueApprovalStepPreview(BaseModel):
     step_order: int
+    approver_type: str = "ROLE"
     rule_type: str
     approver_roles: List[str] = Field(default_factory=list)
+    approver_users: List[str] = Field(default_factory=list)
 
 
 class IssueValidTransitionResponse(BaseModel):
@@ -187,6 +189,7 @@ class IssueValidTransitionResponse(BaseModel):
     approval_rules: Dict[str, Any] = Field(default_factory=dict)
     approval_steps: List[IssueApprovalStepPreview] = Field(default_factory=list)
     has_pending_approval: bool = False
+    is_allowed: bool = True
 
 
 class IssueResponse(BaseModel):

@@ -60,6 +60,7 @@ interface ProjectSprintsTabProps {
   members: TenantUser[];
   selectedIterationId: string | null;
   onSelectIteration: (id: string | null, label: string | null) => void;
+  canManage?: boolean;
 }
 
 export default function ProjectSprintsTab({
@@ -74,6 +75,7 @@ export default function ProjectSprintsTab({
   members,
   selectedIterationId,
   onSelectIteration,
+  canManage = false,
 }: ProjectSprintsTabProps) {
   const [search, setSearch] = useState('');
   const [createSprintOpen, setCreateSprintOpen] = useState(false);
@@ -144,7 +146,8 @@ export default function ProjectSprintsTab({
           statuses={statuses}
           members={members}
           onBack={() => onSelectIteration(null, null)}
-          onEditSprint={selectedSprint ? (sp) => setEditingSprint(sp) : undefined}
+          onEditSprint={canManage && selectedSprint ? (sp) => setEditingSprint(sp) : undefined}
+          canManage={canManage}
         />
       ) : (
         <Stack spacing={2.5}>
@@ -226,23 +229,25 @@ export default function ProjectSprintsTab({
                   }}
                   sx={{ width: { xs: '100%', sm: 240 } }}
                 />
-                <Button
-                  size="small"
-                  variant="contained"
-                  startIcon={<AddIcon fontSize="small" />}
-                  onClick={() =>
-                    isWaterfall ? setCreateMilestoneOpen(true) : setCreateSprintOpen(true)
-                  }
-                  sx={{
-                    textTransform: 'none',
-                    borderRadius: '8px',
-                    bgcolor: '#5B45F5',
-                    '&:hover': { bgcolor: '#4B36E0' },
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {isWaterfall ? 'Create Milestone' : 'Create Sprint'}
-                </Button>
+                {canManage && (
+                  <Button
+                    size="small"
+                    variant="contained"
+                    startIcon={<AddIcon fontSize="small" />}
+                    onClick={() =>
+                      isWaterfall ? setCreateMilestoneOpen(true) : setCreateSprintOpen(true)
+                    }
+                    sx={{
+                      textTransform: 'none',
+                      borderRadius: '8px',
+                      bgcolor: '#5B45F5',
+                      '&:hover': { bgcolor: '#4B36E0' },
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {isWaterfall ? 'Create Milestone' : 'Create Sprint'}
+                  </Button>
+                )}
               </Stack>
             }
           >
@@ -313,20 +318,24 @@ export default function ProjectSprintsTab({
                                 <VisibilityOutlinedIcon fontSize="small" />
                               </IconButton>
                             </Tooltip>
-                            <Tooltip title="Edit sprint">
-                              <IconButton size="small" onClick={() => setEditingSprint(sp)}>
-                                <EditOutlinedIcon fontSize="small" />
-                              </IconButton>
-                            </Tooltip>
-                            <Tooltip title="Delete sprint">
-                              <IconButton
-                                size="small"
-                                color="error"
-                                onClick={() => setDeletingSprint(sp)}
-                              >
-                                <DeleteOutlinedIcon fontSize="small" />
-                              </IconButton>
-                            </Tooltip>
+                            {canManage && (
+                              <>
+                                <Tooltip title="Edit sprint">
+                                  <IconButton size="small" onClick={() => setEditingSprint(sp)}>
+                                    <EditOutlinedIcon fontSize="small" />
+                                  </IconButton>
+                                </Tooltip>
+                                <Tooltip title="Delete sprint">
+                                  <IconButton
+                                    size="small"
+                                    color="error"
+                                    onClick={() => setDeletingSprint(sp)}
+                                  >
+                                    <DeleteOutlinedIcon fontSize="small" />
+                                  </IconButton>
+                                </Tooltip>
+                              </>
+                            )}
                           </TableCell>
                         </TableRow>
                       );

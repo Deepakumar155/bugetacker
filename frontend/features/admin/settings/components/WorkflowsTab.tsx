@@ -21,6 +21,10 @@ import FormControlLabel from '@mui/material/FormControlLabel';
 import IconButton from '@mui/material/IconButton';
 import MuiButton from '@mui/material/Button';
 import Switch from '@mui/material/Switch';
+import Tooltip from '@mui/material/Tooltip';
+import Checkbox from '@mui/material/Checkbox';
+import ListItemText from '@mui/material/ListItemText';
+import OutlinedInput from '@mui/material/OutlinedInput';
 import AddIcon from '@mui/icons-material/Add';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
@@ -34,6 +38,7 @@ import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
 import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
 import { PERMISSIONS } from '@/lib/permissions';
+import { useRoles } from '@/features/admin/roles/hooks/useRoles';
 import {
   useWorkflowsList,
   useWorkflowDefaults,
@@ -47,9 +52,15 @@ import {
   useUpdateWorkflowState,
   useDeleteWorkflowState,
   useAddWorkflowTransition,
+  useUpdateWorkflowTransition,
   useDeleteWorkflowTransition,
 } from '../hooks/useSettingsData';
-import type { Workflow, WorkflowState } from '../types/settings.types';
+import type { Workflow, WorkflowState, WorkflowTransition } from '../types/settings.types';
+
+type DeleteTarget =
+  | { kind: 'workflow'; wf: Workflow }
+  | { kind: 'state'; st: WorkflowState }
+  | { kind: 'transition'; tr: WorkflowTransition };
 
 const ENTITY_FILTERS = ['ALL', 'ISSUE', 'BUG', 'TEST_CASE', 'TEST_RUN'] as const;
 const ENTITY_TYPES = ['ISSUE', 'BUG', 'TEST_CASE', 'TEST_RUN'] as const;
@@ -94,13 +105,18 @@ export default function WorkflowsTab() {
   });
 
   const [transModalOpen, setTransModalOpen] = useState(false);
+  const [editingTrans, setEditingTrans] = useState<WorkflowTransition | null>(null);
   const [transError, setTransError] = useState('');
   const [transForm, setTransForm] = useState({
     name: '',
     from_state_id: '',
     to_state_id: '',
+    allowed_roles: [] as string[],
     requires_approval: false,
   });
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
+
+  const { data: workspaceRoles = [] } = useRoles({ enabled: canManageWorkflows });
 
   const {
     data: allWfRows = [],
@@ -172,6 +188,7 @@ export default function WorkflowsTab() {
   const updateStateMutation = useUpdateWorkflowState();
   const deleteStateMutation = useDeleteWorkflowState();
   const addTransitionMutation = useAddWorkflowTransition(resolvedWfId ?? '');
+  const updateTransitionMutation = useUpdateWorkflowTransition();
   const deleteTransitionMutation = useDeleteWorkflowTransition();
 
   const handleSetDefaultWf = (wf: Workflow) => {
@@ -326,6 +343,7 @@ export default function WorkflowsTab() {
     deleteWfMutation.mutate(wf.id, {
       onSuccess: () => {
         toast.success(`Workflow "${wf.name}" deleted`);
+        setDeleteTarget(null);
       },
       onError: (err) => {
         if (prevSelected === wf.id) setSelectedWfId(prevSelected);
@@ -426,28 +444,47 @@ export default function WorkflowsTab() {
 
   const handleDeleteState = (st: WorkflowState) => {
     deleteStateMutation.mutate(st.id, {
-      onSuccess: () => toast.success(`State "${st.name}" deleted`),
+      onSuccess: () => {
+        toast.success(`State "${st.name}" deleted`);
+        setDeleteTarget(null);
+      },
       onError: (err) => toast.error(getErrorMessage(err)),
     });
   };
 
   const openAddTransModal = () => {
+    setEditingTrans(null);
     setTransError('');
     setTransForm({
       name: '',
       from_state_id: stateRows[0]?.id ?? '',
       to_state_id: stateRows[1]?.id ?? '',
+      allowed_roles: [],
       requires_approval: false,
+    });
+    setTransModalOpen(true);
+  };
+
+  const openEditTransModal = (tr: WorkflowTransition) => {
+    setEditingTrans(tr);
+    setTransError('');
+    setTransForm({
+      name: tr.name,
+      from_state_id: tr.from_state_id,
+      to_state_id: tr.to_state_id,
+      allowed_roles: [...(tr.allowed_roles ?? [])],
+      requires_approval: tr.requires_approval,
     });
     setTransModalOpen(true);
   };
 
   const closeTransModal = () => {
     setTransModalOpen(false);
+    setEditingTrans(null);
     setTransError('');
   };
 
-  const handleAddTransition = (e: React.FormEvent) => {
+  const handleSaveTransition = (e: React.FormEvent) => {
     e.preventDefault();
     if (!resolvedWfId) return;
 
@@ -466,28 +503,57 @@ export default function WorkflowsTab() {
     }
 
     setTransError('');
-    addTransitionMutation.mutate(
-      {
-        name,
-        from_state_id: transForm.from_state_id,
-        to_state_id: transForm.to_state_id,
-        requires_approval: transForm.requires_approval,
-      },
-      {
-        onSuccess: () => {
-          toast.success(`Transition "${name}" added`);
-          closeTransModal();
+    const payload = {
+      name,
+      from_state_id: transForm.from_state_id,
+      to_state_id: transForm.to_state_id,
+      allowed_roles: transForm.allowed_roles,
+      requires_approval:
+        selectedWorkflow?.entity_type === 'TEST_CASE' ? false : transForm.requires_approval,
+    };
+
+    if (editingTrans) {
+      updateTransitionMutation.mutate(
+        { transitionId: editingTrans.id, body: payload },
+        {
+          onSuccess: () => {
+            toast.success(`Transition "${name}" updated`);
+            closeTransModal();
+          },
+          onError: (err) => setTransError(getErrorMessage(err)),
         },
-        onError: (err) => setTransError(getErrorMessage(err)),
+      );
+      return;
+    }
+
+    addTransitionMutation.mutate(payload, {
+      onSuccess: () => {
+        toast.success(`Transition "${name}" added`);
+        closeTransModal();
       },
-    );
+      onError: (err) => setTransError(getErrorMessage(err)),
+    });
   };
 
   const handleDeleteTransition = (trId: string, trName: string) => {
     deleteTransitionMutation.mutate(trId, {
-      onSuccess: () => toast.success(`Transition "${trName}" deleted`),
+      onSuccess: () => {
+        toast.success(`Transition "${trName}" deleted`);
+        setDeleteTarget(null);
+      },
       onError: (err) => toast.error(getErrorMessage(err)),
     });
+  };
+
+  const handleConfirmDelete = () => {
+    if (!deleteTarget) return;
+    if (deleteTarget.kind === 'workflow') {
+      handleDeleteWf(deleteTarget.wf);
+    } else if (deleteTarget.kind === 'state') {
+      handleDeleteState(deleteTarget.st);
+    } else {
+      handleDeleteTransition(deleteTarget.tr.id, deleteTarget.tr.name);
+    }
   };
 
   return (
@@ -518,8 +584,8 @@ export default function WorkflowsTab() {
               const eligibleOptions = allWfRows.filter(
                 (w) =>
                   w.entity_type === item.entity_type &&
-                  ((!w.tenant_id && w.is_active) ||
-                    (Boolean(w.tenant_id) && (w.states ?? []).some((s) => s.is_initial))),
+                  w.is_active &&
+                  (!w.tenant_id || (w.states ?? []).some((s) => s.is_initial)),
               );
               const orderedStates = [...(item.workflow.states ?? [])].sort(
                 (a, b) => a.sort_order - b.sort_order,
@@ -664,9 +730,9 @@ export default function WorkflowsTab() {
         </Alert>
       )}
 
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1.15fr' }, gap: 3, alignItems: 'start' }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1.08fr 1.12fr' }, gap: 3, alignItems: 'start' }}>
         {/* Workflows List */}
-        <Box sx={{ display: 'grid', gap: 2 }}>
+        <Box sx={{ display: 'grid', gap: 2, minWidth: 0 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <Box>
               <Typography sx={{ fontWeight: 600, fontSize: 16 }}>Workflows</Typography>
@@ -695,7 +761,7 @@ export default function WorkflowsTab() {
                       Status
                     </TableCell>
                     {canManageWorkflows && (
-                      <TableCell align="right" sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 205 }}>
+                      <TableCell align="right" sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', whiteSpace: 'nowrap' }}>
                         Actions
                       </TableCell>
                     )}
@@ -742,17 +808,17 @@ export default function WorkflowsTab() {
                             </Box>
                           </TableCell>
                           {canManageWorkflows && (
-                            <TableCell align="right" sx={{ py: 1.5 }} onClick={(e) => e.stopPropagation()}>
+                            <TableCell align="right" sx={{ py: 1.5, whiteSpace: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
                               {rowOwned ? (
                                 <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}>
-                                  {!isEffectiveDefault && hasInitialState && (
+                                  {wf.is_active && !isEffectiveDefault && hasInitialState && (
                                     <MuiButton
                                       size="small"
                                       variant="outlined"
                                       disabled={setDefaultWfMutation.isPending}
                                       aria-label={`Set default ${wf.name}`}
                                       onClick={() => handleSetDefaultWf(wf)}
-                                      sx={{ textTransform: 'none', fontSize: 11, py: 0.2, px: 0.85 }}
+                                      sx={{ textTransform: 'none', fontSize: 11, py: 0.25, px: 0.9, whiteSpace: 'nowrap', flexShrink: 0 }}
                                     >
                                       Set Default
                                     </MuiButton>
@@ -764,19 +830,31 @@ export default function WorkflowsTab() {
                                   >
                                     <EditOutlinedIcon fontSize="small" />
                                   </IconButton>
-                                  <Switch
-                                    size="small"
-                                    checked={wf.is_active}
-                                    disabled={updateWfMutation.isPending}
-                                    onChange={() => handleToggleWfActive(wf)}
-                                    slotProps={{ input: { 'aria-label': `Activate ${wf.name}` } }}
-                                  />
+                                  <Tooltip
+                                    title={
+                                      wf.is_active && isEffectiveDefault
+                                        ? 'Switch the default workflow before deactivating this one'
+                                        : wf.is_active
+                                          ? 'Deactivate workflow'
+                                          : 'Activate workflow'
+                                    }
+                                  >
+                                    <span>
+                                      <Switch
+                                        size="small"
+                                        checked={wf.is_active}
+                                        disabled={updateWfMutation.isPending || (wf.is_active && isEffectiveDefault)}
+                                        onChange={() => handleToggleWfActive(wf)}
+                                        slotProps={{ input: { 'aria-label': `Activate ${wf.name}` } }}
+                                      />
+                                    </span>
+                                  </Tooltip>
                                   <IconButton
                                     size="small"
                                     color="error"
                                     aria-label={`Delete ${wf.name}`}
                                     disabled={deleteWfMutation.isPending}
-                                    onClick={() => handleDeleteWf(wf)}
+                                    onClick={() => setDeleteTarget({ kind: 'workflow', wf })}
                                   >
                                     <DeleteOutlinedIcon fontSize="small" />
                                   </IconButton>
@@ -792,7 +870,7 @@ export default function WorkflowsTab() {
                                       disabled={setDefaultWfMutation.isPending}
                                       aria-label={`Use default ${wf.name}`}
                                       onClick={() => handleSetDefaultWf(wf)}
-                                      sx={{ textTransform: 'none', fontSize: 11, py: 0.25, px: 0.85 }}
+                                      sx={{ textTransform: 'none', fontSize: 11, py: 0.25, px: 0.9, whiteSpace: 'nowrap', flexShrink: 0 }}
                                     >
                                       Use Default
                                     </MuiButton>
@@ -803,7 +881,7 @@ export default function WorkflowsTab() {
                                     startIcon={<EditOutlinedIcon fontSize="small" />}
                                     aria-label={`Customize ${wf.name}`}
                                     onClick={() => openCloneWfModal(wf)}
-                                    sx={{ textTransform: 'none', fontSize: 11.5, py: 0.25, px: 1 }}
+                                    sx={{ textTransform: 'none', fontSize: 11.5, py: 0.25, px: 1, whiteSpace: 'nowrap', flexShrink: 0 }}
                                   >
                                     Customize
                                   </MuiButton>
@@ -822,7 +900,7 @@ export default function WorkflowsTab() {
         </Box>
 
         {/* States & Transitions of Selected Workflow */}
-        <Box sx={{ display: 'grid', gap: 2.5 }}>
+        <Box sx={{ display: 'grid', gap: 2.5, minWidth: 0 }}>
           {selectedWorkflow && !isTenantWorkflow && (
             <Alert
               severity="info"
@@ -941,7 +1019,7 @@ export default function WorkflowsTab() {
                                 color="error"
                                 aria-label={`Delete state ${st.name}`}
                                 disabled={deleteStateMutation.isPending}
-                                onClick={() => handleDeleteState(st)}
+                                onClick={() => setDeleteTarget({ kind: 'state', st })}
                               >
                                 <DeleteOutlinedIcon fontSize="small" />
                               </IconButton>
@@ -988,9 +1066,12 @@ export default function WorkflowsTab() {
                         <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 100 }}>
                           Approval
                         </TableCell>
+                        <TableCell sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary' }}>
+                          Allowed Roles
+                        </TableCell>
                         {canManageWorkflows && isTenantWorkflow && (
-                          <TableCell align="right" sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 70 }}>
-                            Action
+                          <TableCell align="right" sx={{ py: 1.5, fontSize: 11.5, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', width: 90 }}>
+                            Actions
                           </TableCell>
                         )}
                       </TableRow>
@@ -998,7 +1079,7 @@ export default function WorkflowsTab() {
                     <TableBody>
                       {transitionRows.length === 0 && !loadingDetail ? (
                         <TableRow>
-                          <TableCell colSpan={canManageWorkflows && isTenantWorkflow ? 4 : 3} sx={{ borderBottom: 0 }}>
+                          <TableCell colSpan={canManageWorkflows && isTenantWorkflow ? 5 : 4} sx={{ borderBottom: 0 }}>
                             <EmptyState
                               title="No transitions configured"
                               description={
@@ -1013,6 +1094,7 @@ export default function WorkflowsTab() {
                         transitionRows.map((tr) => {
                           const fromLabel = stateNameById.get(tr.from_state_id) || tr.from_state_id;
                           const toLabel = stateNameById.get(tr.to_state_id) || tr.to_state_id;
+                          const allowedRoles = tr.allowed_roles ?? [];
                           return (
                             <TableRow key={tr.id} hover sx={{ '&:last-child td': { borderBottom: 0 } }}>
                               <TableCell sx={{ py: 1.5, fontSize: 13.5, fontWeight: 500 }}>{tr.name}</TableCell>
@@ -1028,14 +1110,40 @@ export default function WorkflowsTab() {
                                   sx={{ fontSize: 10.5, height: 20 }}
                                 />
                               </TableCell>
+                              <TableCell sx={{ py: 1.5 }}>
+                                {allowedRoles.length > 0 ? (
+                                  <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
+                                    {allowedRoles.map((r) => (
+                                      <Chip
+                                        key={r}
+                                        label={r}
+                                        size="small"
+                                        variant="outlined"
+                                        sx={{ fontSize: 10.5, height: 20 }}
+                                      />
+                                    ))}
+                                  </Box>
+                                ) : (
+                                  <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
+                                    Any role
+                                  </Typography>
+                                )}
+                              </TableCell>
                               {canManageWorkflows && isTenantWorkflow && (
-                                <TableCell align="right" sx={{ py: 1.5 }}>
+                                <TableCell align="right" sx={{ py: 1.5, whiteSpace: 'nowrap' }}>
+                                  <IconButton
+                                    size="small"
+                                    aria-label={`Edit transition ${tr.name}`}
+                                    onClick={() => openEditTransModal(tr)}
+                                  >
+                                    <EditOutlinedIcon fontSize="small" />
+                                  </IconButton>
                                   <IconButton
                                     size="small"
                                     color="error"
                                     aria-label={`Delete transition ${tr.name}`}
                                     disabled={deleteTransitionMutation.isPending}
-                                    onClick={() => handleDeleteTransition(tr.id, tr.name)}
+                                    onClick={() => setDeleteTarget({ kind: 'transition', tr })}
                                   >
                                     <DeleteOutlinedIcon fontSize="small" />
                                   </IconButton>
@@ -1111,15 +1219,29 @@ export default function WorkflowsTab() {
               onChange={(e) => setWfForm((f) => ({ ...f, description: e.target.value }))}
             />
 
-            <FormControlLabel
-              control={
-                <Switch
-                  checked={wfForm.is_default}
-                  onChange={(e) => setWfForm((f) => ({ ...f, is_default: e.target.checked }))}
+            {!editingWf && !cloningWf ? (
+              <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>
+                New workflows start in Draft mode. Add an initial state, activate it, then click Set Default.
+              </Typography>
+            ) : (
+              <Box>
+                <FormControlLabel
+                  control={
+                    <Switch
+                      disabled={Boolean(editingWf && !editingWf.is_active)}
+                      checked={wfForm.is_default}
+                      onChange={(e) => setWfForm((f) => ({ ...f, is_default: e.target.checked }))}
+                    />
+                  }
+                  label="Set as default workflow for this entity type"
                 />
-              }
-              label="Set as default workflow for this entity type"
-            />
+                {editingWf && !editingWf.is_active && (
+                  <Typography sx={{ fontSize: 12, color: 'text.secondary', mt: 0.25 }}>
+                    Activate this workflow before setting it as default.
+                  </Typography>
+                )}
+              </Box>
+            )}
 
             <ModalActions
               onCancel={closeWfModal}
@@ -1229,15 +1351,15 @@ export default function WorkflowsTab() {
         </Modal>
       )}
 
-      {/* Modal: Add Transition */}
+      {/* Modal: Add / Edit Transition */}
       {canManageWorkflows && (
         <Modal
           open={transModalOpen}
           onClose={closeTransModal}
-          title="Add Workflow Transition"
+          title={editingTrans ? 'Edit Workflow Transition' : 'Add Workflow Transition'}
           width={460}
         >
-          <Box component="form" noValidate onSubmit={handleAddTransition} sx={{ display: 'grid', gap: 2.5 }}>
+          <Box component="form" noValidate onSubmit={handleSaveTransition} sx={{ display: 'grid', gap: 2.5 }}>
             {transError && <Alert severity="error">{transError}</Alert>}
 
             <TextField
@@ -1254,7 +1376,17 @@ export default function WorkflowsTab() {
               <Select
                 label="From State"
                 value={transForm.from_state_id}
-                onChange={(e) => setTransForm((f) => ({ ...f, from_state_id: e.target.value }))}
+                onChange={(e) => {
+                  const nextFrom = e.target.value;
+                  setTransForm((f) => ({
+                    ...f,
+                    from_state_id: nextFrom,
+                    to_state_id:
+                      f.to_state_id === nextFrom
+                        ? (stateRows.find((s) => s.id !== nextFrom)?.id ?? '')
+                        : f.to_state_id,
+                  }));
+                }}
               >
                 {stateRows.map((st) => (
                   <MenuItem key={st.id} value={st.id}>
@@ -1281,21 +1413,130 @@ export default function WorkflowsTab() {
               </Select>
             </FormControl>
 
-            <FormControlLabel
-              control={
-                <Switch
-                  checked={transForm.requires_approval}
-                  onChange={(e) => setTransForm((f) => ({ ...f, requires_approval: e.target.checked }))}
-                />
-              }
-              label="Requires Approval"
-            />
+            <Box>
+              <FormControl size="small" fullWidth>
+                <InputLabel>Allowed Roles (optional)</InputLabel>
+                <Select
+                  multiple
+                  value={transForm.allowed_roles}
+                  input={<OutlinedInput label="Allowed Roles (optional)" />}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setTransForm((f) => ({
+                      ...f,
+                      allowed_roles: typeof val === 'string' ? val.split(',') : val,
+                    }));
+                  }}
+                  renderValue={(selected) =>
+                    selected.length === 0 ? (
+                      <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>Any role</Typography>
+                    ) : (
+                      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+                        {selected.map((val) => (
+                          <Chip key={val} label={val} size="small" sx={{ height: 20, fontSize: 11 }} />
+                        ))}
+                      </Box>
+                    )
+                  }
+                >
+                  {Array.from(
+                    new Set([
+                      ...workspaceRoles.filter((r) => r.is_active).map((r) => r.role_name),
+                      ...transForm.allowed_roles,
+                    ]),
+                  ).map((roleName) => (
+                    <MenuItem key={roleName} value={roleName}>
+                      <Checkbox size="small" checked={transForm.allowed_roles.includes(roleName)} />
+                      <ListItemText primary={roleName} />
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+              <Typography sx={{ fontSize: 11.5, color: 'text.secondary', mt: 0.5 }}>
+                Leave empty to allow any role with permission. Admins can always transition.
+              </Typography>
+            </Box>
+
+            <Box>
+              <FormControlLabel
+                control={
+                  <Switch
+                    disabled={selectedWorkflow?.entity_type === 'TEST_CASE'}
+                    checked={
+                      selectedWorkflow?.entity_type === 'TEST_CASE'
+                        ? false
+                        : transForm.requires_approval
+                    }
+                    onChange={(e) => setTransForm((f) => ({ ...f, requires_approval: e.target.checked }))}
+                  />
+                }
+                label="Requires Approval"
+              />
+              {selectedWorkflow?.entity_type === 'TEST_CASE' && (
+                <Typography sx={{ fontSize: 11.5, color: 'text.secondary', mt: -0.25 }}>
+                  Approval queues are supported for Issue, Bug, and Test Run workflows.
+                </Typography>
+              )}
+            </Box>
 
             <ModalActions
               onCancel={closeTransModal}
-              submitLabel="Add Transition"
-              loading={addTransitionMutation.isPending}
+              submitLabel={editingTrans ? 'Save Transition' : 'Add Transition'}
+              loading={addTransitionMutation.isPending || updateTransitionMutation.isPending}
             />
+          </Box>
+        </Modal>
+      )}
+
+      {/* Modal: Confirm Destructive Delete */}
+      {canManageWorkflows && deleteTarget && (
+        <Modal
+          open={Boolean(deleteTarget)}
+          onClose={() => setDeleteTarget(null)}
+          title={
+            deleteTarget.kind === 'workflow'
+              ? 'Delete Workflow'
+              : deleteTarget.kind === 'state'
+                ? 'Delete Workflow State'
+                : 'Delete Transition'
+          }
+          width={420}
+        >
+          <Box sx={{ display: 'grid', gap: 2.5 }}>
+            <Typography sx={{ fontSize: 14, color: 'text.secondary', lineHeight: 1.5 }}>
+              {deleteTarget.kind === 'workflow'
+                ? `Delete workflow "${deleteTarget.wf.name}" and all of its states and transitions? This cannot be undone.`
+                : deleteTarget.kind === 'state'
+                  ? `Delete state "${deleteTarget.st.name}"? Transitions connected to this state will also be affected.`
+                  : `Delete transition "${deleteTarget.tr.name}"? Users will no longer see this transition path.`}
+            </Typography>
+            <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1.25 }}>
+              <MuiButton
+                variant="outlined"
+                onClick={() => setDeleteTarget(null)}
+                disabled={
+                  deleteWfMutation.isPending ||
+                  deleteStateMutation.isPending ||
+                  deleteTransitionMutation.isPending
+                }
+                sx={{ textTransform: 'none' }}
+              >
+                Cancel
+              </MuiButton>
+              <MuiButton
+                variant="contained"
+                color="error"
+                onClick={handleConfirmDelete}
+                disabled={
+                  deleteWfMutation.isPending ||
+                  deleteStateMutation.isPending ||
+                  deleteTransitionMutation.isPending
+                }
+                sx={{ textTransform: 'none' }}
+              >
+                Delete
+              </MuiButton>
+            </Box>
           </Box>
         </Modal>
       )}

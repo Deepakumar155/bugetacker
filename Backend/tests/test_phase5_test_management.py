@@ -646,6 +646,10 @@ class TestWorkflowTransitions:
             tenant_id=test_tenant.id,
         )
         assert updated.current_state_id == trans.to_state_id
+        assert updated.workflow_name is not None
+        assert updated.state_name is not None
+        assert updated.state_color is not None
+        assert updated.state_category is not None
 
     def test_invalid_transition_rejected(
         self, db_session, test_tenant, test_project, roles_and_users,
@@ -846,7 +850,20 @@ class TestTestManagementAPI:
         assert res.status_code == 201
         assert "id" in res.json()
 
-    def test_get_suite_tree_endpoint(self, test_tenant, test_project, roles_and_users):
+    def test_get_suite_tree_endpoint(self, db_session, test_tenant, test_project, roles_and_users):
+        db_session.execute(
+            text(
+                "INSERT INTO project_members (id, tenant_id, project_id, user_id, project_role, is_active) "
+                "VALUES (:id, :t, :p, :u, 'Tester', TRUE) ON CONFLICT DO NOTHING"
+            ),
+            {
+                "id": str(uuid.uuid4()),
+                "t": str(test_tenant.id),
+                "p": str(test_project["id"]),
+                "u": str(roles_and_users["tester_user"].id),
+            },
+        )
+        db_session.commit()
         client = _make_client(roles_and_users["tester_user"], test_tenant.id)
         res = client.get(f"/api/v1/test-suites/tree?project_id={test_project['id']}")
         assert res.status_code == 200

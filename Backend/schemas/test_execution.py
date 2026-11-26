@@ -79,6 +79,7 @@ class TestRunResponse(BaseModel):
     description: Optional[str] = None
     environment: str
     workflow_id: UUID
+    workflow_name: Optional[str] = None
     current_state_id: UUID
     status: Optional[str] = None
     status_color: Optional[str] = None

@@ -113,6 +113,7 @@ def list_issues(
         include_deleted=include_deleted,
         limit=limit,
         offset=offset,
+        current_user=current_user,
     )
     return PaginatedIssuesResponse(
         items=items,
@@ -144,7 +145,7 @@ def get_issue(
     ),
     db: Session = Depends(get_db),
 ):
-    issue = IssueService.get_issue_by_id(db=db, issue_id=issue_id, tenant_id=tenant_id)
+    issue = IssueService.get_issue_by_id(db=db, issue_id=issue_id, tenant_id=tenant_id, current_user=current_user)
     return issue
 
 
@@ -216,6 +217,7 @@ def get_issue_valid_transitions(
         db=db,
         issue_id=issue_id,
         tenant_id=tenant_id,
+        current_user=current_user,
     )
 
 
@@ -265,7 +267,7 @@ def list_issue_approvals(
     ),
     db: Session = Depends(get_db),
 ):
-    IssueService.get_issue_by_id(db=db, issue_id=issue_id, tenant_id=tenant_id)
+    IssueService.get_issue_by_id(db=db, issue_id=issue_id, tenant_id=tenant_id, current_user=current_user)
     return WorkflowApprovalService.list_approvals(
         db=db,
         tenant_id=tenant_id,
@@ -353,6 +355,7 @@ def list_comments(
         include_internal=include_internal,
         limit=limit,
         offset=offset,
+        current_user=current_user,
     )
 
 
@@ -427,6 +430,7 @@ def list_history(
         db=db,
         issue_id=issue_id,
         tenant_id=tenant_id,
+        current_user=current_user,
     )
 
 
@@ -456,9 +460,11 @@ def list_issue_time_logs(
     ),
     db: Session = Depends(get_db),
 ):
+    IssueService.get_issue_by_id(db=db, issue_id=issue_id, tenant_id=tenant_id, current_user=current_user)
     return TimeLogService.list_time_logs(
         tenant_id=tenant_id,
         db=db,
-        issue_id=issue_id
+        issue_id=issue_id,
+        current_user=current_user,
     )
 

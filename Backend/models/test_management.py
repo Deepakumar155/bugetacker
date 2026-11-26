@@ -299,6 +299,22 @@ class TestCase(Base):
         return self.execution_type.display_name if self.execution_type else None
 
     @property
+    def workflow_name(self) -> str | None:
+        return self.workflow.name if self.workflow else None
+
+    @property
+    def state_name(self) -> str | None:
+        return self.current_state.name if self.current_state else None
+
+    @property
+    def state_color(self) -> str | None:
+        return self.current_state.color_hex if self.current_state else None
+
+    @property
+    def state_category(self) -> str | None:
+        return self.current_state.state_category if self.current_state else None
+
+    @property
     def created_by_name(self) -> str | None:
         if not self.created_by_user:
             return None
