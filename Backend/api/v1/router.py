@@ -19,6 +19,7 @@ from api.v1.endpoints import timesheets
 from api.v1.endpoints import plans
 from api.v1.endpoints import superadmin
 from api.v1.endpoints import analytics
+from api.v1.endpoints import dashboard
 
 
 api_router = APIRouter()
@@ -131,6 +132,12 @@ api_router.include_router(
     analytics.router,
     prefix="/analytics",
     tags=["Analytics & Metrics"]
+)
+
+api_router.include_router(
+    dashboard.router,
+    prefix="/dashboard",
+    tags=["Workspace Dashboard"]
 )
 
 

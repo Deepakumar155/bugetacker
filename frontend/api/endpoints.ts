@@ -133,6 +133,9 @@ export const ENDPOINTS = {
   analytics: {
     overview: '/analytics/overview',
   },
+  dashboard: {
+    summary: '/dashboard/summary',
+  },
   userDetail: (id: string) => `/users/${id}`,
   userResetPassword: (id: string) => `/users/${id}/reset-password`,
 } as const;

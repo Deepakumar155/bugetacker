@@ -37,6 +37,7 @@ import NavigateNextIcon from '@mui/icons-material/NavigateNext';
 import { HEADER_HEIGHT } from '@/config/navigation';
 import { useColorMode } from '@/providers/DashboardThemeProvider';
 import { getInitials } from '@/lib/utils';
+import { useProject } from '@/features/admin/projects/hooks/useProject';
 
 interface QuickCreateAccess {
   issue?: boolean;
@@ -76,6 +77,8 @@ export default function Header({
   const { mode, toggleMode } = useColorMode();
   const theme = useTheme();
   const isDark = mode === 'dark';
+  const projectId = pathname.match(/\/projects\/([^/]+)$/)?.[1];
+  const { data: project } = useProject(projectId && projectId !== 'new' ? projectId : null);
 
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
   const [createAnchorEl, setCreateAnchorEl] = useState<HTMLElement | null>(null);
@@ -108,10 +111,14 @@ export default function Header({
     };
 
     return {
-      pageTitle: titleMap[last] || last.charAt(0).toUpperCase() + last.slice(1),
+      pageTitle:
+        project?.name ||
+        (projectId && projectId !== 'new'
+          ? 'Project'
+          : titleMap[last] || last.charAt(0).toUpperCase() + last.slice(1)),
       tenantSlug: slug,
     };
-  }, [pathname]);
+  }, [pathname, project?.name, projectId]);
 
   const handleQuickCreate = (targetPath: string) => {
     setCreateAnchorEl(null);
