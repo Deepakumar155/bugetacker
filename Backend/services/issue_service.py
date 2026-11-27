@@ -30,11 +30,18 @@ from repositories.workflow_repository import (
     WorkflowTransitionRepository,
     WorkflowApprovalRepository,
 )
-from core.access_scope import ensure_project_access, ensure_issue_access
+from core.access_scope import (
+    ensure_project_access,
+    ensure_issue_access,
+    is_workspace_admin,
+    ensure_user_assigned_to_project,
+    ensure_team_assigned_to_project,
+)
 from services.workflow_service import (
     WorkflowService,
     WorkflowApprovalService,
     WorkflowTransitionService,
+    ensure_state_rule,
     is_user_allowed_for_transition,
 )
 from services.master_data_service import (
@@ -120,7 +127,15 @@ def _resolve_config_steps(cfg: ApprovalConfig, db: Session) -> List[Dict[str, An
 
     role_map: Dict[str, Role] = {}
     if all_role_uuids:
-        for r in db.query(Role).filter(Role.id.in_(all_role_uuids)).all():
+        for r in (
+            db.query(Role)
+            .filter(
+                Role.id.in_(all_role_uuids),
+                Role.tenant_id == cfg.tenant_id,
+                Role.is_active.is_(True),
+            )
+            .all()
+        ):
             role_map[str(r.id)] = r
 
     user_map: Dict[str, User] = {}
@@ -177,10 +192,11 @@ class IssueService:
     @staticmethod
     def _ensure_issue_editable(db: Session, issue: Issue) -> None:
         state = WorkflowStateRepository.get_by_id(db, issue.current_state_id)
-        if state and (state.is_terminal or state.state_category == "CLOSED"):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Closed items cannot be edited. Reopen this item first.",
+        if state:
+            ensure_state_rule(
+                state,
+                "allow_edit",
+                f"Items in '{state.name}' state cannot be edited.",
             )
 
     @staticmethod
@@ -226,13 +242,20 @@ class IssueService:
         elif data.severity_id:
             severity = _validate_mdo(data.severity_id, "SEVERITY", "severity")
 
-        # 3. Assignee Validation
+        # 3. Assignee Validation (must belong to tenant & be assigned to this project)
+        issue_job_perms = ("admin", "issue:read", "issue:update", "issue:transition", "issue:manage", "issue:create")
         if data.assignee_id:
-            assignee = db.query(User).filter(User.id == data.assignee_id).first()
-            if not assignee:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignee user not found")
-            if not assignee.is_platform_admin and assignee.tenant_id != tenant_id:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Assignee does not belong to this tenant")
+            ensure_user_assigned_to_project(
+                db, data.assignee_id, tenant_id, data.project_id,
+                required_permissions=issue_job_perms, job_label="work on issues/bugs",
+            )
+        for uid in (data.assignee_ids or []):
+            ensure_user_assigned_to_project(
+                db, uid, tenant_id, data.project_id,
+                required_permissions=issue_job_perms, job_label="work on issues/bugs",
+            )
+        for tid in (data.team_ids or []):
+            ensure_team_assigned_to_project(db, tid, tenant_id, data.project_id)
 
         # 4. Parent Issue Validation
         if data.parent_issue_id:
@@ -277,6 +300,8 @@ class IssueService:
         # 6. Workflow & State Resolution
         if data.workflow_id:
             wf = WorkflowService.get_workflow_by_id(db, data.workflow_id)
+            if wf.tenant_id is not None and wf.tenant_id != tenant_id:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Workflow does not belong to this workspace")
             if not wf.is_active:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Assigned workflow is inactive")
             if wf.entity_type != data.issue_category.value:
@@ -501,23 +526,27 @@ class IssueService:
                     seen_ids.add(uid)
                     deduped_ids.append(uid)
             update_dict["assignee_ids"] = deduped_ids
+            issue_job_perms = ("admin", "issue:read", "issue:update", "issue:transition", "issue:manage", "issue:create")
             for uid in deduped_ids:
-                u = db.query(User).filter(User.id == uid).first()
-                if not u:
-                    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignee user not found")
-                if not u.is_platform_admin and u.tenant_id != tenant_id:
-                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Assignee does not belong to this tenant")
+                u = ensure_user_assigned_to_project(
+                    db, uid, tenant_id, issue.project_id,
+                    required_permissions=issue_job_perms, job_label="work on issues/bugs",
+                )
                 u_name = f"{u.first_name or ''} {u.last_name or ''}".strip() or u.email
                 validated_assignee_names.append(u_name)
+
+        if "team_ids" in update_dict and update_dict["team_ids"]:
+            for tid in update_dict["team_ids"]:
+                ensure_team_assigned_to_project(db, tid, tenant_id, issue.project_id)
 
         if "assignee_id" in update_dict and update_dict["assignee_id"] != issue.assignee_id:
             new_assignee_name = "Unassigned"
             if update_dict["assignee_id"]:
-                a = db.query(User).filter(User.id == update_dict["assignee_id"]).first()
-                if not a:
-                    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignee user not found")
-                if not a.is_platform_admin and a.tenant_id != tenant_id:
-                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Assignee does not belong to this tenant")
+                a = ensure_user_assigned_to_project(
+                    db, update_dict["assignee_id"], tenant_id, issue.project_id,
+                    required_permissions=issue_job_perms, job_label="work on issues/bugs",
+                )
+                new_assignee_name = f"{a.first_name or ''} {a.last_name or ''}".strip() or a.email
                 new_assignee_name = f"{a.first_name or ''} {a.last_name or ''}".strip() or a.email
             if not assignee_ids_in_payload:
                 IssueHistoryRepository.record_change(
@@ -741,6 +770,25 @@ class IssueService:
                         detail=f"Transition requires field '{req_key}' to be populated"
                     )
 
+        # 5.5 Optional / prompted time log on transition (logged before entering terminal/closed state)
+        if data.time_log is not None:
+            from schemas.time_log import TimeLogCreate
+            from services.time_log_service import TimeLogService
+
+            TimeLogService.create_time_log(
+                tenant_id=tenant_id,
+                user_id=current_user.id,
+                data=TimeLogCreate(
+                    issue_id=issue.id,
+                    hours=data.time_log.hours,
+                    activity_type=data.time_log.activity_type or "Bug Fixing",
+                    spent_date=data.time_log.spent_date,
+                    description=data.time_log.description or f"Logged during transition: {trans.name}",
+                ),
+                db=db,
+                current_user=current_user,
+            )
+
         # 6. Apply transition
         issue.current_state_id = trans.to_state_id
         if to_state and to_state.state_category == "CLOSED":
@@ -778,6 +826,11 @@ class IssueService:
             )
             IssueCommentRepository.create(db, comment)
             db.refresh(issue)
+
+        from core.cache import cache_invalidate_prefix
+
+        cache_invalidate_prefix(f"cache:analytics:{tenant_id}:")
+        cache_invalidate_prefix(f"cache:dashboard:{tenant_id}:")
 
         return issue
 
@@ -838,6 +891,7 @@ class IssueService:
                     "allowed_roles": list(tr.allowed_roles or []),
                     "required_fields": list(tr.required_fields or []),
                     "requires_approval": bool(tr.requires_approval or cfg is not None),
+                    "requires_time_log": bool(getattr(tr, "requires_time_log", False)),
                     "approval_rules": dict(tr.approval_rules or {}),
                     "approval_steps": steps_preview,
                     "has_pending_approval": tr.id in pending_trans_ids,
@@ -1089,9 +1143,7 @@ class IssueCommentService:
 
         # Authorization: Author or admin
         is_author = comment.user_id == current_user.id
-        is_admin = current_user.is_platform_admin or (
-            current_user.role and current_user.role.permissions and current_user.role.permissions.get("admin") is True
-        )
+        is_admin = is_workspace_admin(current_user)
         if not (is_author or is_admin):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can only edit your own comments")
 
@@ -1110,9 +1162,7 @@ class IssueCommentService:
         IssueService.get_issue_by_id(db, comment.issue_id, tenant_id=tenant_id, current_user=current_user)
 
         is_author = comment.user_id == current_user.id
-        is_admin = current_user.is_platform_admin or (
-            current_user.role and current_user.role.permissions and current_user.role.permissions.get("admin") is True
-        )
+        is_admin = is_workspace_admin(current_user)
         if not (is_author or is_admin):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can only delete your own comments")
 

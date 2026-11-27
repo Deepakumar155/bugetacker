@@ -15,7 +15,7 @@ export default function DashboardView() {
 
   return (
     <PageContainer>
-      <PageHeader title="Platform Administration" subtitle="Overview of the INAI Bug Tracer platform" />
+      <PageHeader title="Platform Administration" subtitle="Overview of the INAI Bug Tracker platform" />
       <Box sx={{ display: 'grid', gap: 4 }}>
         {isError && (
           <Alert

@@ -114,6 +114,13 @@ def guard_ctx(db_session: Session):
         ),
         {"id": str(project_id), "t": str(tenant.id), "slug": f"LG-{project_id.hex[:5].upper()}"},
     )
+    db_session.execute(
+        text(
+            "INSERT INTO project_members (id, tenant_id, project_id, user_id, project_role, is_active) "
+            "VALUES (:id, :t, :p, :u, 'Developer', true)"
+        ),
+        {"id": str(uuid.uuid4()), "t": str(tenant.id), "p": str(project_id), "u": str(dev_user.id)},
+    )
     db_session.commit()
 
     yield {
@@ -133,6 +140,7 @@ def guard_ctx(db_session: Session):
     db_session.execute(text("DELETE FROM test_cases WHERE tenant_id = :t"), {"t": str(tenant.id)})
     db_session.execute(text("DELETE FROM test_suites WHERE tenant_id = :t"), {"t": str(tenant.id)})
     db_session.execute(text("DELETE FROM issues WHERE tenant_id = :t"), {"t": str(tenant.id)})
+    db_session.execute(text("DELETE FROM project_members WHERE tenant_id = :t"), {"t": str(tenant.id)})
     db_session.execute(text("DELETE FROM projects WHERE tenant_id = :t"), {"t": str(tenant.id)})
     for wf in db_session.query(Workflow).filter(Workflow.tenant_id == tenant.id).all():
         wf.is_active = False

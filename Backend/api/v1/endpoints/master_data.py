@@ -1,12 +1,13 @@
 from typing import Optional, List
 from uuid import UUID
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from core.database import get_db
 from core.dependencies import (
     get_current_user,
     get_current_tenant_id,
+    require_active_role,
     require_permission,
     require_any_permission,
 )
@@ -56,7 +57,7 @@ def resolve_master_data_options(
     project_id: Optional[UUID] = Query(None, description="Project ID for project-level overrides"),
     include_inactive: bool = Query(False, description="Include deactivated/shadowed options"),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_active_role),
     db: Session = Depends(get_db),
 ):
     """
@@ -156,7 +157,10 @@ def get_master_data_option(
     current_user: User = Depends(require_any_permission("admin", "master_data:read", "master_data:manage")),
     db: Session = Depends(get_db),
 ):
-    return MasterDataService.get_option_by_id(db=db, option_id=option_id)
+    opt = MasterDataService.get_option_by_id(db=db, option_id=option_id)
+    if opt.tenant_id is not None and opt.tenant_id != tenant_id and not current_user.is_platform_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-tenant access forbidden")
+    return opt
 
 
 @router.post(
@@ -276,7 +280,7 @@ def resolve_field_definitions(
     project_id: Optional[UUID] = Query(None, description="Project ID for project-level overrides"),
     include_inactive: bool = Query(False, description="Include deactivated fields"),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_active_role),
     db: Session = Depends(get_db),
 ):
     return FieldDefinitionService.resolve_fields(
@@ -320,7 +324,10 @@ def get_field_definition(
     current_user: User = Depends(require_any_permission("admin", "master_data:read", "master_data:manage")),
     db: Session = Depends(get_db),
 ):
-    return FieldDefinitionService.get_field_by_id(db=db, field_id=field_id)
+    field = FieldDefinitionService.get_field_by_id(db=db, field_id=field_id)
+    if field.tenant_id is not None and field.tenant_id != tenant_id and not current_user.is_platform_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cross-tenant access forbidden")
+    return field
 
 
 @router.post(
@@ -408,7 +415,7 @@ def delete_field_definition(
 def validate_custom_field_values(
     payload: CustomFieldValuesValidationRequest,
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_active_role),
     db: Session = Depends(get_db),
 ):
     return FieldDefinitionService.validate_custom_field_values(

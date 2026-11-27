@@ -245,3 +245,97 @@ def ensure_issue_access(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied: This issue is visible only to its assigned people, assigned teams, reporter, project owner, and administrators.",
         )
+
+
+def user_has_any_job_permission(user: Optional[User], required_permissions: Iterable[str]) -> bool:
+    """Return True if an active user with an active role holds any of `required_permissions`."""
+    if not user or not user.is_active:
+        return False
+    if is_workspace_admin(user):
+        return True
+    role = getattr(user, "role", None)
+    if not role or not role.is_active:
+        return False
+    perms = role.permissions or {}
+    for perm in required_permissions:
+        if perms.get(perm) is True:
+            return True
+        if ":" in perm:
+            domain = perm.split(":", 1)[0]
+            if perms.get(f"{domain}:*") is True:
+                return True
+    return False
+
+
+def ensure_user_has_any_job_permission(
+    user: Optional[User],
+    required_permissions: Iterable[str],
+    job_label: str = "perform this job",
+) -> None:
+    """Raise HTTP 400 if the target user's role lacks permission for the assigned job."""
+    if not user_has_any_job_permission(user, required_permissions):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Selected user's role does not have permission to {job_label}.",
+        )
+
+
+def ensure_user_assigned_to_project(
+    db: Session,
+    user_id: UUID,
+    tenant_id: UUID,
+    project_id: UUID,
+    required_permissions: Optional[Iterable[str]] = None,
+    job_label: str = "perform this job",
+) -> User:
+    """Validate user belongs to tenant, is assigned to the target project, and optionally holds job permissions."""
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignee user not found")
+    if not user.is_platform_admin and user.tenant_id != tenant_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Assignee does not belong to this tenant",
+        )
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Selected user is inactive",
+        )
+    if not is_workspace_admin(user):
+        accessible = get_accessible_project_ids(db, user, tenant_id)
+        if accessible is not None and project_id not in accessible:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Selected user is not assigned to this project. Assign them to the project first.",
+            )
+    if required_permissions is not None:
+        ensure_user_has_any_job_permission(user, required_permissions, job_label=job_label)
+    return user
+
+
+def ensure_team_assigned_to_project(
+    db: Session,
+    team_id: UUID,
+    tenant_id: UUID,
+    project_id: UUID,
+) -> Team:
+    """Validate team belongs to tenant and is assigned to the target project."""
+    team = (
+        db.query(Team)
+        .filter(Team.id == team_id, Team.tenant_id == tenant_id, Team.is_active.is_(True))
+        .first()
+    )
+    if not team:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assigned team not found")
+    pt = (
+        db.query(ProjectTeam.id)
+        .filter(ProjectTeam.project_id == project_id, ProjectTeam.team_id == team_id)
+        .first()
+    )
+    if not pt:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Selected team is not assigned to this project. Assign the team to the project first.",
+        )
+    return team

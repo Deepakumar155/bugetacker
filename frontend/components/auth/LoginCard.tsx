@@ -66,7 +66,7 @@ export default function LoginCard({
     <Box sx={{ width: '100%', maxWidth: 530,mx:'auto' }}>
       {/* 0: logo */}
       <Box sx={{ display: 'flex', justifyContent: 'center', mb: { xs: 4, md: 4 }, ...reveal(0) }}>
-        <Image src="/images/logo.svg" alt="INAI Bug Tracer" width={300} height={51} priority />
+        <Image src="/images/logo.svg" alt="INAI Bug Tracker" width={300} height={51} priority />
       </Box>
 
       {/* 1: card */}

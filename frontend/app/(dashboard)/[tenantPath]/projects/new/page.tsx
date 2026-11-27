@@ -5,7 +5,7 @@ import PageContainer from '@/components/layout/PageContainer/PageContainer';
 import NewProjectForm from '@/features/admin/projects/components/NewProjectForm';
 
 export const metadata: Metadata = {
-  title: 'Create Project | INAI Bug Tracer',
+  title: 'Create Project | INAI Bug Tracker',
 };
 
 export default function NewProjectPage() {

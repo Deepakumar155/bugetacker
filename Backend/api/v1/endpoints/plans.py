@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from core.database import get_db
-from core.dependencies import get_current_user, require_platform_admin
+from core.dependencies import get_current_user, require_active_role, require_platform_admin
 
 from schemas.plan import PlanCreate, PlanUpdate, PlanStatusUpdate, PlanResponse
 from services.plan_service import PlanService
@@ -19,7 +19,7 @@ router = APIRouter()
 )
 def list_plans(
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user)
+    current_user=Depends(require_active_role)
 ):
     return PlanService.get_plans(db)
 

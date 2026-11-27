@@ -47,10 +47,10 @@ def authenticate_user(
     user = active_users[0]
 
     role_name = get_role_name(db, user.role_id)
-    if role_name is None:
+    if role_name is None or (not user.is_platform_admin and user.role is not None and not user.role.is_active):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="User role not found"
+            detail="User role not found or inactive"
         )
 
     token = create_token(user.id, role_name, tenant_id=user.tenant_id)

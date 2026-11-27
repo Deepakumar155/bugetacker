@@ -90,6 +90,10 @@ class TimesheetService:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Not authorized to generate timesheets for other team members"
             )
+        if target_user_id != current_user.id:
+            target_user = db.query(User.id).filter(User.id == target_user_id, User.tenant_id == tenant_id).first()
+            if not target_user:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target user not found in this workspace")
 
         if data.period_end < data.period_start:
             raise HTTPException(
@@ -97,7 +101,7 @@ class TimesheetService:
                 detail="period_end must be greater than or equal to period_start"
             )
 
-        # Check existing timesheet for this user and period
+        # Check existing timesheet for this user and period (exact or overlapping locked period)
         existing = db.query(Timesheet).filter(
             Timesheet.tenant_id == tenant_id,
             Timesheet.user_id == target_user_id,
@@ -105,19 +109,38 @@ class TimesheetService:
             Timesheet.period_end == data.period_end
         ).first()
 
-        if existing and existing.status == "APPROVED":
+        if existing and existing.status in ("APPROVED", "SUBMITTED"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="A timesheet for this user and period has already been approved and locked"
+                detail=f"A timesheet for this user and period is already {existing.status.lower()} and locked"
             )
 
-        # Query all time logs in that window for this user
+        overlapping_locked = db.query(Timesheet.id).filter(
+            Timesheet.tenant_id == tenant_id,
+            Timesheet.user_id == target_user_id,
+            Timesheet.period_start <= data.period_end,
+            Timesheet.period_end >= data.period_start,
+            Timesheet.status.in_(["APPROVED", "SUBMITTED"]),
+        )
+        if existing:
+            overlapping_locked = overlapping_locked.filter(Timesheet.id != existing.id)
+        if overlapping_locked.first():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="This period overlaps with an already submitted or approved timesheet",
+            )
+
+        # Query all time logs in that window for this user that aren't locked in another timesheet
         time_logs = db.query(TimeLog).filter(
             TimeLog.tenant_id == tenant_id,
             TimeLog.user_id == target_user_id,
             TimeLog.spent_date >= data.period_start,
             TimeLog.spent_date <= data.period_end
         ).all()
+        if existing:
+            time_logs = [tl for tl in time_logs if tl.timesheet_id is None or tl.timesheet_id == existing.id]
+        else:
+            time_logs = [tl for tl in time_logs if tl.timesheet_id is None]
 
         total_hours = sum((log.hours for log in time_logs), Decimal("0.00"))
 
@@ -252,7 +275,7 @@ class TimesheetService:
         role_ids, user_ids = TimesheetService._extract_timesheet_approvers(approval_config)
         if str(current_user.id) in user_ids:
             return True
-        if current_user.role_id and str(current_user.role_id) in role_ids:
+        if current_user.role_id and current_user.role and current_user.role.is_active and str(current_user.role_id) in role_ids:
             return True
 
         return False
@@ -366,7 +389,7 @@ class TimesheetService:
         role_ids, user_ids = TimesheetService._extract_timesheet_approvers(approval_config)
         if str(current_user.id) in user_ids:
             return True
-        if current_user.role_id and str(current_user.role_id) in role_ids:
+        if current_user.role_id and current_user.role and current_user.role.is_active and str(current_user.role_id) in role_ids:
             return True
 
         return False

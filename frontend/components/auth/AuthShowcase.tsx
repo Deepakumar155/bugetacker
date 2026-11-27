@@ -70,7 +70,7 @@ export default function AuthShowcase({ content }: { content: ShowcaseContent }) 
 
       <Box sx={{ position: 'relative', maxWidth: 540 }}>
         <Box sx={{ ...reveal(0) }}>
-          <Image src="/images/logo-white.svg" alt="INAI Bug Tracer" width={300} height={51} priority />
+          <Image src="/images/logo-white.svg" alt="INAI Bug Tracker" width={300} height={51} priority />
         </Box>
 
         <Typography component="h2" sx={{ mt: 2, fontSize: 30, fontWeight: 600, lineHeight: 1.15, ...reveal(1) }}>

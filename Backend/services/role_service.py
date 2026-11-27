@@ -6,6 +6,7 @@ from sqlalchemy import func, or_
 
 from models.role import Role
 from models.user import User
+from core.cache import cache_delete, cache_get_json, cache_set_json
 from core.dependencies import TENANT_ADMIN_ROLE_NAMES
 from schemas.role import (
     PermissionGroup,
@@ -150,6 +151,11 @@ class RoleService:
         Global platform roles (tenant_id IS NULL) are strictly excluded from tenant workspaces.
         Includes the count of active users currently assigned to each role.
         """
+        cache_key = f"cache:roles:{tenant_id}"
+        cached = cache_get_json(cache_key)
+        if cached is not None:
+            return [RoleResponse(**item) for item in cached]
+
         roles = (
             db.query(Role)
             .filter(
@@ -184,6 +190,7 @@ class RoleService:
                     updated_at=r.updated_at,
                 )
             )
+        cache_set_json(cache_key, [item.model_dump(mode="json") for item in res], ttl_seconds=120)
         return res
 
     @staticmethod
@@ -243,6 +250,7 @@ class RoleService:
         db.add(new_role)
         db.commit()
         db.refresh(new_role)
+        cache_delete(f"cache:roles:{tenant_id}")
 
         return RoleResponse(
             id=new_role.id,
@@ -320,6 +328,7 @@ class RoleService:
 
         db.commit()
         db.refresh(role)
+        cache_delete(f"cache:roles:{tenant_id}")
 
         count = (
             db.query(User)
@@ -375,6 +384,7 @@ class RoleService:
 
         db.delete(role)
         db.commit()
+        cache_delete(f"cache:roles:{tenant_id}")
 
     @staticmethod
     def assign_user_role(
@@ -410,4 +420,5 @@ class RoleService:
         user.role_id = role.id
         db.commit()
         db.refresh(user)
+        cache_delete(f"cache:roles:{tenant_id}")
         return user

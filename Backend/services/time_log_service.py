@@ -6,11 +6,12 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from sqlalchemy import func, text
 
-from models.time_log import TimeLog
+from models.time_log import TimeLog, Timesheet
 from models.issue import Issue
 from models.user import User
 from core.dependencies import has_permission
 from repositories.workflow_repository import WorkflowStateRepository
+from services.workflow_service import ensure_state_rule
 from schemas.time_log import TimeLogCreate, TimeLogUpdate, TimeLogResponse, TimesheetSummaryResponse
 
 
@@ -91,13 +92,26 @@ class TimeLogService:
             ensure_issue_access(db, current_user, tenant_id, issue)
 
         state = WorkflowStateRepository.get_by_id(db, issue.current_state_id)
-        if state and (state.is_terminal or state.state_category == "CLOSED"):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Cannot log time on a closed item. Reopen it first.",
+        if state:
+            ensure_state_rule(
+                state,
+                "allow_time_log",
+                f"Cannot log time on an item in '{state.name}' state.",
             )
 
         spent_date = data.spent_date or date.today()
+        locked_ts = db.query(Timesheet).filter(
+            Timesheet.tenant_id == tenant_id,
+            Timesheet.user_id == user_id,
+            Timesheet.period_start <= spent_date,
+            Timesheet.period_end >= spent_date,
+            Timesheet.status.in_(["APPROVED", "SUBMITTED"]),
+        ).first()
+        if locked_ts:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot log time for {spent_date} because that period has an already {locked_ts.status.lower()} timesheet",
+            )
 
         time_log = TimeLog(
             tenant_id=tenant_id,
@@ -134,10 +148,10 @@ class TimeLogService:
         if not time_log:
             raise HTTPException(status_code=404, detail="Time log entry not found")
 
-        if time_log.timesheet and time_log.timesheet.status == "APPROVED":
+        if time_log.timesheet and time_log.timesheet.status in ("APPROVED", "SUBMITTED"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Cannot modify a time log linked to an approved timesheet"
+                detail=f"Cannot modify a time log linked to a {time_log.timesheet.status.lower()} timesheet"
             )
 
         # Check permissions: only owner or timesheet manager/admin can edit
@@ -177,10 +191,10 @@ class TimeLogService:
         if not time_log:
             raise HTTPException(status_code=404, detail="Time log entry not found")
 
-        if time_log.timesheet and time_log.timesheet.status == "APPROVED":
+        if time_log.timesheet and time_log.timesheet.status in ("APPROVED", "SUBMITTED"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Cannot delete a time log linked to an approved timesheet"
+                detail=f"Cannot delete a time log linked to a {time_log.timesheet.status.lower()} timesheet"
             )
 
         is_owner = time_log.user_id == current_user.id

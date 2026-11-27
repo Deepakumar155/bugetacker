@@ -63,6 +63,14 @@ export type WorkflowStateCategory =
   | 'RESOLVED'
   | 'CLOSED';
 
+export interface WorkflowStateRules {
+  allow_edit?: boolean;
+  allow_time_log?: boolean;
+  allow_test_run?: boolean;
+  allow_execution?: boolean;
+  allow_case_changes?: boolean;
+}
+
 export interface WorkflowState {
   id: string;
   workflow_id: string;
@@ -72,6 +80,7 @@ export interface WorkflowState {
   is_initial: boolean;
   is_terminal: boolean;
   sort_order: number;
+  rules?: WorkflowStateRules;
   created_at?: string;
 }
 
@@ -84,6 +93,7 @@ export interface WorkflowTransition {
   allowed_roles: string[];
   required_fields: string[];
   requires_approval: boolean;
+  requires_time_log?: boolean;
   approval_rules: Record<string, unknown>;
   is_allowed?: boolean;
   created_at?: string;

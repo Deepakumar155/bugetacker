@@ -1,6 +1,7 @@
 import logging
 import time
 from typing import Optional, Tuple
+from uuid import uuid4
 from fastapi import Request, Response, HTTPException, status
 
 from core.config import settings
@@ -38,6 +39,7 @@ def check_rate_limit(
 
     now = time.time()
     clear_before = now - window
+    member = f"{now}:{uuid4().hex}"
 
     try:
         pipeline = redis_client.pipeline()
@@ -45,8 +47,8 @@ def check_rate_limit(
         pipeline.zremrangebyscore(key, 0, clear_before)
         # Count remaining elements in window
         pipeline.zcard(key)
-        # Add current request timestamp
-        pipeline.zadd(key, {f"{now}": now})
+        # Add current request timestamp with unique member ID
+        pipeline.zadd(key, {member: now})
         # Set expiry for the key
         pipeline.expire(key, window + 1)
         results = pipeline.execute()
@@ -55,7 +57,7 @@ def check_rate_limit(
 
         if current_count >= limit:
             # Over limit: remove current timestamp to avoid artificially inflating window
-            redis_client.zrem(key, f"{now}")
+            redis_client.zrem(key, member)
 
             # Find oldest entry in window to calculate retry-after seconds
             oldest = redis_client.zrange(key, 0, 0, withscores=True)

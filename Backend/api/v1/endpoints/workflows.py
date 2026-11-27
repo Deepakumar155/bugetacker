@@ -3,6 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+from core.access_scope import ensure_project_access
 from core.database import get_db
 from core.dependencies import (
     get_current_user,
@@ -63,6 +64,8 @@ def resolve_workflow(
     Resolves the effective workflow using 3-tier hierarchy:
     Project Override > Tenant Workflow > Global Default.
     """
+    if project_id is not None:
+        ensure_project_access(db, current_user, tenant_id, project_id)
     return WorkflowService.resolve_workflow(
         db=db,
         entity_type=entity_type.value,
@@ -107,6 +110,8 @@ def get_effective_default_workflows(
     ),
     db: Session = Depends(get_db),
 ):
+    if project_id is not None:
+        ensure_project_access(db, current_user, tenant_id, project_id)
     effective_tenant = None if (current_user.is_platform_admin and not tenant_id) else tenant_id
     defaults = WorkflowService.get_effective_defaults(
         db=db,
@@ -134,6 +139,8 @@ def list_workflows(
     current_user: User = Depends(require_any_permission("admin", "workflow:read", "workflow:manage")),
     db: Session = Depends(get_db),
 ):
+    if project_id is not None:
+        ensure_project_access(db, current_user, tenant_id, project_id)
     items = WorkflowService.list_workflows(
         db=db,
         entity_type=entity_type.value if entity_type else None,

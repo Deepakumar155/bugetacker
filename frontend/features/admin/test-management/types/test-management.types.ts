@@ -42,6 +42,7 @@ export interface TestCase {
   state_name?: string | null;
   state_color?: string | null;
   state_category?: string | null;
+  allow_test_run?: boolean;
   is_active?: boolean;
   estimated_duration_sec?: number;
   custom_field_values?: Record<string, any>;

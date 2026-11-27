@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, date
 from decimal import Decimal
-from typing import Optional, List, Any
+from typing import Optional, List, Any, Dict
 from pydantic import BaseModel, Field, computed_field
 
 
@@ -17,6 +17,8 @@ class UserOptionItem(BaseModel):
     id: uuid.UUID
     name: str
     email: str
+    role: Optional[str] = None
+    permissions: Dict[str, Any] = Field(default_factory=dict)
 
     model_config = {"from_attributes": True}
 

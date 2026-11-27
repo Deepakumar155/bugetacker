@@ -125,8 +125,11 @@ export default function RunCasePicker({
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const lockedSet = useMemo(() => new Set(lockedIds), [lockedIds]);
+  const isCaseRunnable = (tc: TestCase) =>
+    tc.allow_test_run !== false && tc.state_category !== 'CLOSED';
+
   const selectableVisibleCases = useMemo(
-    () => visibleCases.filter((tc) => tc.state_category !== 'CLOSED'),
+    () => visibleCases.filter((tc) => isCaseRunnable(tc)),
     [visibleCases],
   );
 
@@ -147,7 +150,7 @@ export default function RunCasePicker({
   );
 
   const toggleCase = (tc: TestCase) => {
-    if (lockedSet.has(tc.id) || tc.state_category === 'CLOSED') return;
+    if (lockedSet.has(tc.id) || !isCaseRunnable(tc)) return;
     if (selectedSet.has(tc.id)) {
       onChange(selectedIds.filter((item) => item !== tc.id));
     } else {
@@ -332,7 +335,7 @@ export default function RunCasePicker({
           visibleCases.map((tc) => {
             const isChecked = selectedSet.has(tc.id);
             const isLocked = lockedSet.has(tc.id);
-            const isDeprecated = tc.state_category === 'CLOSED';
+            const isBlockedByState = !isCaseRunnable(tc);
             const scopeTag = tc.milestone_name || tc.sprint_name;
             return (
               <Box
@@ -345,8 +348,8 @@ export default function RunCasePicker({
                   gap: 1.5,
                   px: 1.25,
                   py: 0.9,
-                  cursor: isLocked || isDeprecated ? 'default' : 'pointer',
-                  opacity: isDeprecated ? 0.65 : 1,
+                  cursor: isLocked || isBlockedByState ? 'default' : 'pointer',
+                  opacity: isBlockedByState ? 0.65 : 1,
                   borderBottom: '1px solid',
                   borderColor: 'divider',
                   '&:last-child': { borderBottom: 0 },
@@ -361,8 +364,8 @@ export default function RunCasePicker({
                         <Checkbox size="small" checked disabled />
                       </span>
                     </Tooltip>
-                  ) : isDeprecated ? (
-                    <Tooltip title="Deprecated — cannot be added to a test run">
+                  ) : isBlockedByState ? (
+                    <Tooltip title={`${tc.state_name || 'Current state'} — not allowed in test runs`}>
                       <span>
                         <Checkbox size="small" checked={false} disabled />
                       </span>

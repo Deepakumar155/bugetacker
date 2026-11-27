@@ -17,7 +17,8 @@ from core.access_scope import (
     is_workspace_admin,
 )
 from core.database import get_db
-from core.dependencies import get_current_tenant_id, get_current_user
+from core.cache import cache_get_json, cache_set_json
+from core.dependencies import get_current_tenant_id, require_active_role
 from models.issue import Issue, IssueAssignee, IssueTeam
 from models.master_data import MasterDataOption
 from models.project import Project
@@ -190,7 +191,7 @@ def get_dashboard_summary(
     project_id: Optional[UUID] = Query(None, description="Optional filter by project ID"),
     days: int = Query(30, ge=7, le=365, description="Lookback days window"),
     tenant_id: UUID = Depends(get_current_tenant_id),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_active_role),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     allowed_project_ids = get_accessible_project_ids(db, current_user, tenant_id)
@@ -199,6 +200,11 @@ def get_dashboard_summary(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied: You are not assigned to this project.",
         )
+
+    cache_key = f"cache:dashboard:{tenant_id}:{current_user.id}:{project_id or 'all'}:{days}"
+    cached = cache_get_json(cache_key)
+    if cached is not None:
+        return cached
 
     can_projects = _has_any_perm(current_user, PROJECTS_VIEW_PERMS)
     can_issues = _has_any_perm(current_user, ISSUES_VIEW_PERMS)
@@ -565,7 +571,7 @@ def get_dashboard_summary(
         else 0
     )
 
-    return {
+    payload = {
         "time_window_days": days,
         "visibility": {
             "projects": can_projects or can_issues or can_tests,
@@ -614,3 +620,5 @@ def get_dashboard_summary(
         "recent_test_runs": recent_test_runs,
         "activity_hours": activity_hours,
     }
+    cache_set_json(cache_key, payload, ttl_seconds=30)
+    return payload

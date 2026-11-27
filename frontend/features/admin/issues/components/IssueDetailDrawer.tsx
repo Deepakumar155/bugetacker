@@ -131,6 +131,9 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
   const [editingCommentBody, setEditingCommentBody] = useState('');
   const [transitionNote, setTransitionNote] = useState('');
   const [pendingTransition, setPendingTransition] = useState<WorkflowTransitionItem | null>(null);
+  const [transitionHours, setTransitionHours] = useState('');
+  const [transitionActivityType, setTransitionActivityType] = useState('Bug Fixing');
+  const [transitionSpentDate, setTransitionSpentDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [requiredFieldValues, setRequiredFieldValues] = useState<Record<string, string>>({});
   const [editOpen, setEditOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -229,13 +232,16 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
       executeRequestApproval(trans);
       return;
     }
-    if (trans.required_fields && trans.required_fields.length > 0) {
+    if ((trans.required_fields && trans.required_fields.length > 0) || trans.requires_time_log) {
       const defaults: Record<string, string> = {};
-      for (const field of trans.required_fields) {
+      for (const field of trans.required_fields ?? []) {
         const currentVal = (displayIssue as unknown as Record<string, unknown>)?.[field];
         defaults[field] = currentVal ? String(currentVal) : '';
       }
       setRequiredFieldValues(defaults);
+      setTransitionHours('');
+      setTransitionActivityType('Bug Fixing');
+      setTransitionSpentDate(new Date().toISOString().slice(0, 10));
       setPendingTransition(trans);
       return;
     }
@@ -288,6 +294,7 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
   const executeTransition = (
     trans: WorkflowTransitionItem,
     extraFields?: Record<string, unknown>,
+    timeLogPayload?: { hours: number; activity_type: string; spent_date?: string; description?: string },
   ) => {
     if (!displayIssue?.id) return;
     transitionMutation.mutate(
@@ -295,12 +302,14 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
         transition_id: trans.id,
         required_field_values: extraFields,
         comment: transitionNote.trim() || undefined,
+        time_log: timeLogPayload,
       },
       {
         onSuccess: (updated) => {
           setTransitionNote('');
           setPendingTransition(null);
           setRequiredFieldValues({});
+          setTransitionHours('');
           toast.success(`Moved to ${updated.status_name || 'next stage'}`);
         },
         onError: (e) => toast.error(getErrorMessage(e)),
@@ -316,7 +325,21 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
         return;
       }
     }
-    executeTransition(pendingTransition, requiredFieldValues);
+    let timeLogPayload: { hours: number; activity_type: string; spent_date?: string; description?: string } | undefined;
+    if (pendingTransition.requires_time_log && transitionHours.trim() !== '') {
+      const parsed = Number(transitionHours);
+      if (Number.isNaN(parsed) || parsed <= 0 || parsed > 24) {
+        toast.error('Please enter valid hours worked (between 0.01 and 24)');
+        return;
+      }
+      timeLogPayload = {
+        hours: parsed,
+        activity_type: transitionActivityType || 'Bug Fixing',
+        spent_date: transitionSpentDate || undefined,
+        description: transitionNote.trim() || undefined,
+      };
+    }
+    executeTransition(pendingTransition, requiredFieldValues, timeLogPayload);
   };
 
   const handleSendComment = () => {
@@ -1288,7 +1311,7 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
         maxWidth="xs"
       >
         <DialogTitle sx={{ fontSize: 16, fontWeight: 600 }}>
-          {pendingTransition?.name} — Required Details
+          {pendingTransition?.name} — {pendingTransition?.requires_time_log ? 'Log Work & Details' : 'Required Details'}
         </DialogTitle>
         <DialogContent sx={{ display: 'grid', gap: 2, pt: '12px !important' }}>
           {(pendingTransition?.required_fields ?? []).map((fieldKey) => (
@@ -1303,6 +1326,46 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
               }
             />
           ))}
+          {pendingTransition?.requires_time_log && (
+            <Box sx={{ display: 'grid', gap: 1.5, p: 1.5, borderRadius: '10px', border: '1px solid', borderColor: 'divider', bgcolor: 'action.hover' }}>
+              <Typography sx={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: 'text.secondary' }}>
+                Work Hours (Optional)
+              </Typography>
+              <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: '1fr 1fr' }}>
+                <TextField
+                  label="Hours Worked"
+                  type="number"
+                  size="small"
+                  slotProps={{ htmlInput: { min: 0.1, max: 24, step: 0.25 } }}
+                  placeholder="e.g. 1.5"
+                  value={transitionHours}
+                  onChange={(e) => setTransitionHours(e.target.value)}
+                />
+                <TextField
+                  label="Date Worked"
+                  type="date"
+                  size="small"
+                  slotProps={{ inputLabel: { shrink: true } }}
+                  value={transitionSpentDate}
+                  onChange={(e) => setTransitionSpentDate(e.target.value)}
+                />
+              </Box>
+              <TextField
+                label="Activity Type"
+                select
+                size="small"
+                slotProps={{ select: { native: true } }}
+                value={transitionActivityType}
+                onChange={(e) => setTransitionActivityType(e.target.value)}
+              >
+                <option value="Bug Fixing">Bug Fixing</option>
+                <option value="Investigation">Investigation</option>
+                <option value="Code Review">Code Review</option>
+                <option value="Testing">Testing</option>
+                <option value="Development">Development</option>
+              </TextField>
+            </Box>
+          )}
           <TextField
             label="Optional Transition Note"
             size="small"

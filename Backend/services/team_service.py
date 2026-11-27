@@ -45,7 +45,7 @@ class TeamService:
         if search:
             q = q.filter(Team.name.ilike(f"%{search}%"))
         teams = q.order_by(Team.name).all()
-        return [TeamService._to_dict(t, db) for t in teams]
+        return [TeamService._to_dict(t, db, include_members=True) for t in teams]
 
     @staticmethod
     def get_team(team_id: UUID, tenant_id: UUID, db: Session) -> dict:

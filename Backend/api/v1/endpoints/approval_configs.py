@@ -35,7 +35,7 @@ def _parse_unique_uuids(raw_ids: list, label: str) -> List[UUID]:
 def _validate_tenant_role_ids(raw_ids: list, tenant_id: UUID, db: Session) -> List[str]:
     clean_ids: List[str] = []
     for rid in _parse_unique_uuids(raw_ids, "role"):
-        role = db.query(Role).filter(Role.id == rid, Role.tenant_id == tenant_id).first()
+        role = db.query(Role).filter(Role.id == rid, Role.tenant_id == tenant_id, Role.is_active.is_(True)).first()
         if not role:
             raise HTTPException(
                 status_code=400,

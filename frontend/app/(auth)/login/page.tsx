@@ -4,7 +4,7 @@ import TenantLoginShowcase from '@/features/admin/auth/components/TenantLoginSho
 import UnifiedLoginForm from '@/features/auth/components/UnifiedLoginForm';
 
 export const metadata: Metadata = {
-  title: 'Sign In | INAI Bug Tracer',
+  title: 'Sign In | INAI Bug Tracker',
 };
 
 export default function LoginPage() {

@@ -12,8 +12,9 @@ import MasterDataTab from './MasterDataTab';
 import FieldDefinitionsTab from './FieldDefinitionsTab';
 import WorkflowsTab from './WorkflowsTab';
 import NotificationRulesTab from './NotificationRulesTab';
+import SlaSettingsTab from './SlaSettingsTab';
 
-type SettingsTabKey = 'master_data' | 'fields' | 'workflows' | 'notifications';
+type SettingsTabKey = 'master_data' | 'fields' | 'workflows' | 'notifications' | 'sla';
 
 export default function SettingsView() {
   const { canAny } = useTenantPermissions();
@@ -32,6 +33,9 @@ export default function SettingsView() {
     }
     if (canViewNotificationRules) {
       list.push({ key: 'notifications', label: 'Notification Rules' });
+    }
+    if (canViewWorkflows) {
+      list.push({ key: 'sla', label: 'SLA & Reopen Policy' });
     }
     return list;
   }, [canViewMasterData, canViewWorkflows, canViewNotificationRules]);
@@ -65,6 +69,7 @@ export default function SettingsView() {
           {resolvedTab === 'fields' && canViewMasterData && <FieldDefinitionsTab />}
           {resolvedTab === 'workflows' && canViewWorkflows && <WorkflowsTab />}
           {resolvedTab === 'notifications' && canViewNotificationRules && <NotificationRulesTab />}
+          {resolvedTab === 'sla' && canViewWorkflows && <SlaSettingsTab />}
         </>
       )}
     </PageContainer>

@@ -40,6 +40,7 @@ export interface WorkflowTransitionItem {
   allowed_roles: string[];
   required_fields: string[];
   requires_approval: boolean;
+  requires_time_log?: boolean;
   approval_rules?: Record<string, unknown>;
   approval_steps?: IssueApprovalStepPreview[];
   has_pending_approval?: boolean;

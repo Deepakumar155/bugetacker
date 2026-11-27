@@ -21,6 +21,7 @@ import ModalActions from '@/components/ui/Modal/ModalActions';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
 import { getInitials } from '@/lib/utils';
+import { PERMISSIONS, userHasJobPermission } from '@/lib/permissions';
 import { useProjects } from '@/features/admin/projects/hooks/useProjects';
 import { useTeams } from '@/features/admin/teams/hooks/useTeams';
 import { useIssueMetaOptions } from '../hooks/useIssueMetaOptions';
@@ -131,7 +132,42 @@ export default function EditIssueModal({ open, issue, onClose }: Props) {
   }, [isAgile, isWaterfall, form.sprint_id, form.milestone_id, modules]);
 
   const assignmentOptions: AssignmentOption[] = useMemo(() => {
-    const teamOpts: AssignmentOption[] = teamsList.map((t) => {
+    const projectTeamIds = new Set((selectedProject?.teams ?? []).map((t) => t.team_id));
+    const projectMemberIds = new Set<string>(selectedProject?.team_member_ids ?? []);
+    if (selectedProject?.project_owner_id) projectMemberIds.add(selectedProject.project_owner_id);
+
+    const scopedTeams = selectedProject
+      ? teamsList.filter((t) => projectTeamIds.has(t.id) || form.team_ids.includes(t.id))
+      : teamsList;
+
+    scopedTeams.forEach((t: any) => {
+      (t.members ?? []).forEach((m: any) => {
+        if (m?.user_id) projectMemberIds.add(m.user_id);
+        if (m?.id) projectMemberIds.add(m.id);
+      });
+    });
+
+    const selectedTeamSet = new Set(form.team_ids);
+    const selectedTeamMemberIds = new Set<string>();
+    scopedTeams.forEach((t: any) => {
+      if (!selectedTeamSet.has(t.id)) return;
+      (t.members ?? []).forEach((m: any) => {
+        if (m?.user_id) selectedTeamMemberIds.add(m.user_id);
+        if (m?.id) selectedTeamMemberIds.add(m.id);
+      });
+    });
+
+    const scopedUsers = (
+      selectedProject
+        ? users.filter((u) => projectMemberIds.has(u.id) || form.assignee_ids.includes(u.id))
+        : users
+    ).filter(
+      (u) =>
+        !selectedTeamMemberIds.has(u.id) &&
+        (userHasJobPermission(u, PERMISSIONS.issuesView) || form.assignee_ids.includes(u.id)),
+    );
+
+    const teamOpts: AssignmentOption[] = scopedTeams.map((t) => {
       const count = t.members_count ?? 0;
       return {
         key: `team:${t.id}`,
@@ -142,7 +178,7 @@ export default function EditIssueModal({ open, issue, onClose }: Props) {
         subtitle: `${count} member${count === 1 ? '' : 's'}`,
       };
     });
-    const userOpts: AssignmentOption[] = users.map((u) => ({
+    const userOpts: AssignmentOption[] = scopedUsers.map((u) => ({
       key: `user:${u.id}`,
       id: u.id,
       type: 'user',
@@ -151,7 +187,7 @@ export default function EditIssueModal({ open, issue, onClose }: Props) {
       subtitle: u.email,
     }));
     return [...teamOpts, ...userOpts];
-  }, [teamsList, users]);
+  }, [selectedProject, teamsList, users, form.team_ids, form.assignee_ids]);
 
   const selectedAssignments: AssignmentOption[] = useMemo(() => {
     const teamMap = new Map(assignmentOptions.filter((o) => o.type === 'team').map((o) => [o.id, o]));
@@ -323,7 +359,18 @@ export default function EditIssueModal({ open, issue, onClose }: Props) {
           }}
           onChange={(_, newValues) => {
             const nextTeamIds = newValues.filter((v) => v.type === 'team').map((v) => v.id);
-            const nextAssigneeIds = newValues.filter((v) => v.type === 'user').map((v) => v.id);
+            const nextTeamSet = new Set(nextTeamIds);
+            const coveredMemberIds = new Set<string>();
+            teamsList.forEach((t: any) => {
+              if (!nextTeamSet.has(t.id)) return;
+              (t.members ?? []).forEach((m: any) => {
+                if (m?.user_id) coveredMemberIds.add(m.user_id);
+                if (m?.id) coveredMemberIds.add(m.id);
+              });
+            });
+            const nextAssigneeIds = newValues
+              .filter((v) => v.type === 'user' && !coveredMemberIds.has(v.id))
+              .map((v) => v.id);
             setForm((f) => ({
               ...f,
               team_ids: nextTeamIds,

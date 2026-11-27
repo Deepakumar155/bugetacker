@@ -157,6 +157,12 @@ class WorkflowState(Base):
         default=0,
         nullable=False
     )
+    rules: Mapped[dict] = mapped_column(
+        JSONB,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+        nullable=False,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -232,6 +238,12 @@ class WorkflowTransition(Base):
     requires_approval: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
+        nullable=False
+    )
+    requires_time_log: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("false"),
         nullable=False
     )
     approval_rules: Mapped[dict] = mapped_column(

@@ -11,9 +11,10 @@ from sqlalchemy import func, text, and_
 
 from core.access_scope import apply_issue_visibility_filter, get_accessible_project_ids
 from core.database import get_db
-from core.dependencies import get_current_tenant_id, require_any_permission
+from core.cache import cache_get_json, cache_set_json
+from core.dependencies import get_current_tenant_id, has_permission, require_any_permission
 from models.user import User
-from models.issue import Issue
+from models.issue import Issue, IssueHistory
 from models.project import Project
 from models.workflow import WorkflowState
 from models.master_data import MasterDataOption
@@ -47,9 +48,15 @@ def get_analytics_overview(
             detail="Access denied: You are not assigned to this project.",
         )
 
+    cache_key = f"cache:analytics:{tenant_id}:{current_user.id}:{project_id or 'all'}:{days}"
+    cached = cache_get_json(cache_key)
+    if cached is not None:
+        return cached
+
     # 1. Base Issue Query
     issue_query = db.query(Issue).filter(
         Issue.tenant_id == tenant_id,
+        Issue.is_deleted.is_(False),
         Issue.created_at >= cutoff_date
     )
     if project_id:
@@ -86,6 +93,34 @@ def get_analytics_overview(
     }
     mdo_dict.update(global_mdos)
 
+    # Identify issues that have ever been reopened via state transition history
+    closed_state_names_lower = {
+        (s.name or "").strip().lower()
+        for s in states_dict.values()
+        if s.state_category == "CLOSED" and s.name
+    }
+    issue_ids_list = [iss.id for iss in issues_list]
+    reopened_issue_ids = set()
+    ever_closed_issue_ids = set()
+    if issue_ids_list:
+        hist_rows = (
+            db.query(IssueHistory.issue_id, IssueHistory.old_value, IssueHistory.new_value)
+            .filter(
+                IssueHistory.tenant_id == tenant_id,
+                IssueHistory.issue_id.in_(issue_ids_list),
+                IssueHistory.field_name == "current_state_id",
+            )
+            .all()
+        )
+        for h_issue_id, h_old, h_new in hist_rows:
+            old_l = (h_old or "").strip().lower()
+            new_l = (h_new or "").strip().lower()
+            if old_l in closed_state_names_lower and new_l not in closed_state_names_lower:
+                reopened_issue_ids.add(h_issue_id)
+                ever_closed_issue_ids.add(h_issue_id)
+            if new_l in closed_state_names_lower:
+                ever_closed_issue_ids.add(h_issue_id)
+
     for iss in issues_list:
         st = states_dict.get(iss.current_state_id)
         st_category = st.state_category if st else "OPEN"
@@ -95,13 +130,15 @@ def get_analytics_overview(
 
         if st_category in ("CLOSED", "DONE", "RESOLVED"):
             closed_count += 1
+            ever_closed_issue_ids.add(iss.id)
         elif st_category in ("IN_PROGRESS", "DEV"):
             in_progress_count += 1
         else:
             open_count += 1
 
         if iss.closed_at and st_category not in ("CLOSED", "DONE", "RESOLVED"):
-            reopened_count += 1
+            reopened_issue_ids.add(iss.id)
+            ever_closed_issue_ids.add(iss.id)
 
         prio_label = mdo_dict.get(iss.priority_id, "Medium")
         priority_counts[prio_label] = priority_counts.get(prio_label, 0) + 1
@@ -110,8 +147,10 @@ def get_analytics_overview(
             sev_label = mdo_dict.get(iss.severity_id, "Major")
             severity_counts[sev_label] = severity_counts.get(sev_label, 0) + 1
 
+    reopened_count = len(reopened_issue_ids)
+    ever_closed_count = len(ever_closed_issue_ids)
     resolution_rate = round((closed_count / total_issues * 100), 1) if total_issues > 0 else 0.0
-    reopen_rate = round((reopened_count / closed_count * 100), 1) if closed_count > 0 else 0.0
+    reopen_rate = round((reopened_count / ever_closed_count * 100), 1) if ever_closed_count > 0 else 0.0
 
     # 2. Test Execution Runs & Results
     if allowed_project_ids is not None and not allowed_project_ids:
@@ -120,6 +159,7 @@ def get_analytics_overview(
     else:
         run_query = db.query(TestRun).filter(
             TestRun.tenant_id == tenant_id,
+            TestRun.is_deleted.is_(False),
             TestRun.created_at >= cutoff_date
         )
         if project_id:
@@ -132,6 +172,7 @@ def get_analytics_overview(
             TestRun, TestExecutionResult.test_run_id == TestRun.id
         ).filter(
             TestExecutionResult.tenant_id == tenant_id,
+            TestRun.is_deleted.is_(False),
             TestExecutionResult.created_at >= cutoff_date
         )
         if project_id:
@@ -153,6 +194,13 @@ def get_analytics_overview(
             TimeLog.tenant_id == tenant_id,
             TimeLog.spent_date >= cutoff_date.date()
         )
+        can_view_team_logs = (
+            allowed_project_ids is None
+            or has_permission(current_user, "timesheet:approve")
+            or has_permission(current_user, "timesheet:manage")
+        )
+        if not can_view_team_logs:
+            tlog_query = tlog_query.filter(TimeLog.user_id == current_user.id)
         if project_id:
             tlog_query = tlog_query.filter(TimeLog.project_id == project_id)
         elif allowed_project_ids is not None:
@@ -282,7 +330,7 @@ def get_analytics_overview(
 
     total_active_members = db.query(User).filter(User.tenant_id == tenant_id, User.is_active == True).count()
 
-    return {
+    payload = {
         "time_window_days": days,
         "kpis": {
             "total_issues": total_issues,
@@ -309,3 +357,5 @@ def get_analytics_overview(
         "project_health": project_health,
         "top_contributors": top_contributors[:5],
     }
+    cache_set_json(cache_key, payload, ttl_seconds=45)
+    return payload

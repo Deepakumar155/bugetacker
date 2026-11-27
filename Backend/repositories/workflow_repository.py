@@ -203,6 +203,7 @@ class WorkflowStateRepository:
             is_initial=data.is_initial,
             is_terminal=data.is_terminal,
             sort_order=data.sort_order,
+            rules=dict(data.rules or {}),
         )
         db.add(state)
         db.commit()
@@ -227,6 +228,8 @@ class WorkflowStateRepository:
             state.is_terminal = data.is_terminal
         if data.sort_order is not None:
             state.sort_order = data.sort_order
+        if data.rules is not None:
+            state.rules = dict(data.rules)
 
         db.commit()
         db.refresh(state)
@@ -282,6 +285,7 @@ class WorkflowTransitionRepository:
             allowed_roles=data.allowed_roles or [],
             required_fields=data.required_fields or [],
             requires_approval=data.requires_approval,
+            requires_time_log=data.requires_time_log,
             approval_rules=data.approval_rules or {},
         )
         db.add(trans)
@@ -307,6 +311,8 @@ class WorkflowTransitionRepository:
             transition.required_fields = data.required_fields
         if data.requires_approval is not None:
             transition.requires_approval = data.requires_approval
+        if data.requires_time_log is not None:
+            transition.requires_time_log = data.requires_time_log
         if data.approval_rules is not None:
             transition.approval_rules = data.approval_rules
 

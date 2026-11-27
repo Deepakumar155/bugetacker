@@ -10,6 +10,7 @@ from core.security import validate_token
 from models.user import User
 from models.tenant import Tenant
 from core.redis import redis_client
+from core.cache import is_token_revoked_for_user
 
 bearer_scheme = HTTPBearer()
 
@@ -33,6 +34,11 @@ def get_current_user(
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Token has been revoked. Please login again."
+            )
+        if is_token_revoked_for_user(payload.get("sub"), payload.get("iat")):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session has been invalidated. Please login again."
             )
     except HTTPException:
         raise
@@ -256,11 +262,11 @@ def _format_permission_denied(perms: List[str]) -> str:
 
 
 def require_active_role(current_user: User = Depends(get_current_user)) -> User:
-    """Reject requests from users whose assigned role has been deactivated."""
-    if not current_user.is_platform_admin and current_user.role is not None and not current_user.role.is_active:
+    """Reject requests from users whose assigned role is missing or has been deactivated."""
+    if not current_user.is_platform_admin and (current_user.role is None or not current_user.role.is_active):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Permission denied: Your assigned role is inactive.",
+            detail="Permission denied: Your assigned role is missing or inactive.",
         )
     return current_user
 
@@ -347,7 +353,7 @@ def require_module(module_name: str):
 
         if tenant.plan and tenant.plan.modules is not None:
             allowed_modules = tenant.plan.modules
-            if isinstance(allowed_modules, list) and allowed_modules and module_name not in allowed_modules:
+            if isinstance(allowed_modules, list) and module_name not in allowed_modules:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail=f"The '{module_name}' module is not included in your organization's subscription plan ({tenant.plan.name}). Please contact your Super Administrator to upgrade your plan."

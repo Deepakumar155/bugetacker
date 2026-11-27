@@ -32,8 +32,13 @@ from repositories.workflow_repository import (
     WorkflowTransitionRepository,
     WorkflowApprovalRepository,
 )
-from core.access_scope import ensure_project_access, get_accessible_project_ids
-from services.workflow_service import WorkflowService, is_user_allowed_for_transition
+from core.access_scope import ensure_project_access, ensure_user_assigned_to_project, get_accessible_project_ids, is_workspace_admin
+from services.workflow_service import (
+    WorkflowService,
+    ensure_state_rule,
+    is_state_rule_allowed,
+    is_user_allowed_for_transition,
+)
 from services.master_data_service import MasterDataService
 
 
@@ -126,7 +131,7 @@ class TestRunService:
             return []
         valid_rows = db.execute(
             text(
-                "SELECT tc.id, ws.is_terminal, ws.state_category FROM test_cases tc "
+                "SELECT tc.id, tc.case_key, ws.name, ws.is_terminal, ws.state_category, ws.rules FROM test_cases tc "
                 "JOIN workflow_states ws ON ws.id = tc.current_state_id "
                 "WHERE tc.id = ANY(:ids) AND tc.tenant_id = :t AND tc.project_id = :p AND tc.is_deleted = false"
             ),
@@ -138,11 +143,18 @@ class TestRunService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="One or more selected test cases are invalid or belong to another project",
             )
-        if any(row[1] or row[2] == "CLOSED" for row in valid_rows):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Deprecated test cases cannot be added to a test run",
-            )
+        for row in valid_rows:
+            _, case_key, state_name, is_term, st_cat, st_rules = row
+            rules = st_rules or {}
+            if "allow_test_run" in rules and rules["allow_test_run"] is not None:
+                allowed = bool(rules["allow_test_run"])
+            else:
+                allowed = not (is_term or st_cat == "CLOSED")
+            if not allowed:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Test case {case_key or ''} is in '{state_name}' state and cannot be added to a test run".strip(),
+                )
         return ordered_ids
 
     @staticmethod
@@ -159,15 +171,22 @@ class TestRunService:
         if data.include_all_cases:
             rows = db.execute(
                 text(
-                    "SELECT tc.id FROM test_cases tc "
+                    "SELECT tc.id, ws.is_terminal, ws.state_category, ws.rules FROM test_cases tc "
                     "JOIN workflow_states ws ON ws.id = tc.current_state_id "
                     "WHERE tc.tenant_id = :t AND tc.project_id = :p AND tc.is_deleted = false "
-                    "AND ws.is_terminal = false AND ws.state_category != 'CLOSED' "
                     "ORDER BY tc.case_number ASC, tc.created_at ASC"
                 ),
                 {"t": str(tenant_id), "p": str(project_id)},
             ).fetchall()
-            return [row[0] for row in rows]
+            eligible: List[UUID] = []
+            for tc_id, is_term, st_cat, st_rules in rows:
+                rules = st_rules or {}
+                if "allow_test_run" in rules and rules["allow_test_run"] is not None:
+                    if bool(rules["allow_test_run"]):
+                        eligible.append(tc_id)
+                elif not is_term and st_cat != "CLOSED":
+                    eligible.append(tc_id)
+            return eligible
         return []
 
     @staticmethod
@@ -253,19 +272,11 @@ class TestRunService:
 
         # 4. Assignee validation
         if data.assigned_to_user_id:
-            assignee = db.execute(
-                text("SELECT tenant_id, is_platform_admin FROM users WHERE id = :u"),
-                {"u": str(data.assigned_to_user_id)},
-            ).fetchone()
-            if not assignee:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND, detail="Assigned user not found"
-                )
-            if not assignee[1] and assignee[0] != tenant_id:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Assigned user does not belong to this tenant",
-                )
+            ensure_user_assigned_to_project(
+                db, data.assigned_to_user_id, tenant_id, target_project_id,
+                required_permissions=("admin", "test_runs:execute", "test:write"),
+                job_label="execute test runs",
+            )
 
         # 5. Allocate run_number + run_key (advisory locked)
         run_number, run_key = TestRunRepository.allocate_next_number_and_key(
@@ -372,10 +383,11 @@ class TestRunService:
     ) -> TestRun:
         run = TestRunService.get_test_run_by_id(db, run_id, tenant_id=tenant_id, current_user=current_user)
         run_state = WorkflowStateRepository.get_by_id(db, run.current_state_id)
-        if TestRunService._is_run_terminal(run_state):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Cannot modify a {run_state.name} test run",
+        if run_state:
+            ensure_state_rule(
+                run_state,
+                "allow_edit",
+                f"Cannot modify a {run_state.name} test run",
             )
         update_dict = data.model_dump(exclude_unset=True)
         if not update_dict:
@@ -390,19 +402,11 @@ class TestRunService:
 
         # Assignee validation
         if "assigned_to_user_id" in update_dict and update_dict["assigned_to_user_id"]:
-            assignee = db.execute(
-                text("SELECT tenant_id, is_platform_admin FROM users WHERE id = :u"),
-                {"u": str(update_dict["assigned_to_user_id"])},
-            ).fetchone()
-            if not assignee:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND, detail="Assigned user not found"
-                )
-            if not assignee[1] and assignee[0] != tenant_id:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Assigned user does not belong to this tenant",
-                )
+            ensure_user_assigned_to_project(
+                db, update_dict["assigned_to_user_id"], tenant_id, run.project_id,
+                required_permissions=("admin", "test_runs:execute", "test:write"),
+                job_label="execute test runs",
+            )
 
         updated = TestRunRepository.update(db, run, update_dict)
         return TestRunRepository.get_by_id(db, updated.id, tenant_id=tenant_id) or updated
@@ -427,10 +431,11 @@ class TestRunService:
     ) -> List[TestRunCase]:
         run = TestRunService.get_test_run_by_id(db, run_id, tenant_id=tenant_id, current_user=current_user)
         run_state = WorkflowStateRepository.get_by_id(db, run.current_state_id)
-        if TestRunService._is_run_terminal(run_state):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Cannot modify test cases of a {run_state.name} test run",
+        if run_state:
+            ensure_state_rule(
+                run_state,
+                "allow_case_changes",
+                f"Cannot modify test cases of a {run_state.name} test run",
             )
         ordered_ids = TestRunService._validate_case_ids_for_project(
             db, tenant_id, run.project_id, test_case_ids
@@ -506,7 +511,7 @@ class TestRunService:
                 )
             latest_batch_id = batches[0].approval_batch_id
             batch_rows = WorkflowApprovalRepository.get_batch(db, latest_batch_id)
-            if any(r.approval_status in ("PENDING", "REJECTED") for r in batch_rows):
+            if any(r.approval_status != "APPROVED" for r in batch_rows):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Approval process has not been completed successfully for this transition.",
@@ -673,15 +678,11 @@ class TestExecutionResultService:
         # 1. Validate the test run exists, belongs to this tenant, and can accept results
         run = TestRunService.get_test_run_by_id(db, test_run_id, tenant_id=tenant_id, current_user=current_user)
         run_state = WorkflowStateRepository.get_by_id(db, run.current_state_id)
-        if TestRunService._is_run_terminal(run_state):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Cannot record results on a {run_state.name} test run",
-            )
-        if TestRunService._is_run_paused(run_state):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Test run is Paused. Resume the run before recording results.",
+        if run_state:
+            ensure_state_rule(
+                run_state,
+                "allow_execution",
+                f"Cannot record results on a {run_state.name} test run",
             )
         if run_state and run_state.state_category == "OPEN":
             outgoing = WorkflowTransitionRepository.get_valid_transitions(
@@ -703,11 +704,12 @@ class TestExecutionResultService:
                     run.actual_start_at = datetime.now(timezone.utc)
                 db.flush()
 
-        # 2. Validate test case exists in the same project + tenant
+        # 2. Validate test case exists in the same project + tenant and is runnable
         tc_row = db.execute(
             text(
-                "SELECT id, project_id, tenant_id FROM test_cases "
-                "WHERE id = :c AND tenant_id = :t AND project_id = :p AND is_deleted = false"
+                "SELECT tc.id, tc.project_id, tc.tenant_id, tc.case_key, ws.name, ws.is_terminal, ws.state_category, ws.rules "
+                "FROM test_cases tc JOIN workflow_states ws ON ws.id = tc.current_state_id "
+                "WHERE tc.id = :c AND tc.tenant_id = :t AND tc.project_id = :p AND tc.is_deleted = false"
             ),
             {
                 "c": str(data.test_case_id),
@@ -719,6 +721,17 @@ class TestExecutionResultService:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Test case {data.test_case_id} not found in this project/tenant",
+            )
+        _, _, _, tc_key, tc_state_name, tc_term, tc_cat, tc_rules = tc_row
+        tc_rules_dict = tc_rules or {}
+        if "allow_test_run" in tc_rules_dict and tc_rules_dict["allow_test_run"] is not None:
+            tc_runnable = bool(tc_rules_dict["allow_test_run"])
+        else:
+            tc_runnable = not (tc_term or tc_cat == "CLOSED")
+        if not tc_runnable:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Test case {tc_key or ''} is in '{tc_state_name}' state and cannot be executed in a test run".strip(),
             )
 
         # Keep test_run_cases synchronized if this run already uses explicit case scoping
@@ -815,16 +828,21 @@ class TestExecutionResultService:
         tenant_id: UUID,
     ) -> TestExecutionResult:
         result = TestExecutionResultService.get_result_by_id(db, result_id, tenant_id, current_user=current_user)
+        run = TestRunRepository.get_by_id(db, result.test_run_id, tenant_id)
+        if run and run.current_state_id:
+            state = WorkflowStateRepository.get_by_id(db, run.current_state_id)
+            if state and state.is_terminal:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cannot update execution results on a completed/terminal test run.",
+                )
         update_dict = data.model_dump(exclude_unset=True)
         if not update_dict:
             return result
 
         # Only the original executor or admins can update
         is_executor = str(result.executed_by_user_id) == str(current_user.id)
-        is_admin = current_user.is_platform_admin or (
-            current_user.role and current_user.role.permissions and
-            current_user.role.permissions.get("admin") is True
-        )
+        is_admin = is_workspace_admin(current_user)
         if not (is_executor or is_admin):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

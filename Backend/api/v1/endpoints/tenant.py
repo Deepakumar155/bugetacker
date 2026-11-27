@@ -4,8 +4,16 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, 
 from sqlalchemy.orm import Session
 
 from core.database import get_db
-from core.dependencies import require_platform_admin
+from core.dependencies import (
+    get_current_tenant_id,
+    require_active_role,
+    require_any_permission,
+    require_platform_admin,
+)
 from core.rate_limiter import RateLimiter
+from models.tenant import Tenant
+from models.user import User
+from pydantic import BaseModel, Field
 
 from schemas.tenant import (
     TenantCreate,
@@ -21,6 +29,45 @@ from services.tenant_service import TenantService
 from services.email_service import send_tenant_credentials
 
 router = APIRouter()
+
+
+class TenantSlaSettingsPayload(BaseModel):
+    reopen_grace_period_days: int = Field(7, ge=0, le=365)
+
+
+@router.get("/sla-settings", summary="Get workspace SLA & reopen policy settings")
+def get_tenant_sla_settings(
+    tenant_id: uuid.UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(require_active_role),
+    db: Session = Depends(get_db),
+):
+    tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+    settings_dict = tenant.settings or {}
+    return {
+        "reopen_grace_period_days": int(settings_dict.get("reopen_grace_period_days", 7)),
+    }
+
+
+@router.put("/sla-settings", summary="Update workspace SLA & reopen policy settings")
+def update_tenant_sla_settings(
+    payload: TenantSlaSettingsPayload,
+    tenant_id: uuid.UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(require_any_permission("admin", "workflow:manage", "master_data:manage")),
+    db: Session = Depends(get_db),
+):
+    tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+    updated_settings = dict(tenant.settings or {})
+    updated_settings["reopen_grace_period_days"] = payload.reopen_grace_period_days
+    tenant.settings = updated_settings
+    db.commit()
+    db.refresh(tenant)
+    return {
+        "reopen_grace_period_days": int((tenant.settings or {}).get("reopen_grace_period_days", 7)),
+    }
 
 
 @router.get(

@@ -19,8 +19,10 @@ import Modal from '@/components/ui/Modal/Modal';
 import ModalActions from '@/components/ui/Modal/ModalActions';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
+import { PERMISSIONS, userHasJobPermission } from '@/lib/permissions';
 import { useProjects } from '@/features/admin/projects/hooks/useProjects';
 import { useUsers } from '@/features/admin/users/hooks/useUsers';
+import { useTeams } from '@/features/admin/teams/hooks/useTeams';
 import { useCreateTestRun } from '../hooks/useRunMutations';
 import { useProjectHierarchy, isWaterfallMethodology } from '../hooks/useProjectHierarchy';
 import RunCasePicker from './RunCasePicker';
@@ -64,9 +66,10 @@ export default function CreateTestRunModal({
     { enabled: open },
   );
   const { data: usersData } = useUsers(
-    { page: 1, limit: 100, search: '', role: 'all', status: 'all' },
+    { page: 1, limit: 100, search: '', role: 'all', status: 'active' },
     { enabled: open },
   );
+  const { data: teamsList = [] } = useTeams(undefined, { enabled: open });
   const projects = projectsData?.items ?? EMPTY_PROJECTS;
   const users = usersData?.items ?? EMPTY_USERS;
 
@@ -161,6 +164,7 @@ export default function CreateTestRunModal({
       sprint_id: '',
       milestone_id: '',
       project_module_id: '',
+      assigned_to_user_id: '',
     }));
     setSelectedCaseIds([]);
     setProjectTotalCases(0);
@@ -218,9 +222,9 @@ export default function CreateTestRunModal({
 
         <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
           <FormControl size="small" fullWidth required>
-            <InputLabel>Project *</InputLabel>
+            <InputLabel>Project</InputLabel>
             <Select
-              label="Project *"
+              label="Project"
               value={form.project_id}
               onChange={(e) => handleProjectChange(e.target.value as string)}
             >
@@ -349,7 +353,23 @@ export default function CreateTestRunModal({
               <MenuItem value="">
                 <em>Unassigned</em>
               </MenuItem>
-              {users.map((u) => (
+              {users
+                .filter((u) => {
+                  if (!userHasJobPermission(u, PERMISSIONS.testRunsExecute)) return false;
+                  const selProj = projects.find((p) => p.id === form.project_id);
+                  if (!selProj) return true;
+                  const memberIds = new Set(selProj.team_member_ids ?? []);
+                  if (selProj.project_owner_id) memberIds.add(selProj.project_owner_id);
+                  const projTeamIds = new Set((selProj.teams ?? []).map((t) => t.team_id));
+                  for (const t of teamsList) {
+                    if (!projTeamIds.has(t.id)) continue;
+                    for (const m of t.members ?? []) {
+                      if (m?.user_id) memberIds.add(m.user_id);
+                    }
+                  }
+                  return memberIds.has(u.id);
+                })
+                .map((u) => (
                 <MenuItem key={u.id} value={u.id}>
                   {u.name}
                 </MenuItem>

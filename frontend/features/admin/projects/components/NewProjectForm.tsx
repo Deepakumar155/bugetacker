@@ -33,9 +33,10 @@ import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
 import { getInitials } from '@/lib/utils';
 import { tenantRoute } from '@/lib/tenant-path';
-import { PERMISSIONS } from '@/lib/permissions';
+import { PERMISSIONS, userHasJobPermission } from '@/lib/permissions';
 import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
 import { useUsers } from '@/features/admin/users/hooks/useUsers';
+import { useTeams } from '@/features/admin/teams/hooks/useTeams';
 import type { TenantUser } from '@/features/admin/users/types/users.types';
 import { useCreateProject } from '../hooks/useCreateProject';
 import { useUpdateProject } from '../hooks/useUpdateProject';
@@ -110,9 +111,10 @@ export default function NewProjectForm({ project, onCancel, onSuccess, isModal =
 
   const { data: meta, isLoading: metaLoading } = useProjectMetaOptions();
   const { data: usersData } = useUsers(
-    { page: 1, limit: 100, search: '', role: 'all', status: 'all' },
+    { page: 1, limit: 100, search: '', role: 'all', status: 'active' },
     { enabled: canAny(PERMISSIONS.usersView) },
   );
+  const { data: teamsList = [] } = useTeams();
   const createMutation = useCreateProject();
   const updateMutation = useUpdateProject();
   const isPending = isEdit ? updateMutation.isPending : createMutation.isPending;
@@ -128,8 +130,22 @@ export default function NewProjectForm({ project, onCancel, onSuccess, isModal =
     }
   }, [project]);
 
+  const eligibleOwners = useMemo(
+    () =>
+      (meta?.users ?? []).filter((u) =>
+        userHasJobPermission(u, [...PERMISSIONS.projectsCreate, ...PERMISSIONS.projectsManage]),
+      ),
+    [meta?.users],
+  );
+
   useEffect(() => {
     if (meta && !isEdit) {
+      const defaultOwner =
+        eligibleOwners.find((u) => u.id === user?.id)?.id ||
+        eligibleOwners[0]?.id ||
+        user?.id ||
+        meta.users[0]?.id ||
+        '';
       setForm((prev) => ({
         ...prev,
         methodology_id: prev.methodology_id || meta.methodologies[0]?.id || '',
@@ -140,10 +156,10 @@ export default function NewProjectForm({ project, onCancel, onSuccess, isModal =
           meta.priorities[0]?.id ||
           '',
         project_type_id: prev.project_type_id || meta.types[0]?.id || '',
-        project_owner_id: prev.project_owner_id || user?.id || meta.users[0]?.id || '',
+        project_owner_id: prev.project_owner_id || defaultOwner,
       }));
     }
-  }, [meta, user, isEdit]);
+  }, [meta, eligibleOwners, user, isEdit]);
 
   useEffect(() => {
     if (!meta || !isEdit || !form.health_status) return;
@@ -173,13 +189,26 @@ export default function NewProjectForm({ project, onCancel, onSuccess, isModal =
     }));
   }, [usersData?.items, meta?.users]);
 
+  const teamCoveredMemberIds = useMemo(() => {
+    const ids = new Set<string>();
+    const selectedTeamSet = new Set(form.team_ids);
+    for (const t of teamsList) {
+      if (!selectedTeamSet.has(t.id)) continue;
+      for (const m of t.members ?? []) {
+        if (m?.user_id) ids.add(m.user_id);
+      }
+    }
+    return ids;
+  }, [teamsList, form.team_ids]);
+
   const filteredMembers = useMemo(() => {
     const q = memberSearch.trim().toLowerCase();
-    if (!q) return directoryMembers;
-    return directoryMembers.filter((m) =>
-      `${m.name} ${m.email} ${m.role}`.toLowerCase().includes(q),
-    );
-  }, [directoryMembers, memberSearch]);
+    return directoryMembers.filter((m) => {
+      if (teamCoveredMemberIds.has(m.id)) return false;
+      if (!q) return true;
+      return `${m.name} ${m.email} ${m.role}`.toLowerCase().includes(q);
+    });
+  }, [directoryMembers, memberSearch, teamCoveredMemberIds]);
 
   const selectedMemberSet = useMemo(() => new Set(form.team_member_ids), [form.team_member_ids]);
 
@@ -446,7 +475,7 @@ export default function NewProjectForm({ project, onCancel, onSuccess, isModal =
                   );
                 }}
               >
-                {(meta?.users ?? []).map((u) => (
+                {(eligibleOwners.length > 0 ? eligibleOwners : meta?.users ?? []).map((u) => (
                   <MenuItem key={u.id} value={u.id}>
                     {u.name} ({u.email})
                   </MenuItem>
@@ -726,7 +755,19 @@ export default function NewProjectForm({ project, onCancel, onSuccess, isModal =
               value={form.team_ids}
               onChange={(e) => {
                 const val = typeof e.target.value === 'string' ? e.target.value.split(',') : e.target.value;
-                setForm((f) => ({ ...f, team_ids: val }));
+                const nextTeamSet = new Set(val);
+                const coveredIds = new Set<string>();
+                for (const t of teamsList) {
+                  if (!nextTeamSet.has(t.id)) continue;
+                  for (const m of t.members ?? []) {
+                    if (m?.user_id) coveredIds.add(m.user_id);
+                  }
+                }
+                setForm((f) => ({
+                  ...f,
+                  team_ids: val,
+                  team_member_ids: f.team_member_ids.filter((id) => !coveredIds.has(id)),
+                }));
               }}
               input={<OutlinedInput />}
               displayEmpty

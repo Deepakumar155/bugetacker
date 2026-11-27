@@ -39,6 +39,15 @@ export function hasAnyPermission(
   return requiredPermissions.some((perm) => hasPermission(user, perm));
 }
 
+export function userHasJobPermission(
+  user: { role?: string | null; permissions?: Record<string, boolean> | null } | null | undefined,
+  requiredPermissions: readonly string[],
+): boolean {
+  if (!user) return false;
+  if (!user.permissions) return true;
+  return hasAnyPermission({ role: user.role ?? '', permissions: user.permissions }, requiredPermissions);
+}
+
 export const PERMISSIONS = {
   projectsView: ['admin', 'project:read', 'project:create', 'project:update', 'project:delete', 'project:manage'],
   projectsCreate: ['admin', 'project:create'],

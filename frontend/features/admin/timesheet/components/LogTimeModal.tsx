@@ -121,7 +121,7 @@ export default function LogTimeModal({ open, onClose, presetIssue }: Props) {
             options={issueList}
             getOptionLabel={(i) => `${i.issue_number ? `[#${i.issue_number}] ` : ''}${i.title}`}
             value={issueList.find((i) => i.id === selectedIssue?.id) ?? null}
-            onChange={(_, val) => setSelectedIssue(val ? { id: val.id, title: val.title, issue_key: String(val.issue_number || '') } : null)}
+            onChange={(_, val) => setSelectedIssue(val ? { id: val.id, title: val.title, issue_key: val.issue_key || String(val.issue_number || '') } : null)}
             renderInput={(params) => <TextField {...params} label="Select Bug / Issue *" placeholder="Search issues..." />}
           />
         )}

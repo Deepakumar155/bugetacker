@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import or_, func
 
 from core.database import get_db
+from core.cache import cache_delete, revoke_user_tokens
 from core.dependencies import (
     get_current_user,
     get_current_tenant_id,
@@ -37,6 +38,7 @@ def _user_to_dict(u: User) -> dict:
         "email": u.email,
         "phone": u.phone_number,
         "role": u.role.role_name if u.role else "unknown",
+        "permissions": (u.role.permissions or {}) if (u.role and u.role.is_active) else {},
         "is_active": u.is_active,
         "created_at": u.created_at.isoformat(),
     }
@@ -225,9 +227,12 @@ def create_user(
         _ensure_admin_quota(db, tenant_id, tenant=tenant, allow_non_admin_hint=True)
 
     if not role:
+        clean_role = role_name.strip().lower()
+        if clean_role in ("platform_admin", "superadmin", "super_admin", "platform admin", "super admin", "platform_administrator", "admin", "tenant_admin", "tenant admin"):
+            raise HTTPException(status_code=400, detail=f"'{role_name}' is a reserved system role name.")
         # Create a new tenant role dynamically
         role = Role(
-            role_name=role_name.capitalize(),
+            role_name=role_name.strip().capitalize(),
             tenant_id=tenant_id,
             permissions={},
             is_active=True,
@@ -251,6 +256,7 @@ def create_user(
     db.add(new_user)
     db.commit()
     db.refresh(new_user)
+    cache_delete(f"cache:roles:{tenant_id}")
 
     return _user_to_dict(new_user)
 
@@ -279,15 +285,19 @@ def update_user(
         role = db.query(Role).filter(
             Role.id == body["role_id"],
             Role.tenant_id == tenant_id,
+            Role.is_active.is_(True),
         ).first()
         if not role:
-            raise HTTPException(status_code=404, detail="Role not found in this workspace")
+            raise HTTPException(status_code=404, detail="Active role not found in this workspace")
         if role.id != user.role_id and user.is_active and _is_admin_role(role) and not _is_admin_role(user.role):
             _ensure_admin_quota(db, tenant_id)
         user.role_id = role.id
 
     db.commit()
     db.refresh(user)
+    cache_delete(f"cache:roles:{tenant_id}")
+    if not target_active:
+        revoke_user_tokens(user.id)
     return _user_to_dict(user)
 
 
@@ -311,6 +321,7 @@ def reset_user_password(
     user.password_hash = hash_password(new_password)
     user.must_change_password = True
     db.commit()
+    revoke_user_tokens(user.id)
     return {"message": f"Password reset successfully for {user.email}"}
 
 
@@ -332,7 +343,23 @@ def update_user_status(
     if is_active is None:
         raise HTTPException(status_code=422, detail="is_active field is required")
 
-    user.is_active = bool(is_active)
+    target_active = bool(is_active)
+    if target_active and not user.is_active:
+        tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
+        if tenant and tenant.plan and tenant.plan.max_employees:
+            active_count = db.query(User).filter(User.tenant_id == tenant_id, User.is_active.is_(True)).count()
+            if active_count >= tenant.plan.max_employees:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Employee limit ({tenant.plan.max_employees}) reached for your subscription plan.",
+                )
+        if user.role and _is_admin_role(user.role):
+            _ensure_admin_quota(db, tenant_id, tenant=tenant)
+
+    user.is_active = target_active
     db.commit()
     db.refresh(user)
+    cache_delete(f"cache:roles:{tenant_id}")
+    if not target_active:
+        revoke_user_tokens(user.id)
     return _user_to_dict(user)

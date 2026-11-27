@@ -272,9 +272,9 @@ export default function CreateTestCaseModal({
         {/* Cascading Hierarchy: Project -> Sprint/Milestone -> Module */}
         <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr 1fr' } }}>
           <FormControl size="small" fullWidth required>
-            <InputLabel>Project *</InputLabel>
+            <InputLabel>Project</InputLabel>
             <Select
-              label="Project *"
+              label="Project"
               value={targetProjectId}
               onChange={(e) => handleProjectChange(e.target.value as string)}
             >
@@ -287,9 +287,9 @@ export default function CreateTestCaseModal({
           </FormControl>
 
           <FormControl size="small" fullWidth required disabled={!targetProjectId}>
-            <InputLabel>{isWaterfall ? 'Milestone *' : 'Sprint *'}</InputLabel>
+            <InputLabel>{isWaterfall ? 'Milestone' : 'Sprint'}</InputLabel>
             <Select
-              label={isWaterfall ? 'Milestone *' : 'Sprint *'}
+              label={isWaterfall ? 'Milestone' : 'Sprint'}
               value={activeContainerId}
               onChange={(e) => {
                 const val = e.target.value as string;
@@ -319,9 +319,9 @@ export default function CreateTestCaseModal({
           </FormControl>
 
           <FormControl size="small" fullWidth required disabled={!activeContainerId}>
-            <InputLabel>Module *</InputLabel>
+            <InputLabel>Module</InputLabel>
             <Select
-              label="Module *"
+              label="Module"
               value={targetModuleId}
               onChange={(e) => setTargetModuleId(e.target.value as string)}
             >

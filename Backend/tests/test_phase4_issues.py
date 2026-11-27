@@ -62,6 +62,10 @@ def test_tenant(db_session: Session):
     db_session.query(IssueComment).filter(IssueComment.tenant_id == tenant.id).delete(synchronize_session=False)
     db_session.query(Issue).filter(Issue.tenant_id == tenant.id).delete(synchronize_session=False)
     db_session.execute(
+        text("DELETE FROM project_members WHERE tenant_id = :t"),
+        {"t": str(tenant.id)},
+    )
+    db_session.execute(
         text("DELETE FROM projects WHERE tenant_id = :t"),
         {"t": str(tenant.id)},
     )
@@ -95,7 +99,7 @@ def test_project(db_session: Session, test_tenant: Tenant):
 
 
 @pytest.fixture(scope="module")
-def roles_and_users(db_session: Session, test_tenant: Tenant):
+def roles_and_users(db_session: Session, test_tenant: Tenant, test_project: dict):
     admin_role = Role(
         id=uuid.uuid4(),
         tenant_id=test_tenant.id,
@@ -158,6 +162,21 @@ def roles_and_users(db_session: Session, test_tenant: Tenant):
         is_platform_admin=False,
     )
     db_session.add_all([admin_user, dev_user, other_user])
+    db_session.commit()
+
+    for member in (admin_user, dev_user, other_user):
+        db_session.execute(
+            text(
+                "INSERT INTO project_members (id, tenant_id, project_id, user_id, project_role, is_active) "
+                "VALUES (:id, :tenant_id, :project_id, :user_id, 'Developer', true)"
+            ),
+            {
+                "id": str(uuid.uuid4()),
+                "tenant_id": str(test_tenant.id),
+                "project_id": str(test_project["id"]),
+                "user_id": str(member.id),
+            },
+        )
     db_session.commit()
 
     yield {

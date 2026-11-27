@@ -68,7 +68,7 @@ export default function ChangePasswordForm() {
         >
           <Box sx={{ width: '100%', maxWidth: 530, mx: 'auto' }}>
             <Box sx={{ display: 'flex', justifyContent: 'center', mb: 4, ...reveal(0) }}>
-              <Image src="/images/logo.svg" alt="INAI Bug Tracer" width={300} height={51} priority />
+              <Image src="/images/logo.svg" alt="INAI Bug Tracker" width={300} height={51} priority />
             </Box>
 
             <Box
@@ -175,7 +175,7 @@ export default function ChangePasswordForm() {
             </Box>
 
             <Typography sx={{ textAlign: 'center', mt: 2, fontSize: 12, color: 'text.secondary', ...reveal(10) }}>
-              INAI Bug Tracer
+              INAI Bug Tracker
             </Typography>
           </Box>
         </Box>

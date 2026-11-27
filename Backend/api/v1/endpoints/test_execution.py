@@ -292,7 +292,10 @@ def get_execution_result(
     current_user: User = Depends(require_any_permission(*TEST_RUN_READ_PERMISSIONS, "test_results:read")),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
-    return TestExecutionResultService.get_result_by_id(db, result_id, tenant_id, current_user=current_user)
+    res = TestExecutionResultService.get_result_by_id(db, result_id, tenant_id, current_user=current_user)
+    if res.test_run_id != run_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution result does not belong to this test run")
+    return res
 
 
 @router.put(
@@ -309,4 +312,7 @@ def update_execution_result(
     current_user: User = Depends(require_any_permission("test_runs:execute", "test_results:update", "test:write", "admin")),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
+    res = TestExecutionResultService.get_result_by_id(db, result_id, tenant_id, current_user=current_user)
+    if res.test_run_id != run_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution result does not belong to this test run")
     return TestExecutionResultService.update_result(db, result_id, data, current_user, tenant_id)

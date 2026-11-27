@@ -1,7 +1,7 @@
 from enum import Enum
 from typing import Optional, List, Dict, Any
 from uuid import UUID
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -156,10 +156,18 @@ class IssueUpdate(BaseModel):
     regression_flag: Optional[bool] = None
 
 
+class TransitionTimeLogInput(BaseModel):
+    hours: Decimal = Field(..., gt=0, le=24)
+    activity_type: str = Field(default="Bug Fixing", max_length=50)
+    spent_date: Optional[date] = None
+    description: Optional[str] = None
+
+
 class IssueTransitionRequest(BaseModel):
     transition_id: UUID
     required_field_values: Optional[Dict[str, Any]] = None
     comment: Optional[str] = None
+    time_log: Optional[TransitionTimeLogInput] = None
 
 
 class IssueApprovalRequestCreate(BaseModel):
@@ -186,6 +194,7 @@ class IssueValidTransitionResponse(BaseModel):
     allowed_roles: List[str] = Field(default_factory=list)
     required_fields: List[str] = Field(default_factory=list)
     requires_approval: bool = False
+    requires_time_log: bool = False
     approval_rules: Dict[str, Any] = Field(default_factory=dict)
     approval_steps: List[IssueApprovalStepPreview] = Field(default_factory=list)
     has_pending_approval: bool = False

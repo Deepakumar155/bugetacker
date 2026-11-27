@@ -34,9 +34,9 @@ export default function UnifiedLoginForm() {
   return (
     <LoginCard
       title="Sign In"
-      subtitle="Sign in to your INAI Bug Tracer workspace"
+      subtitle="Sign in to your INAI Bug Tracker workspace"
       notice="Use your registered administrator credentials. Your access is securely routed to the correct workspace."
-      footer="INAI Bug Tracer"
+      footer="INAI Bug Tracker"
       emailPlaceholder="name@company.com"
       isLoading={isLoading}
       errorMessage={errorMessage}

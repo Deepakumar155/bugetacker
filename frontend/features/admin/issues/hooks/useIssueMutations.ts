@@ -9,6 +9,12 @@ export interface TransitionIssueInput {
   transition_id: string;
   required_field_values?: Record<string, unknown>;
   comment?: string;
+  time_log?: {
+    hours: number;
+    activity_type?: string;
+    spent_date?: string;
+    description?: string;
+  };
 }
 
 export function useTransitionIssue(issueId: string, workflowId?: string) {

@@ -315,6 +315,16 @@ class TestCase(Base):
         return self.current_state.state_category if self.current_state else None
 
     @property
+    def allow_test_run(self) -> bool:
+        st = self.current_state
+        if not st:
+            return True
+        rules = getattr(st, "rules", None) or {}
+        if "allow_test_run" in rules and rules["allow_test_run"] is not None:
+            return bool(rules["allow_test_run"])
+        return not (st.is_terminal or st.state_category == "CLOSED")
+
+    @property
     def created_by_name(self) -> str | None:
         if not self.created_by_user:
             return None

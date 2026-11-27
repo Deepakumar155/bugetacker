@@ -443,6 +443,23 @@ def test_record_level_access_scoping():
         assert admin_an["kpis"]["active_projects"] == 2
         assert admin_an["kpis"]["total_test_runs"] == 2
         assert admin_an["kpis"]["test_executions"] == 2
+
+        # 6. Project-only assignee guard: cannot assign outsider to bug in Project A
+        bad_assign = admin_client.post(
+            "/api/v1/issues",
+            json={
+                "project_id": str(project_a.id),
+                "issue_category": "BUG",
+                "title": "Blocked Outsider Assignment",
+                "issue_type_id": str(issue_type.id),
+                "priority_id": str(priority.id),
+                "severity_id": str(severity.id),
+                "steps_to_reproduce": "1. Open app",
+                "assignee_id": str(outsider_user.id),
+            },
+        )
+        assert bad_assign.status_code == 400
+        assert "not assigned to this project" in bad_assign.json()["detail"].lower()
     finally:
         app.dependency_overrides.clear()
         db.rollback()

@@ -20,6 +20,7 @@ import ModalActions from '@/components/ui/Modal/ModalActions';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
 import { getInitials } from '@/lib/utils';
+import { PERMISSIONS, userHasJobPermission } from '@/lib/permissions';
 import { useCreateIssue } from '../hooks/useCreateIssue';
 import { useProjects } from '@/features/admin/projects/hooks/useProjects';
 import { useIssueMetaOptions } from '../hooks/useIssueMetaOptions';
@@ -84,7 +85,41 @@ export default function CreateIssueModal({ open, onClose, defaultProjectId, defa
     useIssueMetaOptions(form.project_id || undefined);
 
   const assignmentOptions: AssignmentOption[] = useMemo(() => {
-    const teamOpts: AssignmentOption[] = teamsList.map((t) => {
+    const projectTeamIds = new Set((selectedProject?.teams ?? []).map((t) => t.team_id));
+    const projectMemberIds = new Set<string>(selectedProject?.team_member_ids ?? []);
+    if (selectedProject?.project_owner_id) projectMemberIds.add(selectedProject.project_owner_id);
+
+    const scopedTeams = selectedProject
+      ? teamsList.filter((t) => projectTeamIds.has(t.id))
+      : teamsList;
+
+    // Also include members of teams assigned to this project if available
+    scopedTeams.forEach((t: any) => {
+      (t.members ?? []).forEach((m: any) => {
+        if (m?.user_id) projectMemberIds.add(m.user_id);
+        if (m?.id) projectMemberIds.add(m.id);
+      });
+    });
+
+    const selectedTeamSet = new Set(form.team_ids);
+    const selectedTeamMemberIds = new Set<string>();
+    scopedTeams.forEach((t: any) => {
+      if (!selectedTeamSet.has(t.id)) return;
+      (t.members ?? []).forEach((m: any) => {
+        if (m?.user_id) selectedTeamMemberIds.add(m.user_id);
+        if (m?.id) selectedTeamMemberIds.add(m.id);
+      });
+    });
+
+    const scopedUsers = (
+      selectedProject
+        ? users.filter((u) => projectMemberIds.has(u.id))
+        : users
+    ).filter(
+      (u) => !selectedTeamMemberIds.has(u.id) && userHasJobPermission(u, PERMISSIONS.issuesView),
+    );
+
+    const teamOpts: AssignmentOption[] = scopedTeams.map((t) => {
       const count = t.members_count ?? 0;
       return {
         key: `team:${t.id}`,
@@ -95,7 +130,7 @@ export default function CreateIssueModal({ open, onClose, defaultProjectId, defa
         subtitle: `${count} member${count === 1 ? '' : 's'}`,
       };
     });
-    const userOpts: AssignmentOption[] = users.map((u) => ({
+    const userOpts: AssignmentOption[] = scopedUsers.map((u) => ({
       key: `user:${u.id}`,
       id: u.id,
       type: 'user',
@@ -104,7 +139,7 @@ export default function CreateIssueModal({ open, onClose, defaultProjectId, defa
       subtitle: u.email,
     }));
     return [...teamOpts, ...userOpts];
-  }, [teamsList, users]);
+  }, [selectedProject, teamsList, users, form.team_ids]);
 
   const selectedAssignments: AssignmentOption[] = useMemo(() => {
     const teamMap = new Map(assignmentOptions.filter((o) => o.type === 'team').map((o) => [o.id, o]));
@@ -128,10 +163,12 @@ export default function CreateIssueModal({ open, onClose, defaultProjectId, defa
   // Set default issue type & priority when options load
   useEffect(() => {
     if (issueTypes.length > 0 && !form.issue_type_id) {
-      const bugType = issueTypes.find((t) => t.code === 'BUG') ?? issueTypes[0];
-      setForm((f) => ({ ...f, issue_type_id: bugType.id }));
+      const preferred = defaultIsBug
+        ? issueTypes.find((t) => t.code === 'BUG') ?? issueTypes[0]
+        : issueTypes.find((t) => t.code !== 'BUG') ?? issueTypes[0];
+      setForm((f) => ({ ...f, issue_type_id: preferred.id }));
     }
-  }, [issueTypes, form.issue_type_id]);
+  }, [issueTypes, form.issue_type_id, defaultIsBug]);
 
   useEffect(() => {
     if (priorities.length > 0 && !form.priority_id) {
@@ -280,6 +317,9 @@ export default function CreateIssueModal({ open, onClose, defaultProjectId, defa
                   sprint_id: '',
                   milestone_id: '',
                   project_module_id: '',
+                  assignee_id: '',
+                  assignee_ids: [],
+                  team_ids: [],
                 }))
               }
             >
@@ -374,7 +414,18 @@ export default function CreateIssueModal({ open, onClose, defaultProjectId, defa
           }}
           onChange={(_, newValues) => {
             const nextTeamIds = newValues.filter((v) => v.type === 'team').map((v) => v.id);
-            const nextAssigneeIds = newValues.filter((v) => v.type === 'user').map((v) => v.id);
+            const nextTeamSet = new Set(nextTeamIds);
+            const coveredMemberIds = new Set<string>();
+            teamsList.forEach((t: any) => {
+              if (!nextTeamSet.has(t.id)) return;
+              (t.members ?? []).forEach((m: any) => {
+                if (m?.user_id) coveredMemberIds.add(m.user_id);
+                if (m?.id) coveredMemberIds.add(m.id);
+              });
+            });
+            const nextAssigneeIds = newValues
+              .filter((v) => v.type === 'user' && !coveredMemberIds.has(v.id))
+              .map((v) => v.id);
             setForm((f) => ({
               ...f,
               team_ids: nextTeamIds,

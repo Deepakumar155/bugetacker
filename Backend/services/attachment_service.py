@@ -295,10 +295,7 @@ class AttachmentService:
 
         # Authorization: Uploader or Tenant Admin
         is_uploader = attachment.uploaded_by_user_id == current_user.id
-        is_admin = current_user.is_platform_admin or (
-            current_user.role and current_user.role.permissions and
-            current_user.role.permissions.get("admin") is True
-        )
+        is_admin = is_workspace_admin(current_user)
         if not (is_uploader or is_admin):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

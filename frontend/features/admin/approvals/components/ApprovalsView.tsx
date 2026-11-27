@@ -202,8 +202,7 @@ function RuleModal({
 
     setSteps(mapped.length > 0 ? mapped : [makeStep()]);
     setError('');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, editingRule]);
+  }, [open, editingRule, roles, users]);
 
   const presetEvents = ENTITY_EVENT_OPTIONS[entityType] ?? [];
   const isBusy = createMutation.isPending || updateMutation.isPending;

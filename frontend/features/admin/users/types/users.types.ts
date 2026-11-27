@@ -10,6 +10,7 @@ export interface TenantUser {
   email: string;
   phone?: string;
   role: UserRole;
+  permissions?: Record<string, boolean>;
   isActive: boolean;
   createdAt: string;
 }

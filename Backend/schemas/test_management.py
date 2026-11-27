@@ -194,6 +194,7 @@ class TestCaseResponse(BaseModel):
     state_name: Optional[str] = None
     state_color: Optional[str] = None
     state_category: Optional[str] = None
+    allow_test_run: bool = True
     estimated_duration_sec: int
     custom_field_values: Dict[str, Any]
     is_active: bool

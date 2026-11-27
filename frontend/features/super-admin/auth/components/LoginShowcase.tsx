@@ -6,7 +6,7 @@ import AuthShowcase, { type ShowcaseContent } from '@/components/auth/AuthShowca
 const CONTENT: ShowcaseContent = {
   headingTop: 'Platform',
   headingAccent: 'Administration.',
-  description: 'Manage tenants, configure plans, and oversee the entire INAI Bug Tracer platform from here.',
+  description: 'Manage tenants, configure plans, and oversee the entire INAI Bug Tracker platform from here.',
   windowLabel: 'PLATFORM ADMIN',
   stats: [
     { value: '12', label: 'Tenants' },

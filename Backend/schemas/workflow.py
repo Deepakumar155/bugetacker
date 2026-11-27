@@ -45,6 +45,7 @@ class WorkflowStateBase(BaseModel):
     is_initial: bool = False
     is_terminal: bool = False
     sort_order: int = Field(0, ge=0)
+    rules: Dict[str, bool] = Field(default_factory=dict)
 
     @field_validator("color_hex")
     @classmethod
@@ -66,6 +67,7 @@ class WorkflowStateUpdate(BaseModel):
     is_initial: Optional[bool] = None
     is_terminal: Optional[bool] = None
     sort_order: Optional[int] = Field(None, ge=0)
+    rules: Optional[Dict[str, bool]] = None
 
     @field_validator("color_hex")
     @classmethod
@@ -89,6 +91,7 @@ class WorkflowStateResponse(BaseModel):
     is_initial: bool
     is_terminal: bool
     sort_order: int
+    rules: Dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
 
 
@@ -103,6 +106,7 @@ class WorkflowTransitionBase(BaseModel):
     allowed_roles: List[str] = Field(default_factory=list)
     required_fields: List[str] = Field(default_factory=list)
     requires_approval: bool = False
+    requires_time_log: bool = False
     approval_rules: Dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("to_state_id")
@@ -125,6 +129,7 @@ class WorkflowTransitionUpdate(BaseModel):
     allowed_roles: Optional[List[str]] = None
     required_fields: Optional[List[str]] = None
     requires_approval: Optional[bool] = None
+    requires_time_log: Optional[bool] = None
     approval_rules: Optional[Dict[str, Any]] = None
 
 
@@ -139,6 +144,7 @@ class WorkflowTransitionResponse(BaseModel):
     allowed_roles: List[str]
     required_fields: List[str]
     requires_approval: bool
+    requires_time_log: bool = False
     approval_rules: Dict[str, Any]
     is_allowed: bool = True
     created_at: datetime

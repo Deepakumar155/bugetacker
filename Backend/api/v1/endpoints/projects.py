@@ -8,11 +8,11 @@ import re
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func, or_, text
 
 from core.database import get_db
-from core.access_scope import get_accessible_project_ids, ensure_project_access
+from core.access_scope import get_accessible_project_ids, ensure_project_access, ensure_user_has_any_job_permission
 from core.dependencies import get_current_user, get_current_tenant_id, require_any_permission
 from scripts.seed_baseline_data import ensure_default_project_lookups
 from models.user import User
@@ -248,10 +248,15 @@ def get_project_meta_options(
             if not priorities:
                 priorities = _fetch_active_options(ProjectPriority)
 
-    users = db.query(User).filter(
-        User.tenant_id == tenant_id,
-        User.is_active.is_(True)
-    ).all()
+    users = (
+        db.query(User)
+        .options(joinedload(User.role))
+        .filter(
+            User.tenant_id == tenant_id,
+            User.is_active.is_(True),
+        )
+        .all()
+    )
 
     teams = db.query(Team).filter(
         Team.tenant_id == tenant_id,
@@ -267,7 +272,9 @@ def get_project_meta_options(
             UserOptionItem(
                 id=u.id,
                 name=f"{u.first_name} {u.last_name}".strip() or u.email,
-                email=u.email
+                email=u.email,
+                role=u.role.role_name if u.role else None,
+                permissions=(u.role.permissions or {}) if (u.role and u.role.is_active) else {},
             )
             for u in users
         ],
@@ -341,6 +348,22 @@ def create_project(
         is_active = False
 
     owner_id = body.project_owner_id or current_user.id
+    if body.project_owner_id:
+        owner_user = (
+            db.query(User)
+            .options(joinedload(User.role))
+            .filter(User.id == body.project_owner_id, User.tenant_id == tenant_id, User.is_active.is_(True))
+            .first()
+        )
+        if not owner_user:
+            raise HTTPException(status_code=400, detail="Project owner not found in this workspace")
+        ensure_user_has_any_job_permission(
+            owner_user,
+            ("admin", "project:create", "project:manage", "project:update"),
+            "own or manage projects",
+        )
+    if body.start_date and body.end_date and body.end_date < body.start_date:
+        raise HTTPException(status_code=400, detail="end_date cannot be earlier than start_date")
 
     new_project = Project(
         tenant_id=tenant_id,
@@ -482,13 +505,23 @@ def update_project(
 
     if "project_owner_id" in body.model_fields_set:
         if body.project_owner_id is not None:
-            owner = db.query(User).filter(
-                User.id == body.project_owner_id,
-                User.tenant_id == tenant_id,
-                User.is_active.is_(True),
-            ).first()
+            owner = (
+                db.query(User)
+                .options(joinedload(User.role))
+                .filter(
+                    User.id == body.project_owner_id,
+                    User.tenant_id == tenant_id,
+                    User.is_active.is_(True),
+                )
+                .first()
+            )
             if not owner:
                 raise HTTPException(status_code=404, detail="Project owner not found in this tenant")
+            ensure_user_has_any_job_permission(
+                owner,
+                ("admin", "project:create", "project:manage", "project:update"),
+                "own or manage projects",
+            )
         p.project_owner_id = body.project_owner_id
 
     if "start_date" in body.model_fields_set:
@@ -913,7 +946,22 @@ def delete_sprint(
     if not sprint:
         raise HTTPException(status_code=404, detail="Sprint not found")
 
-    # Clear deferred test_runs.sprint_id, test_cases sprint/module refs, and test_suites.project_module_id references
+    # Clear deferred references on test_runs, test_cases, test_suites, and issues
+    db.execute(text("UPDATE issues SET sprint_id = NULL WHERE sprint_id = :s"), {"s": str(sprint_id)})
+    db.execute(
+        text(
+            "UPDATE issues SET project_module_id = NULL "
+            "WHERE project_module_id IN (SELECT id FROM project_modules WHERE sprint_id = :s)"
+        ),
+        {"s": str(sprint_id)},
+    )
+    db.execute(
+        text(
+            "UPDATE test_runs SET project_module_id = NULL "
+            "WHERE project_module_id IN (SELECT id FROM project_modules WHERE sprint_id = :s)"
+        ),
+        {"s": str(sprint_id)},
+    )
     db.execute(text("UPDATE test_runs SET sprint_id = NULL WHERE sprint_id = :s"), {"s": str(sprint_id)})
     db.execute(
         text(
@@ -1218,6 +1266,8 @@ def delete_project_module(
     if not module:
         raise HTTPException(status_code=404, detail="Module not found")
 
+    db.execute(text("UPDATE issues SET project_module_id = NULL WHERE project_module_id = :m"), {"m": str(module_id)})
+    db.execute(text("UPDATE test_runs SET project_module_id = NULL WHERE project_module_id = :m"), {"m": str(module_id)})
     db.execute(text("UPDATE test_cases SET project_module_id = NULL WHERE project_module_id = :m"), {"m": str(module_id)})
     db.execute(text("UPDATE test_suites SET project_module_id = NULL WHERE project_module_id = :m"), {"m": str(module_id)})
     db.delete(module)

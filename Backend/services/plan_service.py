@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 from fastapi import HTTPException, status
 
+from core.cache import cache_delete, cache_get_json, cache_set_json
 from models.plan import Plan
 from models.tenant import Tenant
 from schemas.plan import PlanCreate, PlanUpdate, PlanResponse
@@ -13,6 +14,11 @@ class PlanService:
 
     @staticmethod
     def get_plans(db: Session) -> List[dict]:
+        cache_key = "cache:plans:all"
+        cached = cache_get_json(cache_key)
+        if cached is not None:
+            return cached
+
         # Fetch all plans with count of active/assigned tenants
         plans = db.query(Plan).order_by(Plan.display_order.asc(), Plan.created_at.asc()).all()
         
@@ -47,6 +53,7 @@ class PlanService:
                 "created_at": p.created_at,
                 "updated_at": p.updated_at,
             })
+        cache_set_json(cache_key, results, ttl_seconds=300)
         return results
 
     @staticmethod
@@ -77,6 +84,7 @@ class PlanService:
         db.add(plan)
         db.commit()
         db.refresh(plan)
+        cache_delete("cache:plans:all")
         return plan
 
     @staticmethod
@@ -90,6 +98,7 @@ class PlanService:
         plan.is_active = is_active
         db.commit()
         db.refresh(plan)
+        cache_delete("cache:plans:all")
         return plan
 
     @staticmethod
@@ -107,4 +116,5 @@ class PlanService:
 
         db.commit()
         db.refresh(plan)
+        cache_delete("cache:plans:all")
         return plan

@@ -102,6 +102,13 @@ export default function WorkflowsTab() {
     is_initial: false,
     is_terminal: false,
     sort_order: 1,
+    rules: {
+      allow_edit: true,
+      allow_time_log: true,
+      allow_test_run: true,
+      allow_execution: true,
+      allow_case_changes: true,
+    },
   });
 
   const [transModalOpen, setTransModalOpen] = useState(false);
@@ -113,6 +120,7 @@ export default function WorkflowsTab() {
     to_state_id: '',
     allowed_roles: [] as string[],
     requires_approval: false,
+    requires_time_log: false,
   });
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
 
@@ -362,6 +370,13 @@ export default function WorkflowsTab() {
       is_initial: stateRows.length === 0,
       is_terminal: false,
       sort_order: stateRows.length + 1,
+      rules: {
+        allow_edit: true,
+        allow_time_log: true,
+        allow_test_run: true,
+        allow_execution: true,
+        allow_case_changes: true,
+      },
     });
     setStateModalOpen(true);
   };
@@ -369,6 +384,8 @@ export default function WorkflowsTab() {
   const openEditStateModal = (st: WorkflowState) => {
     setEditingState(st);
     setStateError('');
+    const defaultAllow = !(st.is_terminal || st.state_category === 'CLOSED');
+    const stRules = st.rules ?? {};
     setStateForm({
       name: st.name,
       state_category: st.state_category,
@@ -376,6 +393,13 @@ export default function WorkflowsTab() {
       is_initial: st.is_initial,
       is_terminal: st.is_terminal,
       sort_order: st.sort_order ?? 1,
+      rules: {
+        allow_edit: stRules.allow_edit ?? defaultAllow,
+        allow_time_log: stRules.allow_time_log ?? defaultAllow,
+        allow_test_run: stRules.allow_test_run ?? defaultAllow,
+        allow_execution: stRules.allow_execution ?? (defaultAllow && st.name.trim().toLowerCase() !== 'paused'),
+        allow_case_changes: stRules.allow_case_changes ?? defaultAllow,
+      },
     });
     setStateModalOpen(true);
   };
@@ -410,6 +434,19 @@ export default function WorkflowsTab() {
 
     setStateError('');
 
+    const wfEntity = selectedWorkflow?.entity_type;
+    const rulesPayload: Record<string, boolean> = {
+      allow_edit: stateForm.rules.allow_edit,
+    };
+    if (wfEntity === 'ISSUE' || wfEntity === 'BUG') {
+      rulesPayload.allow_time_log = stateForm.rules.allow_time_log;
+    } else if (wfEntity === 'TEST_CASE') {
+      rulesPayload.allow_test_run = stateForm.rules.allow_test_run;
+    } else if (wfEntity === 'TEST_RUN') {
+      rulesPayload.allow_execution = stateForm.rules.allow_execution;
+      rulesPayload.allow_case_changes = stateForm.rules.allow_case_changes;
+    }
+
     const payload = {
       name,
       state_category: stateForm.state_category,
@@ -417,6 +454,7 @@ export default function WorkflowsTab() {
       is_initial: stateForm.is_initial,
       is_terminal: stateForm.is_terminal,
       sort_order: sortOrder,
+      rules: rulesPayload,
     };
 
     if (editingState) {
@@ -461,6 +499,7 @@ export default function WorkflowsTab() {
       to_state_id: stateRows[1]?.id ?? '',
       allowed_roles: [],
       requires_approval: false,
+      requires_time_log: false,
     });
     setTransModalOpen(true);
   };
@@ -474,6 +513,7 @@ export default function WorkflowsTab() {
       to_state_id: tr.to_state_id,
       allowed_roles: [...(tr.allowed_roles ?? [])],
       requires_approval: tr.requires_approval,
+      requires_time_log: Boolean(tr.requires_time_log),
     });
     setTransModalOpen(true);
   };
@@ -510,6 +550,10 @@ export default function WorkflowsTab() {
       allowed_roles: transForm.allowed_roles,
       requires_approval:
         selectedWorkflow?.entity_type === 'TEST_CASE' ? false : transForm.requires_approval,
+      requires_time_log:
+        selectedWorkflow?.entity_type === 'ISSUE' || selectedWorkflow?.entity_type === 'BUG'
+          ? transForm.requires_time_log
+          : false,
     };
 
     if (editingTrans) {
@@ -972,7 +1016,7 @@ export default function WorkflowsTab() {
                   <TableBody>
                     {!selectedWorkflow ? (
                       <TableRow>
-                        <TableCell colSpan={5} sx={{ borderBottom: 0, py: 4, textAlign: 'center', color: 'text.secondary' }}>
+                        <TableCell colSpan={canManageWorkflows && isTenantWorkflow ? 6 : 5} sx={{ borderBottom: 0, py: 4, textAlign: 'center', color: 'text.secondary' }}>
                           Select a workflow to view and manage its states
                         </TableCell>
                       </TableRow>
@@ -1335,11 +1379,109 @@ export default function WorkflowsTab() {
                 control={
                   <Switch
                     checked={stateForm.is_terminal}
-                    onChange={(e) => setStateForm((f) => ({ ...f, is_terminal: e.target.checked }))}
+                    onChange={(e) =>
+                      setStateForm((f) => ({
+                        ...f,
+                        is_terminal: e.target.checked,
+                        rules: e.target.checked
+                          ? {
+                              allow_edit: false,
+                              allow_time_log: false,
+                              allow_test_run: false,
+                              allow_execution: false,
+                              allow_case_changes: false,
+                            }
+                          : f.rules,
+                      }))
+                    }
                   />
                 }
                 label="Terminal State"
               />
+            </Box>
+
+            <Box
+              sx={{
+                p: 1.75,
+                borderRadius: '10px',
+                border: '1px solid',
+                borderColor: 'divider',
+                bgcolor: 'action.hover',
+                display: 'grid',
+                gap: 0.75,
+              }}
+            >
+              <Typography sx={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: 'text.secondary' }}>
+                State Behavior Rules
+              </Typography>
+              <FormControlLabel
+                control={
+                  <Switch
+                    size="small"
+                    checked={stateForm.rules.allow_edit}
+                    onChange={(e) =>
+                      setStateForm((f) => ({ ...f, rules: { ...f.rules, allow_edit: e.target.checked } }))
+                    }
+                  />
+                }
+                label="Allow Editing in this state"
+              />
+              {(selectedWorkflow?.entity_type === 'ISSUE' || selectedWorkflow?.entity_type === 'BUG') && (
+                <FormControlLabel
+                  control={
+                    <Switch
+                      size="small"
+                      checked={stateForm.rules.allow_time_log}
+                      onChange={(e) =>
+                        setStateForm((f) => ({ ...f, rules: { ...f.rules, allow_time_log: e.target.checked } }))
+                      }
+                    />
+                  }
+                  label="Allow Time Logging in this state"
+                />
+              )}
+              {selectedWorkflow?.entity_type === 'TEST_CASE' && (
+                <FormControlLabel
+                  control={
+                    <Switch
+                      size="small"
+                      checked={stateForm.rules.allow_test_run}
+                      onChange={(e) =>
+                        setStateForm((f) => ({ ...f, rules: { ...f.rules, allow_test_run: e.target.checked } }))
+                      }
+                    />
+                  }
+                  label="Allow in Test Runs (can be added & executed)"
+                />
+              )}
+              {selectedWorkflow?.entity_type === 'TEST_RUN' && (
+                <>
+                  <FormControlLabel
+                    control={
+                      <Switch
+                        size="small"
+                        checked={stateForm.rules.allow_execution}
+                        onChange={(e) =>
+                          setStateForm((f) => ({ ...f, rules: { ...f.rules, allow_execution: e.target.checked } }))
+                        }
+                      />
+                    }
+                    label="Allow Test Execution (record Pass/Fail)"
+                  />
+                  <FormControlLabel
+                    control={
+                      <Switch
+                        size="small"
+                        checked={stateForm.rules.allow_case_changes}
+                        onChange={(e) =>
+                          setStateForm((f) => ({ ...f, rules: { ...f.rules, allow_case_changes: e.target.checked } }))
+                        }
+                      />
+                    }
+                    label="Allow Adding/Removing Test Cases"
+                  />
+                </>
+              )}
             </Box>
 
             <ModalActions
@@ -1478,6 +1620,23 @@ export default function WorkflowsTab() {
                 </Typography>
               )}
             </Box>
+
+            {(selectedWorkflow?.entity_type === 'ISSUE' || selectedWorkflow?.entity_type === 'BUG') && (
+              <Box>
+                <FormControlLabel
+                  control={
+                    <Switch
+                      checked={transForm.requires_time_log}
+                      onChange={(e) => setTransForm((f) => ({ ...f, requires_time_log: e.target.checked }))}
+                    />
+                  }
+                  label="Prompt for Work Hours on Transition"
+                />
+                <Typography sx={{ fontSize: 11.5, color: 'text.secondary', mt: -0.25 }}>
+                  Opens a popup asking the user to enter hours worked when executing this transition.
+                </Typography>
+              </Box>
+            )}
 
             <ModalActions
               onCancel={closeTransModal}

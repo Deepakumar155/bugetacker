@@ -10,6 +10,8 @@ export interface ProjectMetaUser {
   id: string;
   name: string;
   email: string;
+  role?: string | null;
+  permissions?: Record<string, boolean>;
 }
 
 export interface ProjectMetaOptions {

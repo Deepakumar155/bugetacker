@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="260" height="56" viewBox="0 0 260 56">
+<svg xmlns="http://www.w3.org/2000/svg" width="285" height="56" viewBox="0 0 285 56">
   <circle cx="26" cy="28" r="20" fill="none" stroke="#fff" stroke-width="7"/>
   <circle cx="26" cy="28" r="6" fill="#fff"/>
-  <text x="58" y="38" font-family="Inter, Arial, sans-serif" font-size="30" font-weight="700" fill="#fff">INAI Bug Tracer</text>
+  <text x="58" y="38" font-family="Inter, Arial, sans-serif" font-size="30" font-weight="700" fill="#fff">INAI Bug Tracker</text>
 </svg>
 
 

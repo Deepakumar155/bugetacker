@@ -8,6 +8,7 @@ from models.user import User
 from models.test_management import TestSuite, TestCase, TestStep
 from models.project import Project, Sprint, Milestone, ProjectModule
 from models.master_data import MasterDataOption
+from models.workflow import WorkflowApproval
 from schemas.test_management import (
     TestSuiteCreate,
     TestSuiteUpdate,
@@ -26,9 +27,10 @@ from repositories.test_management_repository import (
 from repositories.workflow_repository import (
     WorkflowStateRepository,
     WorkflowTransitionRepository,
+    WorkflowApprovalRepository,
 )
 from core.access_scope import ensure_project_access, get_accessible_project_ids
-from services.workflow_service import WorkflowService, is_user_allowed_for_transition
+from services.workflow_service import WorkflowService, ensure_state_rule, is_user_allowed_for_transition
 from services.master_data_service import (
     MasterDataService,
     FieldDefinitionService,
@@ -738,12 +740,12 @@ class TestCaseService:
         state = WorkflowStateRepository.get_by_id(db, case.current_state_id)
         if not state:
             return
-        if state.is_terminal or state.state_category == "CLOSED":
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Deprecated test cases are read-only. Reactivate this test case to edit.",
-            )
-        if state.state_category == "RESOLVED":
+        ensure_state_rule(
+            state,
+            "allow_edit",
+            f"Test cases in '{state.name}' state are read-only.",
+        )
+        if state.state_category == "RESOLVED" and (getattr(state, "rules", None) or {}).get("allow_edit") is not True:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Approved test cases are locked to preserve review integrity. Deprecate and reactivate to revise.",
@@ -856,6 +858,35 @@ class TestCaseService:
         # Check allowed roles
         if not is_user_allowed_for_transition(current_user, trans):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Role not authorized to execute this transition")
+
+        if trans.requires_approval:
+            batches = (
+                db.query(WorkflowApproval)
+                .filter(
+                    WorkflowApproval.test_run_id.is_(None),
+                    WorkflowApproval.issue_id.is_(None),
+                    WorkflowApproval.transition_id == trans.id,
+                )
+                .order_by(WorkflowApproval.created_at.desc())
+                .all()
+            )
+            if not batches or any(r.approval_status != "APPROVED" for r in WorkflowApprovalRepository.get_batch(db, batches[0].approval_batch_id)):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="This transition requires completed approval before executing.",
+                )
+
+        # Check required fields if configured on transition
+        if trans.required_fields:
+            provided = dict(case.custom_field_values or {})
+            if data.required_field_values:
+                provided.update(data.required_field_values)
+            missing = [f for f in trans.required_fields if f not in provided or provided[f] in (None, "", [])]
+            if missing:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Missing required fields for transition: {', '.join(missing)}",
+                )
 
         case.current_state_id = trans.to_state_id
         if data.required_field_values:
