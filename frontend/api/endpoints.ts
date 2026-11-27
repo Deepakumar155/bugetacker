@@ -96,7 +96,9 @@ export const ENDPOINTS = {
   },
   attachments: {
     list: '/attachments',
+    upload: '/attachments/upload',
     detail: (id: string) => `/attachments/${id}`,
+    file: (id: string) => `/attachments/${id}/file`,
     download: (id: string) => `/attachments/${id}/download-url`,
   },
   roles: {

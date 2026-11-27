@@ -4,7 +4,8 @@ Phase 7: Attachment API Endpoints
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
+from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
 from core.database import get_db
@@ -67,6 +68,64 @@ def request_upload_intent(
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
     return AttachmentService.request_upload_intent(db, data, current_user, tenant_id)
+
+
+@router.post(
+    "/attachments/upload",
+    response_model=AttachmentResponse,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Attachments"],
+    summary="Upload an attachment file directly (local storage or S3)",
+)
+async def upload_attachment(
+    file: UploadFile = File(...),
+    issue_id: Optional[UUID] = Form(None),
+    test_execution_result_id: Optional[UUID] = Form(None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_any_permission(
+        "attachments:create", "issue:create", "issue:update", "issue:manage",
+        "issue:write", "test_case:create", "test_case:update", "test_runs:execute",
+        "test:write", "admin"
+    )),
+    tenant_id: UUID = Depends(get_current_tenant_id),
+):
+    content = await file.read()
+    return AttachmentService.upload_file(
+        db=db,
+        file_name=file.filename or "attachment",
+        content=content,
+        content_type=file.content_type,
+        current_user=current_user,
+        tenant_id=tenant_id,
+        issue_id=issue_id,
+        test_execution_result_id=test_execution_result_id,
+    )
+
+
+@router.get(
+    "/attachments/{attachment_id}/file",
+    tags=["Attachments"],
+    summary="Download or preview an attachment file",
+)
+def download_attachment_file(
+    attachment_id: UUID,
+    inline: bool = Query(False),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_any_permission(*ATTACHMENT_READ_PERMISSIONS)),
+    tenant_id: UUID = Depends(get_current_tenant_id),
+):
+    attachment, local_path, presigned_url = AttachmentService.get_attachment_file(
+        db, attachment_id, tenant_id, current_user=current_user
+    )
+    if local_path is not None:
+        disposition = "inline" if inline else "attachment"
+        return FileResponse(
+            path=str(local_path),
+            media_type=attachment.mime_type,
+            filename=attachment.file_name,
+            headers={"Content-Disposition": f'{disposition}; filename="{attachment.file_name}"'},
+        )
+    return RedirectResponse(url=presigned_url)
 
 
 @router.get(

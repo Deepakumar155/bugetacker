@@ -1,8 +1,9 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
 import TextField from '@mui/material/TextField';
 import MenuItem from '@mui/material/MenuItem';
 import FormControl from '@mui/material/FormControl';
@@ -14,11 +15,16 @@ import Chip from '@mui/material/Chip';
 import Autocomplete from '@mui/material/Autocomplete';
 import Checkbox from '@mui/material/Checkbox';
 import Avatar from '@mui/material/Avatar';
+import AttachFileIcon from '@mui/icons-material/AttachFile';
 import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
+import { useQueryClient } from '@tanstack/react-query';
 import Modal from '@/components/ui/Modal/Modal';
 import ModalActions from '@/components/ui/Modal/ModalActions';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
+import { queryKeys } from '@/lib/query-keys';
+import { uploadIssueAttachment } from '@/api/attachments.api';
+import { formatFileSize, MAX_ATTACHMENT_BYTES } from './IssueAttachmentsPanel';
 import { getInitials } from '@/lib/utils';
 import { PERMISSIONS, userHasJobPermission } from '@/lib/permissions';
 import { useCreateIssue } from '../hooks/useCreateIssue';
@@ -46,7 +52,11 @@ interface Props {
 
 export default function CreateIssueModal({ open, onClose, defaultProjectId, defaultTitle, defaultSteps, defaultIsBug }: Props) {
   const toast = useToast();
+  const qc = useQueryClient();
   const mutation = useCreateIssue();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [uploadingFiles, setUploadingFiles] = useState(false);
   const { data: projectsData } = useProjects(
     { page: 1, limit: 100, search: '', status: 'all' },
     { enabled: open },
@@ -227,8 +237,24 @@ export default function CreateIssueModal({ open, onClose, defaultProjectId, defa
       description: '',
     });
     setError('');
+    setPendingFiles([]);
+    setUploadingFiles(false);
     mutation.reset();
     onClose();
+  };
+
+  const handleQueueFiles = (files: FileList | File[]) => {
+    const valid: File[] = [];
+    for (const file of Array.from(files)) {
+      if (file.size <= 0 || file.size > MAX_ATTACHMENT_BYTES) {
+        toast.error(`"${file.name}" exceeds the 25 MB limit.`);
+        continue;
+      }
+      valid.push(file);
+    }
+    if (valid.length > 0) {
+      setPendingFiles((prev) => [...prev, ...valid]);
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -287,8 +313,32 @@ export default function CreateIssueModal({ open, onClose, defaultProjectId, defa
         estimated_hours: form.estimated_hours ? Number(form.estimated_hours) : undefined,
       },
       {
-        onSuccess: () => {
-          toast.success(`${isBug ? 'Bug' : 'Issue'} "${form.title}" created successfully`);
+        onSuccess: async (created: unknown) => {
+          const createdId = (created as { id?: string } | null)?.id;
+          if (createdId && pendingFiles.length > 0) {
+            setUploadingFiles(true);
+            let failedCount = 0;
+            for (const file of pendingFiles) {
+              try {
+                await uploadIssueAttachment(createdId, file);
+              } catch {
+                failedCount += 1;
+              }
+            }
+            setUploadingFiles(false);
+            qc.invalidateQueries({ queryKey: queryKeys.attachments.all });
+            if (failedCount > 0) {
+              toast.info(
+                `${isBug ? 'Bug' : 'Issue'} "${form.title}" created, but ${failedCount} attachment(s) failed to upload.`,
+              );
+            } else {
+              toast.success(
+                `${isBug ? 'Bug' : 'Issue'} "${form.title}" created with ${pendingFiles.length} attachment(s)`,
+              );
+            }
+          } else {
+            toast.success(`${isBug ? 'Bug' : 'Issue'} "${form.title}" created successfully`);
+          }
           handleClose();
         },
         onError: (err) => setError(getErrorMessage(err)),
@@ -675,7 +725,55 @@ export default function CreateIssueModal({ open, onClose, defaultProjectId, defa
           onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
         />
 
-        <ModalActions onCancel={handleClose} submitLabel={isBug ? 'Create Bug' : 'Create Issue'} loading={mutation.isPending} />
+        {/* Attachments */}
+        <Box sx={{ display: 'grid', gap: 1 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+            <Typography sx={{ fontSize: 12.5, fontWeight: 600, color: 'text.secondary' }}>
+              Attachments (Optional)
+            </Typography>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              hidden
+              onChange={(e) => {
+                if (e.target.files?.length) {
+                  handleQueueFiles(e.target.files);
+                  e.target.value = '';
+                }
+              }}
+            />
+            <Button
+              type="button"
+              size="small"
+              variant="outlined"
+              startIcon={<AttachFileIcon sx={{ fontSize: 15 }} />}
+              onClick={() => fileInputRef.current?.click()}
+              sx={{ textTransform: 'none', fontSize: 12 }}
+            >
+              Attach Files
+            </Button>
+          </Box>
+          {pendingFiles.length > 0 && (
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+              {pendingFiles.map((file, idx) => (
+                <Chip
+                  key={`${file.name}-${idx}`}
+                  size="small"
+                  icon={<AttachFileIcon sx={{ fontSize: 14 }} />}
+                  label={`${file.name} (${formatFileSize(file.size)})`}
+                  onDelete={() => setPendingFiles((prev) => prev.filter((_, i) => i !== idx))}
+                />
+              ))}
+            </Box>
+          )}
+        </Box>
+
+        <ModalActions
+          onCancel={handleClose}
+          submitLabel={isBug ? 'Create Bug' : 'Create Issue'}
+          loading={mutation.isPending || uploadingFiles}
+        />
       </Box>
     </Modal>
   );

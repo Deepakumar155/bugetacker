@@ -3,8 +3,11 @@ Phase 7: Attachment Service
 Business logic for attachment upload intent, presigned URLs,
 tenant boundary validation, and secure downloads/deletion.
 """
+import hashlib
+import mimetypes
 import uuid
 import re
+from pathlib import Path
 from typing import Optional, List, Tuple
 from uuid import UUID
 
@@ -13,7 +16,13 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 
 from core.config import settings
+from core.local_storage import (
+    save_local_file,
+    get_local_file_path,
+    delete_local_file,
+)
 from core.s3 import (
+    get_s3_client,
     generate_presigned_upload_url,
     generate_presigned_download_url,
     delete_s3_object,
@@ -61,6 +70,29 @@ ALLOWED_MIME_TYPES = {
 def _sanitize_filename(filename: str) -> str:
     cleaned = re.sub(r"[^a-zA-Z0-9_.-]", "_", filename)
     return cleaned[:100] or "attachment"
+
+
+def _build_storage_key(
+    tenant_id: UUID,
+    att_id: UUID,
+    clean_name: str,
+    issue_id: Optional[UUID] = None,
+    test_execution_result_id: Optional[UUID] = None,
+) -> str:
+    if issue_id:
+        return f"tenants/{tenant_id}/issues/{issue_id}/{att_id}_{clean_name}"
+    return f"tenants/{tenant_id}/executions/{test_execution_result_id}/{att_id}_{clean_name}"
+
+
+def _build_download_url(attachment: Attachment) -> str:
+    if attachment.s3_bucket == "local":
+        return f"/api/v1/attachments/{attachment.id}/file"
+    return generate_presigned_download_url(
+        object_key=attachment.s3_key,
+        bucket_name=attachment.s3_bucket,
+        expiration_sec=settings.S3_PRESIGNED_EXPIRATION_SEC,
+        response_content_disposition=f'attachment; filename="{attachment.file_name}"',
+    )
 
 
 class AttachmentService:
@@ -130,13 +162,12 @@ class AttachmentService:
             db, tenant_id, data.issue_id, data.test_execution_result_id, current_user=current_user
         )
 
-        # 4. Generate S3 key
+        # 4. Generate storage key
         clean_name = _sanitize_filename(data.file_name)
         att_id = uuid.uuid4()
-        if data.issue_id:
-            s3_key = f"tenants/{tenant_id}/issues/{data.issue_id}/{att_id}_{clean_name}"
-        else:
-            s3_key = f"tenants/{tenant_id}/executions/{data.test_execution_result_id}/{att_id}_{clean_name}"
+        s3_key = _build_storage_key(
+            tenant_id, att_id, clean_name, data.issue_id, data.test_execution_result_id
+        )
 
         # 5. Generate Presigned PUT URL
         upload_url = generate_presigned_upload_url(
@@ -169,6 +200,111 @@ class AttachmentService:
         )
 
     @staticmethod
+    def upload_file(
+        db: Session,
+        file_name: str,
+        content: bytes,
+        content_type: Optional[str],
+        current_user: User,
+        tenant_id: UUID,
+        issue_id: Optional[UUID] = None,
+        test_execution_result_id: Optional[UUID] = None,
+    ) -> AttachmentResponse:
+        file_size = len(content)
+        if file_size <= 0 or file_size > settings.MAX_ATTACHMENT_SIZE_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"File size must be between 1 and {settings.MAX_ATTACHMENT_SIZE_BYTES} bytes",
+            )
+
+        mime_type = (content_type or "").split(";")[0].strip().lower()
+        if not mime_type or mime_type == "application/octet-stream":
+            guessed, _ = mimetypes.guess_type(file_name)
+            if guessed:
+                mime_type = guessed.lower()
+        if mime_type not in ALLOWED_MIME_TYPES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"MIME type '{mime_type or 'unknown'}' is not permitted for attachments",
+            )
+
+        AttachmentService._validate_target(
+            db, tenant_id, issue_id, test_execution_result_id, current_user=current_user
+        )
+
+        clean_name = _sanitize_filename(file_name)
+        att_id = uuid.uuid4()
+        storage_key = _build_storage_key(
+            tenant_id, att_id, clean_name, issue_id, test_execution_result_id
+        )
+        sha256_hash = hashlib.sha256(content).hexdigest()
+
+        if settings.ATTACHMENT_STORAGE_BACKEND.lower() == "local":
+            save_local_file(storage_key, content)
+            bucket = "local"
+        else:
+            get_s3_client().put_object(
+                Bucket=settings.S3_BUCKET_NAME,
+                Key=storage_key,
+                Body=content,
+                ContentType=mime_type,
+            )
+            bucket = settings.S3_BUCKET_NAME
+
+        attachment = Attachment(
+            id=att_id,
+            tenant_id=tenant_id,
+            issue_id=issue_id,
+            test_execution_result_id=test_execution_result_id,
+            file_name=file_name[:255],
+            file_size_bytes=file_size,
+            mime_type=mime_type,
+            s3_bucket=bucket,
+            s3_key=storage_key,
+            sha256_hash=sha256_hash,
+            uploaded_by_user_id=current_user.id,
+        )
+        AttachmentRepository.create(db, attachment)
+
+        resp = AttachmentResponse.model_validate(attachment)
+        resp.download_url = _build_download_url(attachment)
+        return resp
+
+    @staticmethod
+    def get_attachment_file(
+        db: Session,
+        attachment_id: UUID,
+        tenant_id: UUID,
+        current_user: Optional[User] = None,
+    ) -> Tuple[Attachment, Optional[Path], Optional[str]]:
+        attachment = AttachmentRepository.get_by_id(db, attachment_id, tenant_id=tenant_id)
+        if not attachment:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Attachment {attachment_id} not found",
+            )
+
+        if current_user is not None:
+            AttachmentService._validate_target(
+                db,
+                tenant_id,
+                issue_id=attachment.issue_id,
+                test_execution_result_id=attachment.test_execution_result_id,
+                current_user=current_user,
+            )
+
+        if attachment.s3_bucket == "local":
+            return attachment, get_local_file_path(attachment.s3_key), None
+
+        presigned = generate_presigned_download_url(
+            object_key=attachment.s3_key,
+            bucket_name=attachment.s3_bucket,
+            expiration_sec=settings.S3_PRESIGNED_EXPIRATION_SEC,
+            response_content_disposition=f'attachment; filename="{attachment.file_name}"',
+        )
+        return attachment, None, presigned
+
+    @staticmethod
     def get_attachment(
         db: Session,
         attachment_id: UUID,
@@ -191,16 +327,8 @@ class AttachmentService:
                 current_user=current_user,
             )
 
-        # Generate presigned download URL
-        download_url = generate_presigned_download_url(
-            object_key=attachment.s3_key,
-            bucket_name=attachment.s3_bucket,
-            expiration_sec=settings.S3_PRESIGNED_EXPIRATION_SEC,
-            response_content_disposition=f'attachment; filename="{attachment.file_name}"',
-        )
-
         resp = AttachmentResponse.model_validate(attachment)
-        resp.download_url = download_url
+        resp.download_url = _build_download_url(attachment)
         return resp
 
     @staticmethod
@@ -267,14 +395,8 @@ class AttachmentService:
             )
         response_items: List[AttachmentResponse] = []
         for att in items:
-            download_url = generate_presigned_download_url(
-                object_key=att.s3_key,
-                bucket_name=att.s3_bucket,
-                expiration_sec=settings.S3_PRESIGNED_EXPIRATION_SEC,
-                response_content_disposition=f'attachment; filename="{att.file_name}"',
-            )
             r = AttachmentResponse.model_validate(att)
-            r.download_url = download_url
+            r.download_url = _build_download_url(att)
             response_items.append(r)
 
         return response_items, total
@@ -302,8 +424,11 @@ class AttachmentService:
                 detail="Only the uploader or an administrator can delete this attachment",
             )
 
-        # 1. Delete from S3
-        delete_s3_object(attachment.s3_key, bucket_name=attachment.s3_bucket)
+        # 1. Delete from storage (local or S3)
+        if attachment.s3_bucket == "local":
+            delete_local_file(attachment.s3_key)
+        else:
+            delete_s3_object(attachment.s3_key, bucket_name=attachment.s3_bucket)
 
         # 2. Delete from DB
         AttachmentRepository.delete(db, attachment)

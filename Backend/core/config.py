@@ -47,7 +47,9 @@ class Settings(BaseSettings):
     REDIS_SOCKET_TIMEOUT: float = 5.0
     REDIS_SOCKET_CONNECT_TIMEOUT: float = 5.0
 
-    # Object Storage (S3 / MinIO)
+    # Object Storage (Local / S3 / MinIO)
+    ATTACHMENT_STORAGE_BACKEND: str = "local"  # "local" or "s3"
+    LOCAL_UPLOAD_DIR: str = str(BASE_DIR / "uploads")
     S3_ENDPOINT_URL: Optional[str] = None
     S3_REGION_NAME: str = "us-east-1"
     S3_ACCESS_KEY_ID: str = "test-access-key"

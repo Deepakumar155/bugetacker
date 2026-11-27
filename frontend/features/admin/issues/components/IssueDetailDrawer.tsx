@@ -66,8 +66,10 @@ import {
   useDecideWorkflowApproval,
 } from '@/features/admin/approvals/hooks/useApprovals';
 import EditIssueModal from './EditIssueModal';
+import IssueAttachmentsPanel from './IssueAttachmentsPanel';
 import IssueStatusBadge from './IssueStatusBadge';
 import PriorityBadge from './PriorityBadge';
+import { useIssueAttachments } from '../hooks/useIssueAttachments';
 import type { Issue, WorkflowTransitionItem } from '../types/issues.types';
 import type { WorkflowApprovalItem } from '@/features/admin/approvals/types/approvals.types';
 
@@ -173,6 +175,8 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
   const { data: comments = [], isLoading: loadingComments } = useIssueComments(activeIssueId);
   const { data: history = [], isLoading: loadingHistory } = useIssueHistory(activeIssueId);
   const { data: timeLogs = [], isLoading: loadingTimeLogs } = useIssueTimeLogs(activeIssueId);
+  const { data: attachmentsData } = useIssueAttachments(activeIssueId ?? undefined);
+  const attachmentsCount = attachmentsData?.total ?? attachmentsData?.items?.length ?? 0;
 
   const addComment = useAddIssueComment(issue?.id ?? '');
   const updateComment = useUpdateIssueComment(issue?.id ?? '');
@@ -809,6 +813,7 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
             <Tab label={`Comments (${(comments as unknown[]).length})`} sx={{ fontSize: 13, minHeight: 44 }} />
             <Tab label={`History (${(history as unknown[]).length})`} sx={{ fontSize: 13, minHeight: 44 }} />
             <Tab label={`Time Logs (${timeLogs.length})`} sx={{ fontSize: 13, minHeight: 44 }} />
+            <Tab label={`Attachments (${attachmentsCount})`} sx={{ fontSize: 13, minHeight: 44 }} />
           </Tabs>
         </Box>
 
@@ -1278,6 +1283,18 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
                 </Box>
               )}
             </Box>
+          </TabPanel>
+
+          {/* Attachments Tab */}
+          <TabPanel value={tab} index={4}>
+            {displayIssue?.id && (
+              <IssueAttachmentsPanel
+                issueId={displayIssue.id}
+                canUpload={canUpdate}
+                canDelete={canDelete || isAdmin}
+                currentUserId={currentUser?.id}
+              />
+            )}
           </TabPanel>
         </Box>
 
