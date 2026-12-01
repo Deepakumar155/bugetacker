@@ -98,6 +98,24 @@ class User(Base):
         nullable=False
     )
 
+    # Demo user configuration
+    is_demo: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("false"),
+        nullable=False
+    )
+
+    demo_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True
+    )
+
+    demo_notes: Mapped[str | None] = mapped_column(
+        String(500),
+        nullable=True
+    )
+
     # Timestamps
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -158,5 +176,12 @@ class User(Base):
             func.lower(email),
             unique=True,
             postgresql_where=text("tenant_id IS NULL")
+        ),
+
+        # Fast lookup for demo users and expiry checks
+        Index(
+            "ix_users_demo_expires",
+            is_demo,
+            demo_expires_at,
         ),
     )

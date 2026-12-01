@@ -33,6 +33,9 @@ import BugReportOutlinedIcon from '@mui/icons-material/BugReportOutlined';
 import AccessTimeOutlinedIcon from '@mui/icons-material/AccessTimeOutlined';
 import FolderOpenOutlinedIcon from '@mui/icons-material/FolderOpenOutlined';
 import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
+import ApartmentOutlinedIcon from '@mui/icons-material/ApartmentOutlined';
+import CreditCardOutlinedIcon from '@mui/icons-material/CreditCardOutlined';
+import TimerOutlinedIcon from '@mui/icons-material/TimerOutlined';
 import NavigateNextIcon from '@mui/icons-material/NavigateNext';
 import { HEADER_HEIGHT } from '@/config/navigation';
 import { useColorMode } from '@/providers/DashboardThemeProvider';
@@ -67,12 +70,13 @@ export default function Header({
   externalLink,
   quickCreateAccess,
 }: HeaderProps) {
+  const pathname = usePathname();
+  const isSuperAdmin = pathname.startsWith('/super-admin');
   const allowIssue = quickCreateAccess?.issue ?? true;
   const allowTime = quickCreateAccess?.time ?? true;
   const allowProject = quickCreateAccess?.project ?? true;
   const allowTeam = quickCreateAccess?.team ?? true;
-  const hasQuickCreate = allowIssue || allowTime || allowProject || allowTeam;
-  const pathname = usePathname();
+  const hasQuickCreate = isSuperAdmin || allowIssue || allowTime || allowProject || allowTeam;
   const router = useRouter();
   const { mode, toggleMode } = useColorMode();
   const theme = useTheme();
@@ -107,7 +111,9 @@ export default function Header({
       approvals: 'Approvals',
       settings: 'Settings',
       tenants: 'Tenants',
+      'demo-users': 'Demo Logins',
       plans: 'Plans',
+      'audit-logs': 'Audit Logs',
     };
 
     return {
@@ -122,6 +128,10 @@ export default function Header({
 
   const handleQuickCreate = (targetPath: string) => {
     setCreateAnchorEl(null);
+    if (isSuperAdmin) {
+      router.push(`/super-admin/${targetPath}`);
+      return;
+    }
     if (tenantSlug) {
       router.push(`/${tenantSlug}/${targetPath}`);
     }
@@ -200,7 +210,11 @@ export default function Header({
         <TextField
           size="small"
           fullWidth
-          placeholder="Search issues, bugs, projects, teams..."
+          placeholder={
+            isSuperAdmin
+              ? 'Search tenants, demo logins, plans...'
+              : 'Search issues, bugs, projects, teams...'
+          }
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           slotProps={{
@@ -293,7 +307,31 @@ export default function Header({
                 },
               }}
             >
-              {allowIssue && (
+              {isSuperAdmin && (
+                <MenuItem onClick={() => handleQuickCreate('tenants')}>
+                  <ListItemIcon>
+                    <ApartmentOutlinedIcon fontSize="small" sx={{ color: 'primary.main' }} />
+                  </ListItemIcon>
+                  New Tenant
+                </MenuItem>
+              )}
+              {isSuperAdmin && (
+                <MenuItem onClick={() => handleQuickCreate('demo-users')}>
+                  <ListItemIcon>
+                    <TimerOutlinedIcon fontSize="small" sx={{ color: 'warning.main' }} />
+                  </ListItemIcon>
+                  New Demo Login
+                </MenuItem>
+              )}
+              {isSuperAdmin && (
+                <MenuItem onClick={() => handleQuickCreate('plans')}>
+                  <ListItemIcon>
+                    <CreditCardOutlinedIcon fontSize="small" sx={{ color: 'success.main' }} />
+                  </ListItemIcon>
+                  New Plan
+                </MenuItem>
+              )}
+              {!isSuperAdmin && allowIssue && (
                 <MenuItem onClick={() => handleQuickCreate('issues')}>
                   <ListItemIcon>
                     <BugReportOutlinedIcon fontSize="small" sx={{ color: 'error.main' }} />
@@ -301,7 +339,7 @@ export default function Header({
                   New Bug / Issue
                 </MenuItem>
               )}
-              {allowTime && (
+              {!isSuperAdmin && allowTime && (
                 <MenuItem onClick={() => handleQuickCreate('timesheet')}>
                   <ListItemIcon>
                     <AccessTimeOutlinedIcon fontSize="small" sx={{ color: 'primary.main' }} />
@@ -309,7 +347,7 @@ export default function Header({
                   Log Time
                 </MenuItem>
               )}
-              {allowProject && (
+              {!isSuperAdmin && allowProject && (
                 <MenuItem onClick={() => handleQuickCreate('projects')}>
                   <ListItemIcon>
                     <FolderOpenOutlinedIcon fontSize="small" sx={{ color: 'warning.main' }} />
@@ -317,7 +355,7 @@ export default function Header({
                   New Project
                 </MenuItem>
               )}
-              {allowTeam && (
+              {!isSuperAdmin && allowTeam && (
                 <MenuItem onClick={() => handleQuickCreate('teams')}>
                   <ListItemIcon>
                     <GroupsOutlinedIcon fontSize="small" sx={{ color: 'secondary.main' }} />

@@ -25,6 +25,8 @@ interface RawTenantUser {
   tenant_name?: string;
   tenant_slug?: string;
   must_reset_password?: boolean;
+  is_demo?: boolean;
+  demo_expires_at?: string | null;
 }
 
 export interface ChangePasswordPayload {
@@ -44,6 +46,8 @@ function toTenantUser(data: RawTenantUser): TenantAdminUser {
     tenantName,
     tenantSlug: data.tenant_slug ?? (slugify(tenantName) || String(data.tenant_id ?? '')),
     mustResetPassword: data.must_reset_password ?? false,
+    isDemo: data.is_demo ?? false,
+    demoExpiresAt: data.demo_expires_at ?? null,
   };
 }
 

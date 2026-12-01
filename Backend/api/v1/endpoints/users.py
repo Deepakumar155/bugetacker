@@ -41,6 +41,8 @@ def _user_to_dict(u: User) -> dict:
         "role": u.role.role_name if u.role else "unknown",
         "permissions": (u.role.permissions or {}) if (u.role and u.role.is_active) else {},
         "is_active": u.is_active,
+        "is_demo": bool(u.is_demo),
+        "demo_expires_at": u.demo_expires_at.isoformat() if u.demo_expires_at else None,
         "created_at": u.created_at.isoformat(),
     }
 

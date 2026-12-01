@@ -10,6 +10,12 @@ export const queryKeys = {
     list: (params: object) => ['tenants', 'list', params] as const,
     stats: ['tenants', 'stats'] as const,
   },
+  demoUsers: {
+    all: ['demo-users'] as const,
+    list: (params: object) => ['demo-users', 'list', params] as const,
+    stats: ['demo-users', 'stats'] as const,
+    tenantRoles: (tenantId: string) => ['demo-users', 'tenant-roles', tenantId] as const,
+  },
     projects: {
     all: ['projects'] as const,
     list: (params: object) => ['projects', 'list', params] as const,
@@ -24,6 +30,11 @@ export const queryKeys = {
     list: ['plans', 'list'] as const,
     options: ['plans', 'options'] as const,
   },
+  subscriptions: {
+  all: ['subscriptions'] as const,
+  tenant: (tenantId: string) =>
+    ['subscriptions', 'tenant', tenantId] as const,
+},
   issues: {
     all: ['issues'] as const,
     list: (params: object) => ['issues', 'list', params] as const,

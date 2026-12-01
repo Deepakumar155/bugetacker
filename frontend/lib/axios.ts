@@ -10,10 +10,7 @@ export const apiClient = axios.create({
 
 apiClient.interceptors.request.use((config) => {
   const portal = portalFromUrl(config.url);
-  let token = getToken(portal);
-  if (!token) {
-    token = getToken(portal === 'superAdmin' ? 'tenant' : 'superAdmin');
-  }
+  const token = getToken(portal);
   if (token) config.headers.Authorization = `Bearer ${token}`;
   return config;
 });

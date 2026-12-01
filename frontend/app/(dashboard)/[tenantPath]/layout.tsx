@@ -7,6 +7,8 @@ import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
 import Typography from '@mui/material/Typography';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
+import TimerOutlinedIcon from '@mui/icons-material/TimerOutlined';
+import { formatExpiryDateTime, formatRemainingDuration } from '@/lib/utils';
 import AuthGuard from '@/components/auth/AuthGuard';
 import DashboardThemeProvider from '@/providers/DashboardThemeProvider';
 import { ToastProvider } from '@/components/feedback/Toast/Toast';
@@ -24,6 +26,7 @@ import { formatRole } from '@/lib/utils';
 function AdminShell({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const router = useRouter();
   const pathname = usePathname();
@@ -93,6 +96,19 @@ function AdminShell({ children }: { children: ReactNode }) {
     if (isError && !ownSlug) router.replace(ROUTES.admin.login);
   }, [isError, ownSlug, router]);
 
+  useEffect(() => {
+    if (!user?.isDemo || !user?.demoExpiresAt) return;
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [user?.isDemo, user?.demoExpiresAt]);
+
+  const demoRemainingSeconds =
+    user?.isDemo && user?.demoExpiresAt
+      ? Math.max(0, Math.floor((new Date(user.demoExpiresAt).getTime() - nowMs) / 1000))
+      : null;
+
   if (mustReset || (isLoading && isChangePasswordRoute)) {
     return <Box sx={{ minHeight: '100vh', bgcolor: '#F8FAFC' }} />;
   }
@@ -137,6 +153,35 @@ function AdminShell({ children }: { children: ReactNode }) {
               loggingOut={logout.isPending}
               quickCreateAccess={quickCreateAccess}
             />
+            {user?.isDemo && (
+              <Box
+                sx={{
+                  px: 3,
+                  py: 1,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 1,
+                  bgcolor: 'rgba(245, 158, 11, 0.12)',
+                  borderBottom: '1px solid',
+                  borderColor: 'divider',
+                }}
+              >
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                  <TimerOutlinedIcon sx={{ fontSize: 18, color: 'warning.main' }} />
+                  <Typography sx={{ fontSize: 13, fontWeight: 600 }}>
+                    Demo Session
+                    {user.demoExpiresAt ? ` · ${formatRemainingDuration(demoRemainingSeconds)}` : ''}
+                  </Typography>
+                </Box>
+                {user.demoExpiresAt && (
+                  <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>
+                    Expires on {formatExpiryDateTime(user.demoExpiresAt)}
+                  </Typography>
+                )}
+              </Box>
+            )}
             <Box component="main" sx={{ flex: 1 }}>
               {blocked ? null : routeDenied ? (
                 <Box sx={{ display: 'grid', placeItems: 'center', minHeight: 'calc(100vh - 80px)', px: 3 }}>

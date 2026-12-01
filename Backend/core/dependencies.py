@@ -6,7 +6,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session, joinedload
 
 from core.database import get_db
-from core.security import validate_token
+from core.security import validate_token, is_demo_user_expired
 from models.user import User
 from models.tenant import Tenant
 from core.redis import redis_client
@@ -63,6 +63,12 @@ def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found or inactive",
+        )
+
+    if is_demo_user_expired(user.is_demo, user.demo_expires_at):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Demo access has expired. Please contact your platform administrator.",
         )
 
     return user

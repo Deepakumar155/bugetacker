@@ -14,6 +14,16 @@ export const ENDPOINTS = {
     detail: (id: string) => `/superadmin/tenants/${id}`,
     resetPassword: (id: string) => `/superadmin/tenants/${id}/reset-admin-password`,
   },
+  demoUsers: {
+    list: '/superadmin/demo-users',
+    stats: '/superadmin/demo-users/stats',
+    tenantRoles: (tenantId: string) => `/superadmin/demo-users/tenants/${tenantId}/roles`,
+    detail: (id: string) => `/superadmin/demo-users/${id}`,
+    extend: (id: string) => `/superadmin/demo-users/${id}/extend`,
+    expireNow: (id: string) => `/superadmin/demo-users/${id}/expire-now`,
+    status: (id: string) => `/superadmin/demo-users/${id}/status`,
+    resetPassword: (id: string) => `/superadmin/demo-users/${id}/reset-password`,
+  },
   projects: {
     list: '/projects',
     detail: (id: string) => `/projects/${id}`,
@@ -43,6 +53,11 @@ export const ENDPOINTS = {
     list: '/test-suites',
     detail: (id: string) => `/test-suites/${id}`,
   },
+  subscriptions: {
+  tenant: (tenantId: string) => `/subscriptions/tenants/${tenantId}`,
+  trial: (tenantId: string) => `/subscriptions/tenants/${tenantId}/trial`,
+  status: (tenantId: string) => `/subscriptions/tenants/${tenantId}/status`,
+},
   testCases: {
     list: '/test-cases',
     exportCsv: '/test-cases/export/csv',

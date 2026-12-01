@@ -2,7 +2,7 @@ from typing import Tuple
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
-from core.security import verify_password, create_token
+from core.security import verify_password, create_token, is_demo_user_expired
 from repositories.user_repository import (
     get_users_by_email,
     get_role_name,
@@ -44,7 +44,17 @@ def authenticate_user(
             detail="Account or tenant workspace is inactive"
         )
 
-    user = active_users[0]
+    valid_users = [
+        u for u in active_users
+        if not is_demo_user_expired(u.is_demo, u.demo_expires_at)
+    ]
+    if not valid_users:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo account has expired. Please contact your platform administrator."
+        )
+
+    user = valid_users[0]
 
     role_name = get_role_name(db, user.role_id)
     if role_name is None or (not user.is_platform_admin and user.role is not None and not user.role.is_active):
@@ -53,5 +63,10 @@ def authenticate_user(
             detail="User role not found or inactive"
         )
 
-    token = create_token(user.id, role_name, tenant_id=user.tenant_id)
+    token = create_token(
+        user.id,
+        role_name,
+        tenant_id=user.tenant_id,
+        expires_at=user.demo_expires_at if user.is_demo else None,
+    )
     return user, token

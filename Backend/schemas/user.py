@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 from typing import Annotated
 
 from pydantic import (
@@ -119,6 +120,10 @@ class UserResponse(BaseModel):
     must_change_password: bool = False
 
     must_reset_password: bool = False
+
+    is_demo: bool = False
+
+    demo_expires_at: datetime | None = None
 
     @field_validator("role", mode="before")
     @classmethod

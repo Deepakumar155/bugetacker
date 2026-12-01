@@ -18,10 +18,12 @@ from api.v1.endpoints import time_logs
 from api.v1.endpoints import timesheets
 from api.v1.endpoints import plans
 from api.v1.endpoints import superadmin
+from api.v1.endpoints import demo_users
 from api.v1.endpoints import analytics
 from api.v1.endpoints import dashboard
 from api.v1.endpoints import reports
 from api.v1.endpoints import audit_logs
+from api.v1.endpoints import subscriptions
 
 
 api_router = APIRouter()
@@ -123,11 +125,22 @@ api_router.include_router(
     prefix="/plans",
     tags=["Subscription Plans"]
 )
+api_router.include_router(
+    subscriptions.router,
+    prefix="/subscriptions",
+    tags=["Tenant Subscriptions"]
+)
 
 api_router.include_router(
     superadmin.router,
     prefix="/superadmin",
     tags=["Superadmin Operations"]
+)
+
+api_router.include_router(
+    demo_users.router,
+    prefix="/superadmin/demo-users",
+    tags=["Demo Users"]
 )
 
 api_router.include_router(

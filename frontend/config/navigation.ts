@@ -14,6 +14,7 @@ import AccessTimeOutlinedIcon from '@mui/icons-material/AccessTimeOutlined';
 import BarChartOutlinedIcon from '@mui/icons-material/BarChartOutlined';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
 import HistoryOutlinedIcon from '@mui/icons-material/HistoryOutlined';
+import TimerOutlinedIcon from '@mui/icons-material/TimerOutlined';
 import { tenantRoute } from '@/lib/tenant-path';
 import { PERMISSIONS } from '@/lib/permissions';
 
@@ -48,6 +49,14 @@ export const SUPER_ADMIN_NAV: NavItem[] = [
     label: 'Tenants',
     href: '/super-admin/tenants',
     icon: ApartmentOutlinedIcon,
+    category: 'PLATFORM MANAGEMENT',
+    hubs: ['all', 'admin'],
+  },
+  {
+    id: 'sa-demo-users',
+    label: 'Demo Logins',
+    href: '/super-admin/demo-users',
+    icon: TimerOutlinedIcon,
     category: 'PLATFORM MANAGEMENT',
     hubs: ['all', 'admin'],
   },

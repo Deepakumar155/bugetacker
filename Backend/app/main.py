@@ -48,6 +48,11 @@ async def lifespan(app: FastAPI):
                 "CREATE INDEX IF NOT EXISTS ix_audit_logs_entity ON audit_logs (entity_type, entity_id)",
                 "CREATE INDEX IF NOT EXISTS ix_audit_logs_category ON audit_logs (category)",
                 "CREATE INDEX IF NOT EXISTS ix_audit_logs_severity ON audit_logs (severity)",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_demo BOOLEAN NOT NULL DEFAULT false",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS demo_expires_at TIMESTAMPTZ",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS demo_notes VARCHAR(500)",
+                "CREATE INDEX IF NOT EXISTS ix_users_demo_expires ON users (is_demo, demo_expires_at)",
+                "ALTER TABLE workflow_states ADD COLUMN IF NOT EXISTS rules JSONB NOT NULL DEFAULT '{}'::jsonb",
             ):
                 ddl_conn.execute(text(stmt))
         logger.info("Database connection pool initialized and verified.")

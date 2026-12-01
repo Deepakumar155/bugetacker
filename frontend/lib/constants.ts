@@ -3,6 +3,7 @@ export const ROUTES = {
     login: '/login',
     dashboard: '/super-admin/dashboard',
     tenants: '/super-admin/tenants',
+    demoUsers: '/super-admin/demo-users',
     plans: '/super-admin/plans',
     auditLogs: '/super-admin/audit-logs',
   },

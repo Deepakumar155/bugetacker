@@ -1,6 +1,7 @@
 
 import uuid
 from datetime import datetime
+
 from typing import Optional, TYPE_CHECKING
 
 from sqlalchemy import (
@@ -23,6 +24,7 @@ if TYPE_CHECKING:
     from models.user import User
     from models.role import Role
     from models.plan import Plan
+    from models.tenant_subscription import TenantSubscription
 
 
 class Tenant(Base):
@@ -107,7 +109,11 @@ class Tenant(Base):
         onupdate=func.now(),
         nullable=False
     )
-
+    subscription: Mapped[Optional["TenantSubscription"]] = relationship(
+    "TenantSubscription",
+    back_populates="tenant",
+    uselist=False
+)
     # Relationships
     users: Mapped[list["User"]] = relationship(
         "User",

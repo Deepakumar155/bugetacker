@@ -8,4 +8,6 @@ export interface TenantAdminUser {
   tenantName: string;
   tenantSlug: string;
   mustResetPassword?: boolean;
+  isDemo?: boolean;
+  demoExpiresAt?: string | null;
 }
