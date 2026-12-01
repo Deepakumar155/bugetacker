@@ -20,6 +20,8 @@ from api.v1.endpoints import plans
 from api.v1.endpoints import superadmin
 from api.v1.endpoints import analytics
 from api.v1.endpoints import dashboard
+from api.v1.endpoints import reports
+from api.v1.endpoints import audit_logs
 
 
 api_router = APIRouter()
@@ -138,6 +140,17 @@ api_router.include_router(
     dashboard.router,
     prefix="/dashboard",
     tags=["Workspace Dashboard"]
+)
+
+api_router.include_router(
+    reports.router,
+    prefix="/reports",
+    tags=["Configurable Reports"]
+)
+
+api_router.include_router(
+    audit_logs.router,
+    tags=["Audit Logs"]
 )
 
 

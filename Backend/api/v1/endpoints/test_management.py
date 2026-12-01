@@ -3,6 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
+from core.csv_utils import build_csv_response
 from core.database import get_db
 from core.dependencies import (
     get_current_user,
@@ -238,6 +239,78 @@ def list_test_cases(
         current_user=current_user,
     )
     return PaginatedTestCasesResponse(total=total, limit=limit, offset=offset, items=items)
+
+
+@router.get(
+    "/test-cases/export/csv",
+    summary="Export test cases to CSV",
+)
+def export_test_cases_csv(
+    project_id: Optional[UUID] = Query(None),
+    test_suite_id: Optional[UUID] = Query(None),
+    suite_id: Optional[UUID] = Query(None),
+    sprint_id: Optional[UUID] = Query(None),
+    milestone_id: Optional[UUID] = Query(None),
+    project_module_id: Optional[UUID] = Query(None),
+    priority_id: Optional[UUID] = Query(None),
+    execution_type_id: Optional[UUID] = Query(None),
+    current_state_id: Optional[UUID] = Query(None),
+    is_active: Optional[bool] = Query(None),
+    search: Optional[str] = Query(None),
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(require_any_permission(*TEST_CASE_READ_PERMISSIONS)),
+    db: Session = Depends(get_db),
+):
+    items, _ = TestCaseService.list_test_cases(
+        db=db,
+        tenant_id=tenant_id,
+        project_id=project_id,
+        test_suite_id=test_suite_id or suite_id,
+        sprint_id=sprint_id,
+        milestone_id=milestone_id,
+        project_module_id=project_module_id,
+        priority_id=priority_id,
+        execution_type_id=execution_type_id,
+        current_state_id=current_state_id,
+        is_active=is_active,
+        search=search,
+        include_deleted=False,
+        limit=5000,
+        offset=0,
+        current_user=current_user,
+    )
+    headers = [
+        "Key",
+        "Title",
+        "Suite",
+        "Priority",
+        "Status",
+        "Execution Type",
+        "Sprint",
+        "Milestone",
+        "Module",
+        "Preconditions",
+        "Created By",
+        "Created At",
+    ]
+    rows = []
+    for tc in items:
+        r = TestCaseResponse.model_validate(tc)
+        rows.append([
+            r.case_key,
+            r.title,
+            r.suite_name or "",
+            r.priority_name or "",
+            r.state_name or "",
+            r.execution_type_name or "",
+            r.sprint_name or "",
+            r.milestone_name or "",
+            r.module_name or "",
+            r.preconditions or "",
+            r.created_by_name or "",
+            r.created_at.isoformat() if r.created_at else "",
+        ])
+    return build_csv_response(headers, rows, "test_cases.csv")
 
 
 @router.get(

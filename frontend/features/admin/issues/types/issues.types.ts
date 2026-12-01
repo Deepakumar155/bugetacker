@@ -101,6 +101,12 @@ export interface Issue {
   estimated_hours?: number;
   actual_hours?: number;
   due_date?: string | null;
+  sla_status?: 'ON_TRACK' | 'AT_RISK' | 'BREACHED' | 'MET' | null;
+  sla_target_hours?: number | null;
+  sla_due_at?: string | null;
+  sla_remaining_hours?: number | null;
+  sla_escalated_at?: string | null;
+  sla_escalated_to?: string | null;
   created_at: string;
   updated_at: string;
 }

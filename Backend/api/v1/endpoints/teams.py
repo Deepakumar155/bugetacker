@@ -11,6 +11,7 @@ from core.database import get_db
 from core.dependencies import get_current_tenant_id, require_any_permission
 from models.user import User
 from services.team_service import TeamService
+from services.audit_service import AuditService
 
 router = APIRouter()
 
@@ -47,7 +48,24 @@ def create_team(
     tenant_id: UUID = Depends(get_current_tenant_id),
     current_user: User = Depends(require_any_permission("admin", "team:create", "team:manage")),
 ):
-    return TeamService.create_team(body, tenant_id, current_user.id, db)
+    team = TeamService.create_team(body, tenant_id, current_user.id, db)
+    AuditService.log(
+        db,
+        action="team.created",
+        scope="tenant",
+        category="iam",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="info",
+        entity_type="team",
+        entity_id=team.get("id") if isinstance(team, dict) else getattr(team, "id", None),
+        entity_name=team.get("name") if isinstance(team, dict) else getattr(team, "name", body.get("name")),
+        summary=f"Created team '{body.get('name', '')}'",
+        new_values={"name": body.get("name"), "description": body.get("description")},
+        status_code=201,
+        commit=True,
+    )
+    return team
 
 
 @router.get("/{team_id}", summary="Get team detail with members")
@@ -68,7 +86,24 @@ def update_team(
     tenant_id: UUID = Depends(get_current_tenant_id),
     current_user: User = Depends(require_any_permission("admin", "team:update", "team:manage")),
 ):
-    return TeamService.update_team(team_id, body, tenant_id, db)
+    team = TeamService.update_team(team_id, body, tenant_id, db)
+    AuditService.log(
+        db,
+        action="team.updated",
+        scope="tenant",
+        category="iam",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="info",
+        entity_type="team",
+        entity_id=team_id,
+        entity_name=team.get("name") if isinstance(team, dict) else getattr(team, "name", None),
+        summary=f"Updated team '{team.get('name') if isinstance(team, dict) else team_id}'",
+        new_values=body,
+        status_code=200,
+        commit=True,
+    )
+    return team
 
 
 @router.delete("/{team_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a team")
@@ -79,6 +114,20 @@ def delete_team(
     current_user: User = Depends(require_any_permission("admin", "team:delete", "team:manage")),
 ):
     TeamService.delete_team(team_id, tenant_id, db)
+    AuditService.log(
+        db,
+        action="team.deleted",
+        scope="tenant",
+        category="iam",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="warning",
+        entity_type="team",
+        entity_id=team_id,
+        summary=f"Deleted team {team_id}",
+        status_code=204,
+        commit=True,
+    )
 
 
 @router.post("/{team_id}/members", summary="Add a member to a team")
@@ -95,7 +144,23 @@ def add_member(
     except (ValueError, TypeError):
         raise HTTPException(status_code=422, detail="Valid user_id UUID is required")
     is_lead = bool(body.get("is_lead", False))
-    return TeamService.add_member(team_id, user_id, is_lead, tenant_id, db)
+    result = TeamService.add_member(team_id, user_id, is_lead, tenant_id, db)
+    AuditService.log(
+        db,
+        action="team.member_added",
+        scope="tenant",
+        category="iam",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="info",
+        entity_type="team",
+        entity_id=team_id,
+        summary=f"Added user {user_id} to team {team_id}",
+        new_values={"user_id": str(user_id), "is_lead": is_lead},
+        status_code=200,
+        commit=True,
+    )
+    return result
 
 
 @router.delete("/{team_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Remove a member from a team")
@@ -107,3 +172,18 @@ def remove_member(
     current_user: User = Depends(require_any_permission("admin", "team:update", "team:manage")),
 ):
     TeamService.remove_member(team_id, user_id, tenant_id, db)
+    AuditService.log(
+        db,
+        action="team.member_removed",
+        scope="tenant",
+        category="iam",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="info",
+        entity_type="team",
+        entity_id=team_id,
+        summary=f"Removed user {user_id} from team {team_id}",
+        old_values={"user_id": str(user_id)},
+        status_code=204,
+        commit=True,
+    )

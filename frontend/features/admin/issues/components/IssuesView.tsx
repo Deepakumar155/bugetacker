@@ -7,6 +7,11 @@ import MuiButton from '@mui/material/Button';
 import TableRow from '@mui/material/TableRow';
 import TableCell from '@mui/material/TableCell';
 import AddIcon from '@mui/icons-material/Add';
+import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
+import { ENDPOINTS } from '@/api/endpoints';
+import { useToast } from '@/components/feedback/Toast/Toast';
+import { getErrorMessage } from '@/lib/api-error';
+import { downloadCsv } from '@/lib/csv-export';
 import PageContainer from '@/components/layout/PageContainer/PageContainer';
 import PageHeader from '@/components/layout/PageHeader/PageHeader';
 import Pagination from '@/components/data-display/Pagination/Pagination';
@@ -31,6 +36,7 @@ import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import Typography from '@mui/material/Typography';
 import Chip from '@mui/material/Chip';
+import Tooltip from '@mui/material/Tooltip';
 import Avatar from '@mui/material/Avatar';
 import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
 import EmptyState from '@/components/data-display/EmptyState/EmptyState';
@@ -42,7 +48,26 @@ const CATEGORY_OPTIONS = [
   { value: 'ISSUE', label: 'Issue / Task' },
 ];
 
-const COLUMNS = ['Issue / Defect', 'Status', 'Priority', 'Reported By (Created)', 'Assignee / Fixed By', 'Created Date'];
+const COLUMNS = ['Issue / Defect', 'Status', 'Priority', 'SLA', 'Reported By (Created)', 'Assignee / Fixed By', 'Created Date'];
+
+function formatSlaBadge(row: Issue) {
+  if (!row.sla_status) return null;
+  const rem = row.sla_remaining_hours ?? 0;
+  const absH = Math.abs(rem);
+  const timeText = absH >= 24 ? `${(absH / 24).toFixed(1)}d` : `${absH.toFixed(1)}h`;
+
+  if (row.sla_status === 'BREACHED') {
+    const label = row.sla_escalated_to ? `Breached (${timeText}) • Escalated` : `Breached (${timeText})`;
+    return { label, color: 'error' as const, variant: 'filled' as const };
+  }
+  if (row.sla_status === 'AT_RISK') {
+    return { label: `At Risk (${timeText} left)`, color: 'warning' as const, variant: 'filled' as const };
+  }
+  if (row.sla_status === 'MET') {
+    return { label: 'SLA Met', color: 'success' as const, variant: 'outlined' as const };
+  }
+  return { label: `On Track (${timeText} left)`, color: 'success' as const, variant: 'outlined' as const };
+}
 
 function isResolvedIssue(row: Issue): boolean {
   const cat = (row.status_category ?? '').toUpperCase();
@@ -57,11 +82,13 @@ function isResolvedIssue(row: Issue): boolean {
 }
 
 export default function IssuesView() {
+  const toast = useToast();
   const { canAny } = useTenantPermissions();
   const canCreateIssue = canAny(PERMISSIONS.issuesCreate);
   const canReadProjects = canAny([...PERMISSIONS.projectsView, ...PERMISSIONS.issuesView]);
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [exportingCsv, setExportingCsv] = useState(false);
   const [selectedIssue, setSelectedIssue] = useState<Issue | null>(null);
   const list = usePagedList({ project: 'all', category: 'all', priority: 'all', assignee: 'all' });
 
@@ -107,17 +134,46 @@ export default function IssuesView() {
 
   const rows = (data?.items ?? []) as Issue[];
 
+  const handleExportCsv = async () => {
+    setExportingCsv(true);
+    try {
+      await downloadCsv(ENDPOINTS.issues.exportCsv, 'issues_and_bugs.csv', {
+        search: list.debouncedSearch,
+        project_id: list.filters.project,
+        issue_category: list.filters.category,
+        priority_id: list.filters.priority,
+        assignee_id: list.filters.assignee,
+      });
+      toast.success('Exported issues_and_bugs.csv');
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setExportingCsv(false);
+    }
+  };
+
   return (
     <PageContainer>
       <PageHeader
         title="Issues & Bugs"
         subtitle="Track, fix, verify, and close issues, bugs, and defects"
         action={
-          canCreateIssue ? (
-            <Button startIcon={<AddIcon />} onClick={() => setCreateOpen(true)} sx={{ py: 1, px: 2.5, fontSize: 14 }}>
-              New Issue
-            </Button>
-          ) : undefined
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            <MuiButton
+              variant="outlined"
+              startIcon={<DownloadOutlinedIcon />}
+              disabled={exportingCsv}
+              onClick={handleExportCsv}
+              sx={{ py: 0.9, px: 2, fontSize: 13.5, textTransform: 'none', borderRadius: '10px', fontWeight: 600 }}
+            >
+              {exportingCsv ? 'Exporting...' : 'Export CSV'}
+            </MuiButton>
+            {canCreateIssue && (
+              <Button startIcon={<AddIcon />} onClick={() => setCreateOpen(true)} sx={{ py: 1, px: 2.5, fontSize: 14 }}>
+                New Issue
+              </Button>
+            )}
+          </Box>
         }
       />
 
@@ -187,6 +243,28 @@ export default function IssuesView() {
                     </TableCell>
                     <TableCell sx={{ py: 1.75, borderColor: 'divider' }}>
                       <PriorityBadge priority={row.priority_name || row.priority} colorHex={row.priority_color} />
+                    </TableCell>
+                    <TableCell sx={{ py: 1.75, borderColor: 'divider' }}>
+                      {(() => {
+                        const badge = formatSlaBadge(row);
+                        if (!badge) {
+                          return <Typography sx={{ fontSize: 12, color: 'text.disabled' }}>—</Typography>;
+                        }
+                        const tip = row.sla_escalated_to
+                          ? `Target: ${row.sla_target_hours}h • Reported to ${row.sla_escalated_to}`
+                          : `Target: ${row.sla_target_hours}h`;
+                        return (
+                          <Tooltip title={tip}>
+                            <Chip
+                              label={badge.label}
+                              size="small"
+                              color={badge.color}
+                              variant={badge.variant}
+                              sx={{ height: 22, fontSize: 11, fontWeight: 600 }}
+                            />
+                          </Tooltip>
+                        );
+                      })()}
                     </TableCell>
                     <TableCell sx={{ py: 1.75, borderColor: 'divider' }}>
                       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>

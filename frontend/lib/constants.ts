@@ -4,6 +4,7 @@ export const ROUTES = {
     dashboard: '/super-admin/dashboard',
     tenants: '/super-admin/tenants',
     plans: '/super-admin/plans',
+    auditLogs: '/super-admin/audit-logs',
   },
   admin: {
     login: '/login',

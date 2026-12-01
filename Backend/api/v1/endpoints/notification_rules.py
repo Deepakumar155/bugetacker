@@ -21,6 +21,7 @@ from schemas.notification_rule import (
     PaginatedNotificationRulesResponse,
 )
 from services.notification_rule_service import NotificationRuleService
+from services.audit_service import AuditService
 
 router = APIRouter()
 
@@ -38,7 +39,24 @@ def create_notification_rule(
     current_user: User = Depends(require_any_permission("notification_rules:manage", "notification_rules:create", "admin")),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
-    return NotificationRuleService.create_rule(db, data, current_user, tenant_id)
+    rule = NotificationRuleService.create_rule(db, data, current_user, tenant_id)
+    AuditService.log(
+        db,
+        action="notification_rule.created",
+        scope="tenant",
+        category="configuration",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="info",
+        entity_type="notification_rule",
+        entity_id=rule.id,
+        entity_name=rule.event_type,
+        summary=f"Created notification rule for '{rule.event_type}'",
+        new_values=data.model_dump(mode="json"),
+        status_code=201,
+        commit=True,
+    )
+    return rule
 
 
 @router.get(
@@ -97,7 +115,24 @@ def update_notification_rule(
     current_user: User = Depends(require_any_permission("notification_rules:manage", "notification_rules:update", "admin")),
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
-    return NotificationRuleService.update_rule(db, rule_id, data, current_user, tenant_id)
+    rule = NotificationRuleService.update_rule(db, rule_id, data, current_user, tenant_id)
+    AuditService.log(
+        db,
+        action="notification_rule.updated",
+        scope="tenant",
+        category="configuration",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="info",
+        entity_type="notification_rule",
+        entity_id=rule.id,
+        entity_name=rule.event_type,
+        summary=f"Updated notification rule '{rule.event_type}'",
+        new_values=data.model_dump(exclude_unset=True, mode="json"),
+        status_code=200,
+        commit=True,
+    )
+    return rule
 
 
 @router.delete(
@@ -113,3 +148,17 @@ def delete_notification_rule(
     tenant_id: UUID = Depends(get_current_tenant_id),
 ):
     NotificationRuleService.delete_rule(db, rule_id, current_user, tenant_id)
+    AuditService.log(
+        db,
+        action="notification_rule.deleted",
+        scope="tenant",
+        category="configuration",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="warning",
+        entity_type="notification_rule",
+        entity_id=rule_id,
+        summary=f"Deleted notification rule {rule_id}",
+        status_code=204,
+        commit=True,
+    )

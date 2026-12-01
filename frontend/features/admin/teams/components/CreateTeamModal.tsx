@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import Box from '@mui/material/Box';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
@@ -12,7 +12,7 @@ import Modal from '@/components/ui/Modal/Modal';
 import ModalActions from '@/components/ui/Modal/ModalActions';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
-import { useCreateTeam } from '../hooks/useTeams';
+import { useCreateTeam, useTeams } from '../hooks/useTeams';
 import { useUsers } from '../../users/hooks/useUsers';
 import type { TenantUser } from '../../users/types/users.types';
 
@@ -33,6 +33,18 @@ export default function CreateTeamModal({ open, onClose }: Props) {
     { enabled: open },
   );
   const allUsers = usersData?.items ?? [];
+  const { data: existingTeams = [] } = useTeams(undefined, { enabled: open });
+  const assignedElsewhereIds = useMemo(() => {
+    const ids = new Set<string>();
+    existingTeams.forEach((t) => {
+      (t.members ?? []).forEach((m) => ids.add(m.user_id));
+    });
+    return ids;
+  }, [existingTeams]);
+  const availableUsers = useMemo(
+    () => allUsers.filter((u) => !assignedElsewhereIds.has(u.id)),
+    [allUsers, assignedElsewhereIds],
+  );
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -74,7 +86,7 @@ export default function CreateTeamModal({ open, onClose }: Props) {
             disableCloseOnSelect
             size="small"
             loading={loadingUsers}
-            options={allUsers}
+            options={availableUsers}
             isOptionEqualToValue={(opt, val) => opt.id === val.id}
             getOptionLabel={(u) => `${u.name} (${u.email})`}
             value={selectedMembers}

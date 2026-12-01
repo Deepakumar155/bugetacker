@@ -15,18 +15,44 @@ logger = logging.getLogger(__name__)
 
 
 def get_s3_client():
+    config_kwargs: Dict[str, Any] = {"signature_version": "s3v4"}
+    if settings.S3_ENDPOINT_URL:
+        config_kwargs["s3"] = {"addressing_style": "path"}
+
     kwargs: Dict[str, Any] = {
         "region_name": settings.S3_REGION_NAME,
-        "aws_access_key_id": settings.S3_ACCESS_KEY_ID,
-        "aws_secret_access_key": settings.S3_SECRET_ACCESS_KEY,
-        "config": Config(
-            signature_version="s3v4",
-            s3={"addressing_style": "path"},
-        ),
+        "config": Config(**config_kwargs),
     }
+    if settings.S3_ACCESS_KEY_ID and settings.S3_SECRET_ACCESS_KEY:
+        kwargs["aws_access_key_id"] = settings.S3_ACCESS_KEY_ID
+        kwargs["aws_secret_access_key"] = settings.S3_SECRET_ACCESS_KEY
     if settings.S3_ENDPOINT_URL:
         kwargs["endpoint_url"] = settings.S3_ENDPOINT_URL
+    elif settings.S3_REGION_NAME:
+        kwargs["endpoint_url"] = f"https://s3.{settings.S3_REGION_NAME}.amazonaws.com"
     return boto3.client("s3", **kwargs)
+
+
+def upload_s3_bytes(
+    object_key: str,
+    data: bytes,
+    content_type: str,
+    bucket_name: Optional[str] = None,
+) -> str:
+    """Uploads raw bytes directly to S3."""
+    bucket = bucket_name or settings.S3_BUCKET_NAME
+    client = get_s3_client()
+    try:
+        client.put_object(
+            Bucket=bucket,
+            Key=object_key,
+            Body=data,
+            ContentType=content_type,
+        )
+        return object_key
+    except ClientError as e:
+        logger.exception("S3 upload failed for key %s", object_key)
+        raise e
 
 
 def generate_presigned_upload_url(

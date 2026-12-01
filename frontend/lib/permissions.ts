@@ -112,4 +112,5 @@ export const PERMISSIONS = {
   ],
 
   analyticsView: ['admin', 'analytics:read'],
+  auditLogsView: ['admin', 'audit_log:read'],
 } as const;

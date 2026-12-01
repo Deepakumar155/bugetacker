@@ -46,7 +46,7 @@ function AdminShell({ children }: { children: ReactNode }) {
   const isAdmin = isAdminUser(user);
   const showAdminHub =
     isAdmin ||
-    visibleNav.some((i) => ['users', 'roles', 'approvals', 'settings'].includes(i.id));
+    visibleNav.some((i) => ['users', 'roles', 'approvals', 'settings', 'audit-logs'].includes(i.id));
   const displayRole = user?.role ? formatRole(user.role) : 'Member';
 
   const quickCreateAccess = useMemo(

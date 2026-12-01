@@ -15,6 +15,7 @@ from core.database import get_db
 from core.access_scope import get_accessible_project_ids, ensure_project_access, ensure_user_has_any_job_permission
 from core.dependencies import get_current_user, get_current_tenant_id, require_any_permission
 from scripts.seed_baseline_data import ensure_default_project_lookups
+from services.audit_service import AuditService
 from models.user import User
 from models.team import Team
 from models.project import (
@@ -423,6 +424,23 @@ def create_project(
     db.commit()
     db.refresh(new_project)
 
+    AuditService.log(
+        db,
+        action="project.created",
+        scope="tenant",
+        category="workspace",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="info",
+        entity_type="project",
+        entity_id=new_project.id,
+        entity_name=new_project.name,
+        summary=f"Created project '{new_project.name}' ({new_project.project_key})",
+        new_values={"name": new_project.name, "project_key": new_project.project_key},
+        status_code=201,
+        commit=True,
+    )
+
     return _build_project_response(db, new_project)
 
 
@@ -601,6 +619,22 @@ def update_project(
 
     db.commit()
     db.expire(p)
+    AuditService.log(
+        db,
+        action="project.updated",
+        scope="tenant",
+        category="workspace",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="info",
+        entity_type="project",
+        entity_id=p.id,
+        entity_name=p.name,
+        summary=f"Updated project '{p.name}'",
+        new_values=body.model_dump(exclude_unset=True, mode="json"),
+        status_code=200,
+        commit=True,
+    )
     return _build_project_response(db, p)
 
 
@@ -682,8 +716,24 @@ def delete_project(
     db.query(ProjectTeam).filter(ProjectTeam.project_id == project_id).delete(synchronize_session=False)
     db.query(ProjectMember).filter(ProjectMember.project_id == project_id).delete(synchronize_session=False)
 
+    project_name = p.name
     db.delete(p)
     db.commit()
+    AuditService.log(
+        db,
+        action="project.deleted",
+        scope="tenant",
+        category="workspace",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="warning",
+        entity_type="project",
+        entity_id=project_id,
+        entity_name=project_name,
+        summary=f"Deleted project '{project_name}'",
+        status_code=204,
+        commit=True,
+    )
     return None
 
 

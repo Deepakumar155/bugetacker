@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import Box from '@mui/material/Box';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
@@ -17,7 +17,7 @@ import Modal from '@/components/ui/Modal/Modal';
 import ModalActions from '@/components/ui/Modal/ModalActions';
 import { useToast } from '@/components/feedback/Toast/Toast';
 import { getErrorMessage } from '@/lib/api-error';
-import { useUpdateTeam, useTeam } from '../hooks/useTeams';
+import { useUpdateTeam, useTeam, useTeams } from '../hooks/useTeams';
 import { useUsers } from '../../users/hooks/useUsers';
 import type { Team } from '../types/teams.types';
 import type { TenantUser } from '../../users/types/users.types';
@@ -51,6 +51,16 @@ export default function EditTeamModal({ team, open, onClose }: Props) {
     { enabled: open },
   );
   const allUsers = usersData?.items ?? [];
+  const { data: allTeams = [] } = useTeams(undefined, { enabled: open });
+  const assignedElsewhereIds = useMemo(() => {
+    const ids = new Set<string>();
+    allTeams.forEach((t) => {
+      if (t.id !== team?.id) {
+        (t.members ?? []).forEach((m) => ids.add(m.user_id));
+      }
+    });
+    return ids;
+  }, [allTeams, team?.id]);
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -104,7 +114,9 @@ export default function EditTeamModal({ team, open, onClose }: Props) {
       return null;
     })
     .filter((u): u is TenantUser => Boolean(u));
-  const availableUsers: TenantUser[] = allUsers.filter((u) => !selectedMemberIds.includes(u.id));
+  const availableUsers: TenantUser[] = allUsers.filter(
+    (u) => !selectedMemberIds.includes(u.id) && !assignedElsewhereIds.has(u.id),
+  );
 
   const removeMember = (userId: string) => {
     setSelectedMemberIds((prev) => prev.filter((id) => id !== userId));

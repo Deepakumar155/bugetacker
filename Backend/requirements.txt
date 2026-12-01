@@ -14,3 +14,4 @@ pwdlib[argon2]
 PyJWT[crypto]
 redis
 boto3
+reportlab

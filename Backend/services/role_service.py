@@ -129,6 +129,7 @@ SYSTEM_PERMISSION_GROUPS: List[PermissionGroup] = [
             PermissionItem(key="user:manage", label="Manage Users", description="Activate, deactivate, or modify team members"),
             PermissionItem(key="role:read", label="View Roles", description="View roles and permission matrices"),
             PermissionItem(key="role:manage", label="Manage Roles & Permissions", description="Create, edit, and assign custom tenant roles and permissions"),
+            PermissionItem(key="audit_log:read", label="View Audit Logs", description="View tenant audit logs and export audit history"),
             PermissionItem(key="admin", label="Full Workspace Administrator", description="Full administrative bypass granting all tenant permissions"),
         ],
     ),

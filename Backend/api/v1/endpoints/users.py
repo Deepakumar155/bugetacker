@@ -23,6 +23,7 @@ from models.user import User
 from models.role import Role
 from models.tenant import Tenant
 from schemas.user import UserResponse
+from services.audit_service import AuditService, compute_diff
 
 router = APIRouter()
 
@@ -258,6 +259,28 @@ def create_user(
     db.refresh(new_user)
     cache_delete(f"cache:roles:{tenant_id}")
 
+    AuditService.log(
+        db,
+        action="user.created",
+        scope="tenant",
+        category="iam",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="info",
+        entity_type="user",
+        entity_id=new_user.id,
+        entity_name=new_user.email,
+        summary=f"Created user {new_user.email} with role '{role.role_name}'",
+        new_values={
+            "email": new_user.email,
+            "first_name": new_user.first_name,
+            "last_name": new_user.last_name,
+            "role": role.role_name,
+        },
+        status_code=201,
+        commit=True,
+    )
+
     return _user_to_dict(new_user)
 
 
@@ -273,6 +296,13 @@ def update_user(
     user = db.query(User).filter(User.id == user_id, User.tenant_id == tenant_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+
+    old_snap = {
+        "first_name": user.first_name,
+        "last_name": user.last_name,
+        "phone_number": user.phone_number,
+        "role": user.role.role_name if user.role else None,
+    }
 
     if "first_name" in body and body["first_name"]:
         user.first_name = body["first_name"].strip()
@@ -296,6 +326,30 @@ def update_user(
     db.commit()
     db.refresh(user)
     cache_delete(f"cache:roles:{tenant_id}")
+    new_snap = {
+        "first_name": user.first_name,
+        "last_name": user.last_name,
+        "phone_number": user.phone_number,
+        "role": user.role.role_name if user.role else None,
+    }
+    old_diff, new_diff = compute_diff(old_snap, new_snap)
+    AuditService.log(
+        db,
+        action="user.updated",
+        scope="tenant",
+        category="iam",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="info",
+        entity_type="user",
+        entity_id=user.id,
+        entity_name=user.email,
+        summary=f"Updated user {user.email}",
+        old_values=old_diff,
+        new_values=new_diff,
+        status_code=200,
+        commit=True,
+    )
     if not target_active:
         revoke_user_tokens(user.id)
     return _user_to_dict(user)
@@ -322,6 +376,21 @@ def reset_user_password(
     user.must_change_password = True
     db.commit()
     revoke_user_tokens(user.id)
+    AuditService.log(
+        db,
+        action="user.password_reset",
+        scope="tenant",
+        category="security",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="warning",
+        entity_type="user",
+        entity_id=user.id,
+        entity_name=user.email,
+        summary=f"Admin reset password for user {user.email}",
+        status_code=200,
+        commit=True,
+    )
     return {"message": f"Password reset successfully for {user.email}"}
 
 
@@ -362,4 +431,21 @@ def update_user_status(
     cache_delete(f"cache:roles:{tenant_id}")
     if not target_active:
         revoke_user_tokens(user.id)
+    AuditService.log(
+        db,
+        action="user.activated" if target_active else "user.deactivated",
+        scope="tenant",
+        category="iam",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="info" if target_active else "warning",
+        entity_type="user",
+        entity_id=user.id,
+        entity_name=user.email,
+        summary=f"{'Activated' if target_active else 'Deactivated'} user {user.email}",
+        old_values={"is_active": not target_active},
+        new_values={"is_active": target_active},
+        status_code=200,
+        commit=True,
+    )
     return _user_to_dict(user)

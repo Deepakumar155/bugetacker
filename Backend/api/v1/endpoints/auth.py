@@ -11,6 +11,7 @@ from core.config import settings
 from models.user import User
 from schemas.user import UserLogin, UserResponse, UserLoginResponse, ChangePasswordRequest
 from services.auth_service import authenticate_user
+from services.audit_service import AuditService
 
 router = APIRouter()
 
@@ -41,8 +42,46 @@ def _build_user_response(user: User) -> UserResponse:
     ]
 )
 def login(data: UserLogin, db: Session = Depends(get_db)):
-    user, token = authenticate_user(db, data.email, data.password)
+    try:
+        user, token = authenticate_user(db, data.email, data.password)
+    except HTTPException as exc:
+        clean_email = data.email.strip().lower()
+        matched_user = db.query(User).filter(User.email == clean_email).first()
+        AuditService.log(
+            db,
+            action="auth.login_failed",
+            scope="platform" if (matched_user and matched_user.is_platform_admin) or not (matched_user and matched_user.tenant_id) else "tenant",
+            category="auth",
+            tenant_id=matched_user.tenant_id if matched_user else None,
+            username=clean_email,
+            actor_type="platform_admin" if (matched_user and matched_user.is_platform_admin) else "tenant_user",
+            severity="warning",
+            status="failure",
+            entity_type="user",
+            entity_id=matched_user.id if matched_user else None,
+            entity_name=clean_email,
+            summary=f"Failed login attempt for {clean_email}: {exc.detail}",
+            status_code=exc.status_code,
+            commit=True,
+        )
+        raise
+
     user_response = _build_user_response(user)
+    AuditService.log(
+        db,
+        action="auth.login",
+        scope="platform" if user.is_platform_admin else "tenant",
+        category="auth",
+        user=user,
+        severity="info",
+        status="success",
+        entity_type="user",
+        entity_id=user.id,
+        entity_name=user.email,
+        summary=f"User {user.email} signed in",
+        status_code=status.HTTP_200_OK,
+        commit=True,
+    )
 
     return UserLoginResponse(
         access_token=token,
@@ -91,6 +130,20 @@ def change_password(
 
     current_user.password_hash = hash_password(data.new_password)
     current_user.must_change_password = False
+    AuditService.log(
+        db,
+        action="auth.password_changed",
+        scope="platform" if current_user.is_platform_admin else "tenant",
+        category="security",
+        user=current_user,
+        severity="warning",
+        status="success",
+        entity_type="user",
+        entity_id=current_user.id,
+        entity_name=current_user.email,
+        summary=f"User {current_user.email} changed their password",
+        status_code=status.HTTP_200_OK,
+    )
     db.commit()
     return {"message": "Password changed successfully"}
 
@@ -98,7 +151,8 @@ def change_password(
 @router.post("/logout", status_code=200)
 def logout(
     credentials: HTTPAuthorizationCredentials = Depends(security_scheme),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     payload = validate_token(credentials.credentials)
     if payload:
@@ -112,5 +166,21 @@ def logout(
                     redis_client.setex(f"blacklist:{jti}", ttl, "revoked")
                 except Exception:
                     pass
+
+    AuditService.log(
+        db,
+        action="auth.logout",
+        scope="platform" if current_user.is_platform_admin else "tenant",
+        category="auth",
+        user=current_user,
+        severity="info",
+        status="success",
+        entity_type="user",
+        entity_id=current_user.id,
+        entity_name=current_user.email,
+        summary=f"User {current_user.email} signed out",
+        status_code=status.HTTP_200_OK,
+        commit=True,
+    )
 
     return {"message": "Logged out successfully"}

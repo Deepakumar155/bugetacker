@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 
 from app.main import app
+from core.config import settings
 from core.database import SessionLocal
 from core.dependencies import get_current_user, get_current_tenant_id
 from models.user import User
@@ -46,6 +47,13 @@ from services.test_execution_service import TestRunService, TestExecutionResultS
 # ==========================================
 # Fixtures
 # ==========================================
+
+@pytest.fixture(autouse=True)
+def _mock_s3_credentials(monkeypatch):
+    monkeypatch.setattr(settings, "S3_ACCESS_KEY_ID", "test-access-key")
+    monkeypatch.setattr(settings, "S3_SECRET_ACCESS_KEY", "test-secret-key")
+    monkeypatch.setattr(settings, "S3_PRESIGNED_EXPIRATION_SEC", 3600)
+
 
 @pytest.fixture(scope="module")
 def db_session():

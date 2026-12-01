@@ -22,7 +22,7 @@ from core.local_storage import (
     delete_local_file,
 )
 from core.s3 import (
-    get_s3_client,
+    upload_s3_bytes,
     generate_presigned_upload_url,
     generate_presigned_download_url,
     delete_s3_object,
@@ -243,12 +243,18 @@ class AttachmentService:
             save_local_file(storage_key, content)
             bucket = "local"
         else:
-            get_s3_client().put_object(
-                Bucket=settings.S3_BUCKET_NAME,
-                Key=storage_key,
-                Body=content,
-                ContentType=mime_type,
-            )
+            try:
+                upload_s3_bytes(
+                    object_key=storage_key,
+                    data=content,
+                    content_type=mime_type,
+                    bucket_name=settings.S3_BUCKET_NAME,
+                )
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"S3 upload failed: {exc}",
+                )
             bucket = settings.S3_BUCKET_NAME
 
         attachment = Attachment(

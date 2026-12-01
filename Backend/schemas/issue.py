@@ -55,6 +55,12 @@ class IssueCommentResponse(BaseModel):
     module_name: Optional[str] = None
     content: Optional[str] = None
     author_name: Optional[str] = None
+    sla_status: Optional[str] = None
+    sla_target_hours: Optional[float] = None
+    sla_due_at: Optional[datetime] = None
+    sla_remaining_hours: Optional[float] = None
+    sla_escalated_at: Optional[str] = None
+    sla_escalated_to: Optional[str] = None
 
 
 # ==========================================
@@ -254,6 +260,12 @@ class IssueResponse(BaseModel):
     module_name: Optional[str] = None
     content: Optional[str] = None
     author_name: Optional[str] = None
+    sla_status: Optional[str] = None
+    sla_target_hours: Optional[float] = None
+    sla_due_at: Optional[datetime] = None
+    sla_remaining_hours: Optional[float] = None
+    sla_escalated_at: Optional[str] = None
+    sla_escalated_to: Optional[str] = None
 
 
 class IssueDetailResponse(IssueResponse):

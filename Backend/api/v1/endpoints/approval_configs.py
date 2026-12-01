@@ -12,6 +12,7 @@ from core.dependencies import get_current_tenant_id, require_any_permission
 from models.approval_config import ApprovalConfig
 from models.role import Role
 from models.user import User
+from services.audit_service import AuditService
 
 router = APIRouter()
 
@@ -316,6 +317,27 @@ def create_approval_config(
     db.add(config)
     db.commit()
     db.refresh(config)
+    AuditService.log(
+        db,
+        action="approval_config.created",
+        scope="tenant",
+        category="configuration",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="info",
+        entity_type="approval_config",
+        entity_id=config.id,
+        entity_name=f"{config.entity_type}/{config.event_name}",
+        summary=f"Created approval rule for {config.entity_type}/{config.event_name}",
+        new_values={
+            "entity_type": config.entity_type,
+            "event_name": config.event_name,
+            "is_active": config.is_active,
+            "min_approvals": config.min_approvals,
+        },
+        status_code=201,
+        commit=True,
+    )
     return _config_to_dict(config, db)
 
 
@@ -379,6 +401,22 @@ def update_approval_config(
 
     db.commit()
     db.refresh(config)
+    AuditService.log(
+        db,
+        action="approval_config.updated",
+        scope="tenant",
+        category="configuration",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="info",
+        entity_type="approval_config",
+        entity_id=config.id,
+        entity_name=f"{config.entity_type}/{config.event_name}",
+        summary=f"Updated approval rule for {config.entity_type}/{config.event_name}",
+        new_values=body,
+        status_code=200,
+        commit=True,
+    )
     return _config_to_dict(config, db)
 
 
@@ -392,5 +430,21 @@ def delete_approval_config(
     config = db.query(ApprovalConfig).filter(ApprovalConfig.id == config_id, ApprovalConfig.tenant_id == tenant_id).first()
     if not config:
         raise HTTPException(status_code=404, detail="Approval config not found")
+    label = f"{config.entity_type}/{config.event_name}"
     db.delete(config)
     db.commit()
+    AuditService.log(
+        db,
+        action="approval_config.deleted",
+        scope="tenant",
+        category="configuration",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="warning",
+        entity_type="approval_config",
+        entity_id=config_id,
+        entity_name=label,
+        summary=f"Deleted approval rule for {label}",
+        status_code=204,
+        commit=True,
+    )

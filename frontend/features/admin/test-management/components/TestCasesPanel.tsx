@@ -22,6 +22,7 @@ import Tooltip from '@mui/material/Tooltip';
 import TextField from '@mui/material/TextField';
 import InputAdornment from '@mui/material/InputAdornment';
 import AddIcon from '@mui/icons-material/Add';
+import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import SearchIcon from '@mui/icons-material/Search';
 import FolderOpenOutlinedIcon from '@mui/icons-material/FolderOpenOutlined';
@@ -32,6 +33,10 @@ import ClearIcon from '@mui/icons-material/Clear';
 import Button from '@/components/ui/Button/Button';
 import Card from '@/components/ui/Card/Card';
 import EmptyState from '@/components/data-display/EmptyState/EmptyState';
+import { useToast } from '@/components/feedback/Toast/Toast';
+import { ENDPOINTS } from '@/api/endpoints';
+import { getErrorMessage } from '@/lib/api-error';
+import { downloadCsv } from '@/lib/csv-export';
 import { getInitials } from '@/lib/utils';
 import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
 import { PERMISSIONS } from '@/lib/permissions';
@@ -70,11 +75,13 @@ export default function TestCasesPanel({
   onClearScope,
   onRunCreated,
 }: Props) {
+  const toast = useToast();
   const { canAny } = useTenantPermissions();
   const canCreateCase = canAny(PERMISSIONS.testCasesCreate);
   const canCreateRun = canAny(PERMISSIONS.testRunsCreate);
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [exportingCsv, setExportingCsv] = useState(false);
   const [runModalOpen, setRunModalOpen] = useState(false);
   const [selectedCase, setSelectedCase] = useState<TestCase | null>(null);
   const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([]);
@@ -220,6 +227,32 @@ export default function TestCasesPanel({
               </Button>
             </>
           )}
+          <MuiButton
+            variant="outlined"
+            size="small"
+            startIcon={<DownloadOutlinedIcon />}
+            disabled={exportingCsv}
+            onClick={async () => {
+              setExportingCsv(true);
+              try {
+                await downloadCsv(ENDPOINTS.testCases.exportCsv, 'test_cases.csv', {
+                  project_id: projectId,
+                  sprint_id: sprintId,
+                  milestone_id: milestoneId,
+                  project_module_id: moduleId,
+                  search: debouncedSearch,
+                });
+                toast.success('Exported test_cases.csv');
+              } catch (err) {
+                toast.error(getErrorMessage(err));
+              } finally {
+                setExportingCsv(false);
+              }
+            }}
+            sx={{ py: 0.7, px: 1.75, fontSize: 13, textTransform: 'none', borderRadius: '8px', fontWeight: 600 }}
+          >
+            {exportingCsv ? 'Exporting...' : 'Export CSV'}
+          </MuiButton>
           {canCreateCase && (
             <Button
               startIcon={<AddIcon />}

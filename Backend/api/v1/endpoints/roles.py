@@ -19,6 +19,7 @@ from schemas.role import (
     UserRoleUpdate,
 )
 from services.role_service import RoleService
+from services.audit_service import AuditService, compute_diff
 
 router = APIRouter()
 
@@ -74,7 +75,28 @@ def create_role(
     tenant_id: UUID = Depends(get_current_tenant_id),
     current_user: User = Depends(require_any_permission("admin", "role:manage")),
 ):
-    return RoleService.create_role(db=db, data=data, tenant_id=tenant_id)
+    role = RoleService.create_role(db=db, data=data, tenant_id=tenant_id)
+    AuditService.log(
+        db,
+        action="role.created",
+        scope="tenant",
+        category="iam",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="info",
+        entity_type="role",
+        entity_id=role.id,
+        entity_name=role.role_name,
+        summary=f"Created role '{role.role_name}'",
+        new_values={
+            "role_name": role.role_name,
+            "description": role.description,
+            "permissions": role.permissions or {},
+        },
+        status_code=201,
+        commit=True,
+    )
+    return role
 
 
 @router.get(
@@ -136,9 +158,40 @@ def update_role(
     tenant_id: UUID = Depends(get_current_tenant_id),
     current_user: User = Depends(require_any_permission("admin", "role:manage")),
 ):
-    return RoleService.update_role(
+    existing = RoleService.get_role_by_id(db=db, role_id=role_id, tenant_id=tenant_id)
+    old_snap = {
+        "role_name": existing.role_name,
+        "description": existing.description,
+        "permissions": dict(existing.permissions or {}),
+    }
+    updated = RoleService.update_role(
         db=db, role_id=role_id, data=data, tenant_id=tenant_id
     )
+    new_snap = {
+        "role_name": updated.role_name,
+        "description": updated.description,
+        "permissions": dict(updated.permissions or {}),
+    }
+    old_diff, new_diff = compute_diff(old_snap, new_snap)
+    perms_changed = "permissions" in (new_diff or {})
+    AuditService.log(
+        db,
+        action="role.updated",
+        scope="tenant",
+        category="iam",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="warning" if perms_changed else "info",
+        entity_type="role",
+        entity_id=updated.id,
+        entity_name=updated.role_name,
+        summary=f"Updated role '{updated.role_name}'" + (" (permissions modified)" if perms_changed else ""),
+        old_values=old_diff,
+        new_values=new_diff,
+        status_code=200,
+        commit=True,
+    )
+    return updated
 
 
 @router.delete(
@@ -152,7 +205,25 @@ def delete_role(
     tenant_id: UUID = Depends(get_current_tenant_id),
     current_user: User = Depends(require_any_permission("admin", "role:manage")),
 ):
+    existing = RoleService.get_role_by_id(db=db, role_id=role_id, tenant_id=tenant_id)
+    role_name = existing.role_name
     RoleService.delete_role(db=db, role_id=role_id, tenant_id=tenant_id)
+    AuditService.log(
+        db,
+        action="role.deleted",
+        scope="tenant",
+        category="iam",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="warning",
+        entity_type="role",
+        entity_id=role_id,
+        entity_name=role_name,
+        summary=f"Deleted role '{role_name}'",
+        old_values={"role_name": role_name},
+        status_code=204,
+        commit=True,
+    )
     return None
 
 
@@ -167,13 +238,33 @@ def assign_user_role(
     tenant_id: UUID = Depends(get_current_tenant_id),
     current_user: User = Depends(require_any_permission("admin", "user:manage", "role:manage")),
 ):
+    target_user = db.query(User).filter(User.id == user_id, User.tenant_id == tenant_id).first()
+    old_role_name = target_user.role.role_name if (target_user and target_user.role) else None
     user = RoleService.assign_user_role(
         db=db, user_id=user_id, new_role_id=body.role_id, tenant_id=tenant_id
+    )
+    new_role_name = user.role.role_name if user.role else "unknown"
+    AuditService.log(
+        db,
+        action="role.assigned",
+        scope="tenant",
+        category="iam",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="warning",
+        entity_type="user",
+        entity_id=user.id,
+        entity_name=user.email,
+        summary=f"Changed role for {user.email} from '{old_role_name}' to '{new_role_name}'",
+        old_values={"role": old_role_name},
+        new_values={"role": new_role_name},
+        status_code=200,
+        commit=True,
     )
     return {
         "id": user.id,
         "name": f"{user.first_name or ''} {user.last_name or ''}".strip() or user.email,
         "email": user.email,
         "role_id": user.role_id,
-        "role": user.role.role_name if user.role else "unknown",
+        "role": new_role_name,
     }

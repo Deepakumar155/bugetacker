@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 import logging
 
@@ -9,7 +10,7 @@ from api.v1.router import api_router
 from core.config import settings
 from core.database import engine, SessionLocal, get_db_pool_status
 from core.redis import redis_client, redis_pool, get_redis_pool_status
-from middleware import RateLimitMiddleware
+from middleware import AuditContextMiddleware, RateLimitMiddleware
 from scripts.seed_baseline_data import safe_seed_all_baseline_data
 
 logger = logging.getLogger(__name__)
@@ -21,6 +22,34 @@ async def lifespan(app: FastAPI):
     try:
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
+        from models.audit_log import AuditLog
+        from models.report import GeneratedReport, ReportConfig
+        ReportConfig.__table__.create(bind=engine, checkfirst=True)
+        GeneratedReport.__table__.create(bind=engine, checkfirst=True)
+        AuditLog.__table__.create(bind=engine, checkfirst=True)
+        with engine.begin() as ddl_conn:
+            for stmt in (
+                "ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS scope VARCHAR(20) NOT NULL DEFAULT 'tenant'",
+                "ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS actor_type VARCHAR(30) NOT NULL DEFAULT 'tenant_user'",
+                "ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS category VARCHAR(50) NOT NULL DEFAULT 'general'",
+                "ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS severity VARCHAR(20) NOT NULL DEFAULT 'info'",
+                "ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS status VARCHAR(20) NOT NULL DEFAULT 'success'",
+                "ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS entity_type VARCHAR(60)",
+                "ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS entity_id VARCHAR(100)",
+                "ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS entity_name VARCHAR(255)",
+                "ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS summary TEXT",
+                "ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS old_values JSONB",
+                "ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS new_values JSONB",
+                "ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS request_id VARCHAR(64)",
+                "ALTER TABLE audit_logs ALTER COLUMN method DROP NOT NULL",
+                "ALTER TABLE audit_logs ALTER COLUMN endpoint DROP NOT NULL",
+                "CREATE INDEX IF NOT EXISTS ix_audit_logs_tenant_created ON audit_logs (tenant_id, created_at)",
+                "CREATE INDEX IF NOT EXISTS ix_audit_logs_scope_created ON audit_logs (scope, created_at)",
+                "CREATE INDEX IF NOT EXISTS ix_audit_logs_entity ON audit_logs (entity_type, entity_id)",
+                "CREATE INDEX IF NOT EXISTS ix_audit_logs_category ON audit_logs (category)",
+                "CREATE INDEX IF NOT EXISTS ix_audit_logs_severity ON audit_logs (severity)",
+            ):
+                ddl_conn.execute(text(stmt))
         logger.info("Database connection pool initialized and verified.")
     except Exception as exc:
         logger.error("Database connection pool verification failed: %s", exc)
@@ -37,7 +66,39 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         logger.error("Redis connection pool verification failed: %s", exc)
 
+    async def _sla_escalation_loop():
+        from models.tenant import Tenant
+        from services.report_service import ReportService
+        from services.sla_service import SlaService
+
+        while True:
+            await asyncio.sleep(300)
+            loop_db = SessionLocal()
+            try:
+                tenants = loop_db.query(Tenant).filter(Tenant.is_active.is_(True)).all()
+                for t in tenants:
+                    try:
+                        SlaService.check_and_escalate_breached_bugs(loop_db, t.id)
+                    except Exception:
+                        logger.exception("SLA escalation check failed for tenant %s", t.id)
+                    try:
+                        ReportService.run_due_scheduled_reports(loop_db, t.id)
+                    except Exception:
+                        logger.exception("Scheduled report run failed for tenant %s", t.id)
+            except Exception:
+                logger.exception("SLA escalation background loop error")
+            finally:
+                loop_db.close()
+
+    sla_task = asyncio.create_task(_sla_escalation_loop())
+
     yield
+
+    sla_task.cancel()
+    try:
+        await sla_task
+    except asyncio.CancelledError:
+        pass
 
     # Shutdown: Graceful disposal of all pooled connections
     logger.info("Disposing connection pools...")
@@ -59,6 +120,7 @@ allowed_origins = list({
     "http://192.168.50.199",
 })
 
+app.add_middleware(AuditContextMiddleware)
 app.add_middleware(RateLimitMiddleware)
 
 app.add_middleware(

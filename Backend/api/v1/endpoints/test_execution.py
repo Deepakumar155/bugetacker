@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
+from core.csv_utils import build_csv_response
 from core.database import get_db
 from core.dependencies import (
     get_current_user,
@@ -107,6 +108,80 @@ def list_test_runs(
         for r in items
     ]
     return PaginatedTestRunsResponse(total=total, limit=limit, offset=offset, items=enriched_items)
+
+
+@router.get(
+    "/test-runs/export/csv",
+    tags=["Test Execution & Run Management"],
+    summary="Export test runs to CSV",
+)
+def export_test_runs_csv(
+    project_id: Optional[UUID] = Query(None),
+    sprint_id: Optional[UUID] = Query(None),
+    milestone_id: Optional[UUID] = Query(None),
+    project_module_id: Optional[UUID] = Query(None),
+    current_state_id: Optional[UUID] = Query(None),
+    assigned_to_user_id: Optional[UUID] = Query(None),
+    search: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_any_permission(*TEST_RUN_READ_PERMISSIONS)),
+    tenant_id: UUID = Depends(get_current_tenant_id),
+):
+    items, _ = TestRunService.list_test_runs(
+        db=db,
+        tenant_id=tenant_id,
+        project_id=project_id,
+        sprint_id=sprint_id,
+        milestone_id=milestone_id,
+        project_module_id=project_module_id,
+        current_state_id=current_state_id,
+        assigned_to_user_id=assigned_to_user_id,
+        search=search,
+        include_deleted=False,
+        limit=5000,
+        offset=0,
+        current_user=current_user,
+    )
+    headers = [
+        "Run Key",
+        "Name",
+        "Environment",
+        "Status",
+        "Total Cases",
+        "Passed",
+        "Failed",
+        "Blocked",
+        "Skipped",
+        "Untested",
+        "Pass Rate (%)",
+        "Started At",
+        "Completed At",
+        "Created At",
+    ]
+    rows = []
+    for item in items:
+        r = TestRunResponse.model_validate(item)
+        summary = TestRunService.get_run_summary(db, item.id, tenant_id, current_user=current_user)
+        total_cases = summary.total if summary else 0
+        passed = summary.passed if summary else 0
+        pass_rate = round((passed / total_cases) * 100, 1) if total_cases > 0 else 0.0
+        rows.append([
+            r.run_key,
+            r.name,
+            r.environment,
+            r.status or "",
+            total_cases,
+            passed,
+            summary.failed if summary else 0,
+            summary.blocked if summary else 0,
+            summary.skipped if summary else 0,
+            summary.untested if summary else 0,
+            pass_rate,
+            r.actual_start_at.isoformat() if r.actual_start_at else "",
+            r.actual_end_at.isoformat() if r.actual_end_at else "",
+            r.created_at.isoformat() if r.created_at else "",
+        ])
+    return build_csv_response(headers, rows, "test_runs.csv")
 
 
 @router.get(

@@ -14,5 +14,6 @@ from .team import *
 from .approval_config import *
 from .time_log import *
 from .plan import *
+from .report import *
 
 

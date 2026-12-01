@@ -13,6 +13,7 @@ from core.dependencies import (
     require_any_permission,
 )
 from models.user import User
+from services.audit_service import AuditService
 from schemas.workflow import (
     WorkflowEntityType,
     WorkflowCreate,
@@ -235,12 +236,29 @@ def create_workflow(
     current_user: User = Depends(require_any_permission("admin", "workflow:create", "workflow:manage")),
     db: Session = Depends(get_db),
 ):
-    return WorkflowService.create_workflow(
+    wf = WorkflowService.create_workflow(
         db=db,
         data=data,
         current_user=current_user,
         tenant_id=tenant_id,
     )
+    AuditService.log(
+        db,
+        action="workflow.created",
+        scope="tenant",
+        category="configuration",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="info",
+        entity_type="workflow",
+        entity_id=wf.id,
+        entity_name=wf.name,
+        summary=f"Created workflow '{wf.name}' ({wf.entity_type})",
+        new_values={"name": wf.name, "entity_type": wf.entity_type},
+        status_code=201,
+        commit=True,
+    )
+    return wf
 
 
 @router.put(
@@ -255,12 +273,29 @@ def update_workflow(
     current_user: User = Depends(require_any_permission("admin", "workflow:update", "workflow:manage")),
     db: Session = Depends(get_db),
 ):
-    return WorkflowService.update_workflow(
+    wf = WorkflowService.update_workflow(
         db=db,
         workflow_id=workflow_id,
         data=data,
         current_user=current_user,
     )
+    AuditService.log(
+        db,
+        action="workflow.updated",
+        scope="tenant",
+        category="configuration",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="info",
+        entity_type="workflow",
+        entity_id=wf.id,
+        entity_name=wf.name,
+        summary=f"Updated workflow '{wf.name}'",
+        new_values=data.model_dump(exclude_unset=True, mode="json"),
+        status_code=200,
+        commit=True,
+    )
+    return wf
 
 
 @router.delete(
@@ -278,6 +313,20 @@ def delete_workflow(
         db=db,
         workflow_id=workflow_id,
         current_user=current_user,
+    )
+    AuditService.log(
+        db,
+        action="workflow.deleted",
+        scope="tenant",
+        category="configuration",
+        user=current_user,
+        tenant_id=tenant_id,
+        severity="warning",
+        entity_type="workflow",
+        entity_id=workflow_id,
+        summary=f"Deleted workflow {workflow_id}",
+        status_code=204,
+        commit=True,
     )
     return None
 

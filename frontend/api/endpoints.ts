@@ -29,6 +29,7 @@ export const ENDPOINTS = {
   },
   issues: {
     list: '/issues',
+    exportCsv: '/issues/export/csv',
     detail: (id: string) => `/issues/${id}`,
     transition: (id: string) => `/issues/${id}/transitions`,
     validTransitions: (id: string) => `/issues/${id}/transitions/valid`,
@@ -44,6 +45,7 @@ export const ENDPOINTS = {
   },
   testCases: {
     list: '/test-cases',
+    exportCsv: '/test-cases/export/csv',
     detail: (id: string) => `/test-cases/${id}`,
     transition: (id: string) => `/test-cases/${id}/transitions`,
     steps: (id: string) => `/test-cases/${id}/steps`,
@@ -51,6 +53,7 @@ export const ENDPOINTS = {
   },
   testRuns: {
     list: '/test-runs',
+    exportCsv: '/test-runs/export/csv',
     detail: (id: string) => `/test-runs/${id}`,
     cases: (id: string) => `/test-runs/${id}/cases`,
     transition: (id: string) => `/test-runs/${id}/transitions`,
@@ -137,6 +140,22 @@ export const ENDPOINTS = {
   },
   dashboard: {
     summary: '/dashboard/summary',
+  },
+  reports: {
+    configs: '/reports/configs',
+    configDetail: (id: string) => `/reports/configs/${id}`,
+    generate: (id: string) => `/reports/configs/${id}/generate`,
+    generated: '/reports/generated',
+    generatedDetail: (id: string) => `/reports/generated/${id}`,
+    exportPdf: (id: string) => `/reports/generated/${id}/export`,
+  },
+  auditLogs: {
+    platformList: '/superadmin/audit-logs',
+    platformStats: '/superadmin/audit-logs/stats',
+    platformExport: '/superadmin/audit-logs/export',
+    tenantList: '/tenant/audit-logs',
+    tenantStats: '/tenant/audit-logs/stats',
+    tenantExport: '/tenant/audit-logs/export',
   },
   userDetail: (id: string) => `/users/${id}`,
   userResetPassword: (id: string) => `/users/${id}/reset-password`,

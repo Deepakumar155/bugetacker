@@ -19,6 +19,7 @@ import Select from '@mui/material/Select';
 import MuiButton from '@mui/material/Button';
 import AddIcon from '@mui/icons-material/Add';
 import ClearIcon from '@mui/icons-material/Clear';
+import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import SprintOutlinedIcon from '@mui/icons-material/DirectionsRunOutlined';
@@ -27,6 +28,10 @@ import ViewModuleOutlinedIcon from '@mui/icons-material/ViewModuleOutlined';
 import Button from '@/components/ui/Button/Button';
 import Card from '@/components/ui/Card/Card';
 import EmptyState from '@/components/data-display/EmptyState/EmptyState';
+import { useToast } from '@/components/feedback/Toast/Toast';
+import { ENDPOINTS } from '@/api/endpoints';
+import { getErrorMessage } from '@/lib/api-error';
+import { downloadCsv } from '@/lib/csv-export';
 import { getInitials } from '@/lib/utils';
 import { useTenantPermissions } from '@/features/admin/auth/hooks/useTenantPermissions';
 import { PERMISSIONS } from '@/lib/permissions';
@@ -50,11 +55,13 @@ export default function TestRunsPanel({
   initialSelectedRun,
   onConsumeInitialRun,
 }: Props) {
+  const toast = useToast();
   const { canAny } = useTenantPermissions();
   const canCreateRun = canAny(PERMISSIONS.testRunsCreate);
   const canExecuteRun = canAny(PERMISSIONS.testRunsExecute);
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [exportingCsv, setExportingCsv] = useState(false);
   const [selectedRun, setSelectedRun] = useState<TestRun | null>(null);
   const [sprintFilter, setSprintFilter] = useState('');
   const [milestoneFilter, setMilestoneFilter] = useState('');
@@ -115,15 +122,37 @@ export default function TestRunsPanel({
             Execute test cycles, log results, and track pass/fail metrics
           </Typography>
         </Box>
-        {canCreateRun && (
-          <Button
-            startIcon={<AddIcon />}
-            onClick={() => setCreateOpen(true)}
-            sx={{ py: 0.75, px: 2, fontSize: 13 }}
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <MuiButton
+            variant="outlined"
+            size="small"
+            startIcon={<DownloadOutlinedIcon />}
+            disabled={exportingCsv}
+            onClick={async () => {
+              setExportingCsv(true);
+              try {
+                await downloadCsv(ENDPOINTS.testRuns.exportCsv, 'test_runs.csv', queryParams);
+                toast.success('Exported test_runs.csv');
+              } catch (err) {
+                toast.error(getErrorMessage(err));
+              } finally {
+                setExportingCsv(false);
+              }
+            }}
+            sx={{ py: 0.7, px: 1.75, fontSize: 13, textTransform: 'none', borderRadius: '8px', fontWeight: 600 }}
           >
-            New Run
-          </Button>
-        )}
+            {exportingCsv ? 'Exporting...' : 'Export CSV'}
+          </MuiButton>
+          {canCreateRun && (
+            <Button
+              startIcon={<AddIcon />}
+              onClick={() => setCreateOpen(true)}
+              sx={{ py: 0.75, px: 2, fontSize: 13 }}
+            >
+              New Run
+            </Button>
+          )}
+        </Box>
       </Box>
 
       {projectId && (

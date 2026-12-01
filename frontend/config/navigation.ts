@@ -12,6 +12,8 @@ import TaskAltOutlinedIcon from '@mui/icons-material/TaskAltOutlined';
 import VerifiedOutlinedIcon from '@mui/icons-material/VerifiedOutlined';
 import AccessTimeOutlinedIcon from '@mui/icons-material/AccessTimeOutlined';
 import BarChartOutlinedIcon from '@mui/icons-material/BarChartOutlined';
+import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
+import HistoryOutlinedIcon from '@mui/icons-material/HistoryOutlined';
 import { tenantRoute } from '@/lib/tenant-path';
 import { PERMISSIONS } from '@/lib/permissions';
 
@@ -54,6 +56,14 @@ export const SUPER_ADMIN_NAV: NavItem[] = [
     label: 'Plans',
     href: '/super-admin/plans',
     icon: CreditCardOutlinedIcon,
+    category: 'PLATFORM MANAGEMENT',
+    hubs: ['all', 'admin'],
+  },
+  {
+    id: 'sa-audit-logs',
+    label: 'Audit Logs',
+    href: '/super-admin/audit-logs',
+    icon: HistoryOutlinedIcon,
     category: 'PLATFORM MANAGEMENT',
     hubs: ['all', 'admin'],
   },
@@ -150,10 +160,28 @@ export const getAdminNav = (slug: string): NavItem[] => [
     requiredPermissions: PERMISSIONS.settingsView,
   },
   {
+    id: 'audit-logs',
+    label: 'Audit Logs',
+    href: tenantRoute(slug, 'audit-logs'),
+    icon: HistoryOutlinedIcon,
+    category: 'GOVERNANCE & ADMIN',
+    hubs: ['all', 'admin'],
+    requiredPermissions: PERMISSIONS.auditLogsView,
+  },
+  {
     id: 'analytics',
     label: 'Analytics',
     href: tenantRoute(slug, 'analytics'),
     icon: BarChartOutlinedIcon,
+    category: 'INSIGHT',
+    hubs: ['all', 'my_hub', 'admin'],
+    requiredPermissions: PERMISSIONS.analyticsView,
+  },
+  {
+    id: 'reports',
+    label: 'Reports',
+    href: tenantRoute(slug, 'reports'),
+    icon: DescriptionOutlinedIcon,
     category: 'INSIGHT',
     hubs: ['all', 'my_hub', 'admin'],
     requiredPermissions: PERMISSIONS.analyticsView,

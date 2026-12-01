@@ -951,6 +951,68 @@ export default function IssueDetailDrawer({ issue, projectName, open, onClose, o
                 </Box>
               )}
 
+              {/* Bug SLA Status */}
+              {Boolean(displayIssue?.sla_status) && (
+                <Box
+                  sx={{
+                    p: 1.75,
+                    borderRadius: '10px',
+                    border: '1px solid',
+                    borderColor:
+                      displayIssue?.sla_status === 'BREACHED'
+                        ? 'error.main'
+                        : displayIssue?.sla_status === 'AT_RISK'
+                        ? 'warning.main'
+                        : 'divider',
+                    bgcolor:
+                      displayIssue?.sla_status === 'BREACHED'
+                        ? 'rgba(239, 68, 68, 0.06)'
+                        : displayIssue?.sla_status === 'AT_RISK'
+                        ? 'rgba(245, 158, 11, 0.06)'
+                        : 'action.hover',
+                    display: 'grid',
+                    gap: 0.75,
+                  }}
+                >
+                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, flexWrap: 'wrap' }}>
+                    <Typography sx={{ fontSize: 12.5, fontWeight: 700 }}>
+                      Bug Priority SLA ({displayIssue?.sla_target_hours ?? '-'}h target)
+                    </Typography>
+                    <Chip
+                      size="small"
+                      label={
+                        displayIssue?.sla_status === 'BREACHED'
+                          ? `Breached (${Math.abs(displayIssue?.sla_remaining_hours ?? 0).toFixed(1)}h overdue)`
+                          : displayIssue?.sla_status === 'AT_RISK'
+                          ? `At Risk (${(displayIssue?.sla_remaining_hours ?? 0).toFixed(1)}h left)`
+                          : displayIssue?.sla_status === 'MET'
+                          ? 'SLA Met'
+                          : `On Track (${(displayIssue?.sla_remaining_hours ?? 0).toFixed(1)}h left)`
+                      }
+                      color={
+                        displayIssue?.sla_status === 'BREACHED'
+                          ? 'error'
+                          : displayIssue?.sla_status === 'AT_RISK'
+                          ? 'warning'
+                          : 'success'
+                      }
+                      variant={displayIssue?.sla_status === 'MET' || displayIssue?.sla_status === 'ON_TRACK' ? 'outlined' : 'filled'}
+                      sx={{ height: 22, fontSize: 11, fontWeight: 700 }}
+                    />
+                  </Box>
+                  {displayIssue?.sla_due_at && (
+                    <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>
+                      Due: {new Date(displayIssue.sla_due_at).toLocaleString()}
+                    </Typography>
+                  )}
+                  {displayIssue?.sla_escalated_at && displayIssue?.sla_escalated_to && (
+                    <Typography sx={{ fontSize: 12, fontWeight: 600, color: 'error.main' }}>
+                      Reported to {displayIssue.sla_escalated_to} on {new Date(displayIssue.sla_escalated_at).toLocaleString()}
+                    </Typography>
+                  )}
+                </Box>
+              )}
+
               {/* Co-Assignees */}
               {Boolean(displayIssue?.assignees?.length && displayIssue.assignees.length > 1) && (
                 <Box sx={{ display: 'flex', gap: 2, alignItems: 'center' }}>

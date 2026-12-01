@@ -58,6 +58,12 @@ export function toIssue(r: Record<string, any>): Issue {
     estimated_hours: r.estimated_hours !== null && r.estimated_hours !== undefined ? Number(r.estimated_hours) : undefined,
     actual_hours: r.actual_hours !== null && r.actual_hours !== undefined ? Number(r.actual_hours) : undefined,
     due_date: r.due_date,
+    sla_status: r.sla_status ?? null,
+    sla_target_hours: r.sla_target_hours !== null && r.sla_target_hours !== undefined ? Number(r.sla_target_hours) : null,
+    sla_due_at: r.sla_due_at ?? null,
+    sla_remaining_hours: r.sla_remaining_hours !== null && r.sla_remaining_hours !== undefined ? Number(r.sla_remaining_hours) : null,
+    sla_escalated_at: r.sla_escalated_at ?? null,
+    sla_escalated_to: r.sla_escalated_to ?? null,
     created_at: r.created_at,
     updated_at: r.updated_at,
   };

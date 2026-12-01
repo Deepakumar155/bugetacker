@@ -48,14 +48,14 @@ class Settings(BaseSettings):
     REDIS_SOCKET_CONNECT_TIMEOUT: float = 5.0
 
     # Object Storage (Local / S3 / MinIO)
-    ATTACHMENT_STORAGE_BACKEND: str = "local"  # "local" or "s3"
+    ATTACHMENT_STORAGE_BACKEND: str = "s3"  # "local" or "s3"
     LOCAL_UPLOAD_DIR: str = str(BASE_DIR / "uploads")
     S3_ENDPOINT_URL: Optional[str] = None
-    S3_REGION_NAME: str = "us-east-1"
-    S3_ACCESS_KEY_ID: str = "test-access-key"
-    S3_SECRET_ACCESS_KEY: str = "test-secret-key"
-    S3_BUCKET_NAME: str = "bug-tracker-attachments"
-    S3_PRESIGNED_EXPIRATION_SEC: int = 3600
+    S3_REGION_NAME: str = "ap-south-1"
+    S3_ACCESS_KEY_ID: Optional[str] = None
+    S3_SECRET_ACCESS_KEY: Optional[str] = None
+    S3_BUCKET_NAME: str = "inai-bug-tracer-attachments-2026-891105708428-ap-south-1-an"
+    S3_PRESIGNED_EXPIRATION_SEC: int = 300
     MAX_ATTACHMENT_SIZE_BYTES: int = 26214400  # 25 MB max
 
 

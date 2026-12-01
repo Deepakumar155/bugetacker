@@ -40,6 +40,35 @@ class TeamService:
         return parsed
 
     @staticmethod
+    def _ensure_users_not_in_other_teams(
+        db: Session,
+        tenant_id: UUID,
+        user_ids: list[UUID],
+        exclude_team_id: Optional[UUID] = None,
+    ) -> None:
+        if not user_ids:
+            return
+        q = (
+            db.query(TeamMember, Team, User)
+            .join(Team, TeamMember.team_id == Team.id)
+            .join(User, TeamMember.user_id == User.id)
+            .filter(
+                Team.tenant_id == tenant_id,
+                TeamMember.user_id.in_(user_ids),
+            )
+        )
+        if exclude_team_id is not None:
+            q = q.filter(TeamMember.team_id != exclude_team_id)
+        conflict = q.first()
+        if conflict:
+            _, other_team, conflict_user = conflict
+            user_name = f"{conflict_user.first_name or ''} {conflict_user.last_name or ''}".strip() or conflict_user.email
+            raise HTTPException(
+                status_code=409,
+                detail=f"{user_name} is already a member of team '{other_team.name}'. Each user can belong to only one team.",
+            )
+
+    @staticmethod
     def list_teams(tenant_id: UUID, search: Optional[str], db: Session) -> list[dict]:
         q = db.query(Team).filter(Team.tenant_id == tenant_id)
         if search:
@@ -67,6 +96,7 @@ class TeamService:
             raise HTTPException(status_code=409, detail=f"A team named '{name}' already exists")
 
         member_ids = TeamService._parse_unique_member_ids(data.get("member_ids"))
+        TeamService._ensure_users_not_in_other_teams(db, tenant_id, member_ids)
         lead_uuid = TeamService._parse_optional_uuid(data.get("lead_id"), "lead_id")
 
         team = Team(
@@ -113,6 +143,9 @@ class TeamService:
         # Replace members if provided
         if "member_ids" in data:
             member_ids = TeamService._parse_unique_member_ids(data.get("member_ids"))
+            TeamService._ensure_users_not_in_other_teams(
+                db, tenant_id, member_ids, exclude_team_id=team_id
+            )
             lead_uuid = TeamService._parse_optional_uuid(data.get("lead_id"), "lead_id")
             db.query(TeamMember).filter(TeamMember.team_id == team_id).delete()
             db.flush()
@@ -144,6 +177,9 @@ class TeamService:
         existing = db.query(TeamMember).filter(TeamMember.team_id == team_id, TeamMember.user_id == user_id).first()
         if existing:
             raise HTTPException(status_code=409, detail="User is already a member of this team")
+        TeamService._ensure_users_not_in_other_teams(
+            db, tenant_id, [user_id], exclude_team_id=team_id
+        )
         db.add(TeamMember(team_id=team_id, user_id=user_id, is_lead=is_lead))
         db.commit()
         return TeamService._to_dict(team, db, include_members=True)

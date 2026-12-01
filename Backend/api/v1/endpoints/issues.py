@@ -3,6 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
+from core.csv_utils import build_csv_response
 from core.database import get_db
 from core.dependencies import (
     get_current_user,
@@ -33,6 +34,7 @@ from services.issue_service import (
     IssueHistoryService,
 )
 from services.workflow_service import WorkflowApprovalService
+from services.sla_service import SlaService
 from services.time_log_service import TimeLogService
 from schemas.time_log import TimeLogResponse
 
@@ -55,12 +57,14 @@ def create_issue(
     current_user: User = Depends(require_any_permission("admin", "issue:create", "issue:manage")),
     db: Session = Depends(get_db),
 ):
-    return IssueService.create_issue(
+    issue = IssueService.create_issue(
         db=db,
         data=data,
         current_user=current_user,
         tenant_id=tenant_id,
     )
+    SlaService.attach_sla_metadata(db, tenant_id, [issue])
+    return issue
 
 
 @router.get(
@@ -115,12 +119,110 @@ def list_issues(
         offset=offset,
         current_user=current_user,
     )
+    SlaService.attach_sla_metadata(db, tenant_id, items)
     return PaginatedIssuesResponse(
         items=items,
         total=total,
         limit=limit,
         offset=offset,
     )
+
+
+@router.get(
+    "/export/csv",
+    summary="Export issues and bugs to CSV",
+)
+def export_issues_csv(
+    project_id: Optional[UUID] = Query(None),
+    issue_category: Optional[IssueCategory] = Query(None),
+    issue_type_id: Optional[UUID] = Query(None),
+    priority_id: Optional[UUID] = Query(None),
+    severity_id: Optional[UUID] = Query(None),
+    current_state_id: Optional[UUID] = Query(None),
+    assignee_id: Optional[UUID] = Query(None),
+    reporter_id: Optional[UUID] = Query(None),
+    search: Optional[str] = Query(None),
+    tenant_id: UUID = Depends(get_current_tenant_id),
+    current_user: User = Depends(
+        require_any_permission(
+            "admin",
+            "issue:read",
+            "issue:create",
+            "issue:update",
+            "issue:delete",
+            "issue:transition",
+            "issue:comment",
+            "issue:manage",
+        )
+    ),
+    db: Session = Depends(get_db),
+):
+    items, _ = IssueService.list_issues(
+        db=db,
+        tenant_id=tenant_id,
+        project_id=project_id,
+        issue_category=issue_category.value if issue_category else None,
+        issue_type_id=issue_type_id,
+        priority_id=priority_id,
+        severity_id=severity_id,
+        current_state_id=current_state_id,
+        assignee_id=assignee_id,
+        reporter_id=reporter_id,
+        search=search,
+        include_deleted=False,
+        limit=5000,
+        offset=0,
+        current_user=current_user,
+    )
+    SlaService.attach_sla_metadata(db, tenant_id, items)
+    headers = [
+        "Key",
+        "Category",
+        "Title",
+        "Status",
+        "Priority",
+        "Severity",
+        "SLA Status",
+        "SLA Target (h)",
+        "Reporter",
+        "Assignees",
+        "Teams",
+        "Sprint",
+        "Milestone",
+        "Module",
+        "Environment",
+        "Estimated Hours",
+        "Actual Hours",
+        "Created At",
+        "Closed At",
+    ]
+    rows = []
+    for it in items:
+        r = IssueResponse.model_validate(it)
+        assignees_str = ", ".join(a.name for a in (r.assignees or [])) or (r.assignee_name or "")
+        teams_str = ", ".join(t.name for t in (r.teams or []))
+        rows.append([
+            r.issue_key,
+            r.issue_category,
+            r.title,
+            r.status_name or "",
+            r.priority_name or "",
+            r.severity_name or "",
+            r.sla_status or "",
+            r.sla_target_hours if r.sla_target_hours is not None else "",
+            r.reporter_name or "",
+            assignees_str,
+            teams_str,
+            r.sprint_name or "",
+            r.milestone_name or "",
+            r.module_name or "",
+            r.environment or "",
+            r.estimated_hours if r.estimated_hours is not None else "",
+            r.actual_hours if r.actual_hours is not None else "",
+            r.created_at.isoformat() if r.created_at else "",
+            r.closed_at.isoformat() if r.closed_at else "",
+        ])
+    return build_csv_response(headers, rows, "issues_and_bugs.csv")
 
 
 @router.get(
@@ -146,6 +248,7 @@ def get_issue(
     db: Session = Depends(get_db),
 ):
     issue = IssueService.get_issue_by_id(db=db, issue_id=issue_id, tenant_id=tenant_id, current_user=current_user)
+    SlaService.attach_sla_metadata(db, tenant_id, [issue])
     return issue
 
 
@@ -161,13 +264,15 @@ def update_issue(
     current_user: User = Depends(require_any_permission("admin", "issue:update", "issue:manage")),
     db: Session = Depends(get_db),
 ):
-    return IssueService.update_issue(
+    issue = IssueService.update_issue(
         db=db,
         issue_id=issue_id,
         data=data,
         current_user=current_user,
         tenant_id=tenant_id,
     )
+    SlaService.attach_sla_metadata(db, tenant_id, [issue])
+    return issue
 
 
 @router.post(
@@ -182,13 +287,15 @@ def transition_issue(
     current_user: User = Depends(require_any_permission("admin", "issue:transition", "issue:manage")),
     db: Session = Depends(get_db),
 ):
-    return IssueService.transition_issue(
+    issue = IssueService.transition_issue(
         db=db,
         issue_id=issue_id,
         data=data,
         current_user=current_user,
         tenant_id=tenant_id,
     )
+    SlaService.attach_sla_metadata(db, tenant_id, [issue])
+    return issue
 
 
 @router.get(
